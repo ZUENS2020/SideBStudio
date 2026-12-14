@@ -1,5 +1,6 @@
 """Render the app at 100% Windows display scale, using an isolated profile."""
 from pathlib import Path
+from test_profile import provision
 import tempfile, subprocess, os, shutil
 root = Path.cwd()
 with tempfile.TemporaryDirectory(dir=root/"out") as d:
@@ -7,8 +8,8 @@ with tempfile.TemporaryDirectory(dir=root/"out") as d:
     frames = temp/"out/motion"
     frames.mkdir(parents=True)
     shutil.copyfile(root/"out/profile/library.sqlite", temp/"library.sqlite")
-    subprocess.run([root/"target/release/side-b.exe", "--motion"], cwd=temp,
-                   env=dict(os.environ, SIDEB_HOME=d), timeout=24, check=True)
+    subprocess.run([root/"target/release/side-b-studio.exe", "--motion"], cwd=temp,
+                   env=dict(os.environ, SIDEB_HOME=d,SIDEB_CATALOG=provision(d)), timeout=24, check=True)
     paths = sorted(frames.glob("*.rgba"))
     assert len(paths)==145 and all(p.stat().st_size==1180*758*4 for p in paths)
     with subprocess.Popen(["ffmpeg","-loglevel","error","-y","-f","rawvideo","-pix_fmt","rgba",

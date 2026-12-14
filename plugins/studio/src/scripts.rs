@@ -42,7 +42,20 @@ impl Reply {
 fn user_scripts() -> PathBuf {
     crate::platform::home().join("scripts")
 }
+fn title(p: &crate::plugins::Plugin) -> String {
+    format!("{}  ·  {}", p.info.name, p.info.id)
+}
 pub fn available() -> Vec<String> {
+    let mut names = local_scripts();
+    names.extend(
+        crate::plugins::current()
+            .iter()
+            .filter(|p| p.active() && p.info.kind == "js-command")
+            .map(title),
+    );
+    names
+}
+fn local_scripts() -> Vec<String> {
     let Some(plugin) = crate::plugins::by_kind("scripts") else {
         return vec![];
     };
@@ -75,6 +88,21 @@ pub fn run(name: &str, context: &str) -> std::result::Result<Reply, String> {
     inner(name, context).map_err(|e| e.to_string())
 }
 fn inner(name: &str, context: &str) -> Result<Reply> {
+    if let Some(addon) = crate::plugins::current()
+        .iter()
+        .find(|p| p.active() && p.info.kind == "js-command" && title(p) == name)
+    {
+        let worker = crate::plugins::by_kind("javascript").ok_or("请先启用 JavaScript 引擎")?;
+        let input: serde_json::Value = serde_json::from_str(context)?;
+        let request = serde_json::json!({"source":addon.script_text()?,"input":input,"grants":addon.grants()});
+        let raw = worker.request(
+            &["run"],
+            serde_json::to_vec(&request)?,
+            8192,
+            std::time::Duration::from_secs(10),
+        )?;
+        return Ok(serde_json::from_slice(&raw)?);
+    }
     if !valid(name) {
         return Err("脚本标识无效".into());
     }

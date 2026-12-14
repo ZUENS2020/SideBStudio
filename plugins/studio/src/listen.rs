@@ -224,7 +224,7 @@ impl Reader {
             animating |= changing || row.y != target;
             if row.y + reach >= 0. && row.y - reach <= height as f32 {
                 visible.push(i);
-                if row.hover > 0. {
+                if row.hover > 0. && !bright {
                     hits.push(i);
                 }
             }
@@ -344,10 +344,10 @@ impl Reader {
                 Style {
                     top: row.y - m.height / 2.,
                     light: row.light,
-                    blur,
+                    // Never mix a defocused copy behind the active lyric.
+                    blur: if singing(i) { 0. } else { blur },
                     opacity,
                     time,
-                    still,
                 },
             );
         }
@@ -529,6 +529,40 @@ pub fn enter(u: &Studio) {
         });
     }
 }
+/// The deck revision is a request token. Completion for a previous selection
+/// cannot replace a freshly matched sheet, even after A → B → A.
+pub fn read_sheet(u: &Studio, d: &mut Deck, id: Option<usize>) {
+    d.revision = d.revision.wrapping_add(1);
+    d.sheet = Default::default();
+    d.lyric_id = id;
+    let Some(t) = id.and_then(|i| d.tracks.get(i)) else {
+        return;
+    };
+    if !u.get_can_read() {
+        return;
+    }
+    let rev = d.revision;
+    let path = t.path.clone();
+    let manual = d.s.lyric_files.get(&path).cloned();
+    let w = u.as_weak();
+    std::thread::spawn(move || {
+        let sheet = side_b::lyrics::load(&path, manual.as_ref());
+        let _ = w.upgrade_in_event_loop(move |u| {
+            APP.with_borrow_mut(|a| {
+                let d = &mut a.d;
+                if d.revision != rev || d.lyric_id != id || d.current().or(d.preview()) != id {
+                    return;
+                }
+                d.sheet = sheet;
+                d.revision = d.revision.wrapping_add(1);
+                if u.get_page() == 2 {
+                    sync(&u, d);
+                    reset(&u);
+                }
+            })
+        });
+    });
+}
 pub fn sync(u: &Studio, d: &mut Deck) {
     if u.get_page() != 2 {
         FRAME.with(|t| t.stop());
@@ -548,11 +582,16 @@ pub fn sync(u: &Studio, d: &mut Deck) {
     }
     let id = d.current().or(d.preview());
     if d.lyric_id != id {
-        d.load_sheet(id)
+        read_sheet(u, d, id)
     }
     let track = id.and_then(|i| d.tracks.get(i));
     artwork(u, track.map(|t| t.path.as_str()));
-    u.set_performer(track.map(|t| t.artist.as_str()).unwrap_or_default().into());
+    u.set_performer(
+        track
+            .map(side_b::deck::performer)
+            .unwrap_or_default()
+            .into(),
+    );
     u.set_has_lyrics(!d.sheet.cues.is_empty());
     u.set_has_translation(d.sheet.bilingual());
     u.set_translation(!d.s.hide_translation);

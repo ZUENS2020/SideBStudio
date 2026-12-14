@@ -3,7 +3,8 @@ slint::slint! {
 import { ListView, ScrollView } from "std-widgets.slint";
 
 export struct Song { id:int, name:string, author:string, length:string }
-export struct Addon { id:string, title:string, version:string, detail:string, kind:string, enabled:bool, problem:string, active:bool }
+export struct Addon { id:string, title:string, version:string, detail:string, kind:string, enabled:bool, problem:string, active:bool, network:bool }
+export struct Access { host:string, granted:bool }
 
 component Label inherits Text {
     font-size:14px; color:#202024; vertical-alignment:center; overflow:elide;
@@ -88,6 +89,9 @@ export component Player inherits Window {
     background:#fff;preferred-width:1000px;preferred-height:656px;min-width:748px;min-height:535px;
     in property<[Song]> songs;
     in property<[Addon]> addons;
+    in property<[Access]> domains;
+    in-out property<string> inspector;
+    in property<string> inspecting;
     in property<string> folder;
     in property<string> title-text;
     in property<string> artist;
@@ -115,9 +119,21 @@ export component Player inherits Window {
     callback adjust(string,float);
     callback find(string);
     callback manage(string,string);
+    in property<bool> manual-path;
+    in-out property<bool> entering;
+    in-out property<string> path-value;
+    callback submit-path(string);
+    public function prompt-path(){
+        if !root.installing && root.inspector=="" {
+            root.path-value="";
+            root.entering=true;
+        }
+    }
     forward-focus:keys;
     keys:=FocusScope{
         key-pressed(e)=>{
+            if e.modifiers.control && (e.text=="l" || e.text=="L"){root.prompt-path();return accept;}
+            if e.text==Key.Escape && root.inspector!=""{root.inspector="";return accept;}
             if e.text==Key.Escape && root.removing!="" {root.removing="";return accept;}
             if e.text==Key.Escape && root.manager {root.manager=false;return accept;}
             if e.text==" " && !root.manager {root.act("play",0);return accept;}
@@ -135,6 +151,7 @@ export component Player inherits Window {
             }
             Label{y:125px;height:48px;text:"Side B";font-size:38px;font-weight:800;letter-spacing:-1px;horizontal-alignment:center;}
             Label{y:183px;height:27px;text:"选择音乐文件夹，自动读取里面的歌曲。";color:#73717b;font-size:15px;horizontal-alignment:center;}
+            if root.manual-path:Action{y:295px;title:"输入路径";quiet:true;width:98px;fire=>{root.prompt-path();}}
             Action{y:241px;title:"选择音乐文件夹";icon:"folder";width:174px;height:43px;accent:true;fire=>{root.act("choose",0);}}
         }
     }
@@ -159,8 +176,8 @@ export component Player inherits Window {
                         Rectangle{border-radius:13px;border-width:1px;border-color:#0000000b;}
                     }
                 }
-                Label{x:0;width:100%;horizontal-alignment:left;y:parent.width + 24px;height:29px;text:root.title-text;font-weight:650;font-size:18px;letter-spacing:-0.35px;}
-                Label{x:0;width:100%;horizontal-alignment:left;y:parent.width + 54px;height:22px;text:root.artist;color:#6d6974;font-size:14px;}
+                Label{x:0;width:100%;horizontal-alignment:TextHorizontalAlignment.left;y:parent.width + 24px;height:29px;text:root.title-text;font-weight:650;font-size:18px;letter-spacing:-0.35px;}
+                Label{x:0;width:100%;horizontal-alignment:TextHorizontalAlignment.left;y:parent.width + 54px;height:22px;text:root.artist;color:#6d6974;font-size:14px;}
                 Scrub{y:parent.width + 87px;width:100%;ratio:root.pos;set(v)=>{root.adjust("seek",v);}}
                 Label{y:parent.width + 108px;height:16px;width:46%;x:0;text:root.elapsed;color:#767480;font-size:11px;font-weight:600;}
                 Label{y:parent.width + 108px;height:16px;width:46%;x:parent.width - self.width;text:root.end;color:#767480;font-size:11px;font-weight:600;horizontal-alignment:right;}
@@ -174,7 +191,10 @@ export component Player inherits Window {
                     Scrub{x:25px;width:parent.width - 27px;volume:true;ratio:root.gain;set(v)=>{root.adjust("volume",v);}}
                 }
             }
-            Action{y:parent.height - 52px;width:136px;quiet:true;icon:"folder";title:"更换文件夹";fire=>{root.act("choose",0);}}
+            Rectangle{y:parent.height - 52px;width:root.manual-path ? 222px : 136px;height:36px;
+                Action{x:0;width:136px;quiet:true;icon:"folder";title:"更换文件夹";fire=>{root.act("choose",0);}}
+                if root.manual-path:Action{x:139px;width:82px;quiet:true;title:"输入路径";fire=>{root.prompt-path();}}
+            }
         }
         Rectangle{x:root.left + root.pad;width:parent.width - self.x - root.pad;
             Label{x:0;y:73px;width:parent.width - 54px;height:39px;text:root.folder;font-size:27px;font-weight:700;letter-spacing:-0.6px;}
@@ -195,6 +215,12 @@ export component Player inherits Window {
             if root.songs.length>0:ListView{
                 y:166px;width:100%;height:parent.height - 196px;
                 horizontal-scrollbar-policy:always-off;
+                property<int> playing-id:root.query=="" ? root.current : -1;
+                changed playing-id=>{
+                    if self.playing-id>=0 && self.playing-id<root.songs.length{
+                        self.ensure-row-visible(self.playing-id,ScrollBehavior.instant);
+                    }
+                }
                 for song[i] in root.songs:Rectangle{height:60px;
                     property<bool> active:song.id==root.current;
                     Rectangle{x:0;height:56px;border-radius:10px;
@@ -227,6 +253,7 @@ export component Player inherits Window {
         Rectangle{width:parent.content;y:27px;height:parent.height - 58px;
             Action{x:0;y:0;width:35px;icon:"back";fire=>{root.manager=false;}}
             Label{x:48px;y:0;width:180px;height:36px;text:"插件";font-size:26px;font-weight:750;}
+            if root.manual-path:Action{x:parent.width - 244px;width:91px;y:0;title:"输入路径";quiet:true;clickable:!root.installing;fire=>{root.prompt-path();}}
             Action{x:parent.width - self.width;y:0;width:142px;icon:"plus";title:root.installing ? "正在安装…" : "从文件安装";accent:true;clickable:!root.installing;fire=>{root.manage("install","");}}
             Label{x:1px;y:54px;height:25px;text:"可选择多个 .sbp 文件。安装后手动启用，移除插件会保留歌曲和个人资料。";font-size:13px;color:#76747d;}
             if root.addons.length==0:Rectangle{height:156px;
@@ -241,10 +268,11 @@ export component Player inherits Window {
                         Rectangle{x:17px;width:42px;height:42px;border-radius:11px;background:item.active ? #ffedf1 : #f2f2f5;
                             Glyph{width:23px;name:item.kind=="decoder" ? "sound" : item.kind=="frontend" ? "album" : item.kind=="lyrics" ? "lyrics" : item.kind=="translation" ? "list" : item.kind=="effects" ? "settings" : "plugin";ink:item.active ? #ec3156 : #85828b;}
                         }
-                        Rectangle{x:74px;width:parent.width - 266px;height:65px;
+                        Rectangle{x:74px;width:parent.width - (item.network ? 334px : 266px);height:65px;
                             Label{x:0;width:100%;y:0;height:25px;text:item.title+"   "+item.version;font-weight:680;font-size:15px;}
                             Label{x:0;width:100%;y:27px;height:38px;vertical-alignment:top;text:item.problem!="" ? item.problem : item.detail;font-size:13px;wrap:word-wrap;color:item.problem!="" ? #cb4a2d : #74727d;}
                         }
+                        if item.network:Action{x:parent.width - 245px;width:64px;quiet:true;title:"权限";clickable:!root.installing;fire=>{root.manage("domains",item.id);}}
                         Action{x:parent.width - 176px;width:75px;clickable:!root.installing;accent:!item.enabled;
                             title:root.removing==item.id ? "取消" : item.enabled ? "停用" : "启用";
                             fire=>{if root.removing==item.id{root.removing="";}else{root.manage(item.enabled ? "off" : "on",item.id);}}
@@ -255,6 +283,44 @@ export component Player inherits Window {
                     }
                 }
             }
+        }
+    }
+    if inspector!="":Rectangle{
+        background:#16111d58;
+        TouchArea{clicked=>{root.inspector="";}}
+        Rectangle{width:484px;height:min(184px + root.domains.length*55px,root.height - 72px);
+            background:#fafafd;border-radius:24px;drop-shadow-color:#18132233;drop-shadow-blur:34px;drop-shadow-offset-y:18px;
+            TouchArea{}
+            Label{x:26px;y:19px;width:parent.width - 97px;height:36px;text:root.inspecting;font-size:20px;font-weight:700;}
+            Action{x:parent.width - 55px;y:18px;icon:"close";width:32px;height:32px;size:14px;fire=>{root.inspector="";}}
+            Label{x:26px;y:62px;width:parent.width - 52px;height:60px;text:"手动运行时，插件可向允许的域名发送所选歌曲的标题、艺人、专辑、时长和均衡器参数。只授权你信任的插件。";wrap:word-wrap;color:#77747d;font-size:13px;}
+            ScrollView{x:25px;y:133px;width:parent.width - 50px;height:parent.height - 166px;content-height:55px*root.domains.length;horizontal-scrollbar-policy:always-off;
+                for d[i] in root.domains:Rectangle{x:0;y:i*55px;height:53px;width:parent.width - 8px;
+                    Rectangle{width:100%;height:1px;y:0px;background:#e8e7eb;}
+                    Label{x:1px;width:parent.width - 110px;text:d.host;font-weight:550;}
+                    Action{x:parent.width - 92px;width:90px;title:d.granted ? "撤销允许" : "允许访问";danger:d.granted;clickable:!root.installing;
+                        fire=>{root.manage(d.granted ? "revoke" : "grant",d.host);}}
+                }
+            }
+        }
+    }
+    if entering:Rectangle{
+        background:#16111d58;
+        TouchArea{clicked=>{root.entering=false;keys.focus();}}
+        Rectangle{width:492px;height:190px;background:#fafafd;border-radius:24px;drop-shadow-color:#18132233;drop-shadow-blur:34px;drop-shadow-offset-y:18px;
+            TouchArea{}
+            Label{x:24px;y:18px;height:35px;text:root.manager ? "输入插件包路径" : "输入音乐文件夹路径";font-size:19px;font-weight:700;}
+            Rectangle{y:65px;width:parent.width - 48px;height:43px;border-radius:12px;background:white;border-width:1px;border-color:field.has-focus ? #f02f54 : #dddde3;
+                if root.path-value=="":Label{x:12px;color:#918d97;text:root.manager ? ".sbp 文件的完整路径" : "音乐文件夹的完整路径";}
+                field:=TextInput{x:12px;width:parent.width - 24px;height:100%;single-line:true;vertical-alignment:center;font-size:14px;color:#262528;
+                    text <=> root.path-value;
+                    accepted=>{root.submit-path(self.text);}
+                    key-pressed(e)=>{if e.text==Key.Escape{root.entering=false;keys.focus();return accept;}return reject;}
+                }
+                init=>{field.focus();}
+            }
+            Action{x:parent.width - 212px;y:128px;width:88px;title:"取消";fire=>{root.entering=false;keys.focus();}}
+            Action{x:parent.width - 112px;y:128px;width:88px;accent:true;clickable:root.path-value!="";title:root.manager ? "安装" : "打开";fire=>{root.submit-path(root.path-value);}}
         }
     }
     if status!="":Rectangle{

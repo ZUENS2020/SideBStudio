@@ -35,7 +35,11 @@ pub struct Manifest {
     #[serde(default)]
     pub priority: i16,
     #[serde(default)]
+    pub domains: Vec<String>,
+    #[serde(default)]
     pub fallback: bool,
+    #[serde(default)]
+    pub probe_batch: bool,
     #[serde(default)]
     pub skip_with_marker: BTreeMap<String, String>,
     #[serde(default)]
@@ -97,13 +101,37 @@ fn worker_name() -> &'static str {
         "worker"
     }
 }
+pub fn domain_name(s: &str) -> bool {
+    let Some((_, suffix)) = s.rsplit_once('.') else {
+        return false;
+    };
+    (2..=63).contains(&suffix.len())
+        && suffix.bytes().all(|c| c.is_ascii_lowercase())
+        && s.len() <= 253
+        && !matches!(
+            suffix,
+            "local" | "internal" | "localhost" | "onion" | "invalid" | "lan" | "home"
+        )
+        && s.split('.').all(|part| {
+            (1..=63).contains(&part.len())
+                && !part.starts_with('-')
+                && !part.ends_with('-')
+                && part
+                    .bytes()
+                    .all(|v| v.is_ascii_lowercase() || v.is_ascii_digit() || v == b'-')
+        })
+}
 impl Manifest {
+    pub fn script(&self) -> bool {
+        matches!(self.kind.as_str(), "js-command" | "js-lyrics")
+    }
     fn parse(raw: &[u8], pins: &BTreeSet<String>) -> Result<Self> {
         if raw.len() as u64 > MANIFEST_MAX {
             return Err("插件清单超出上限".into());
         }
         let m: Self = serde_json::from_slice(raw)?;
         if m.api != 1
+            || (m.probe_batch && m.kind != "decoder")
             || !valid_id(&m.id)
             || m.name.trim().is_empty()
             || m.name.len() > 128
@@ -125,7 +153,39 @@ impl Manifest {
         {
             return Err("插件标识、版本或能力描述无效".into());
         }
-        if m.kind == "sidecar" {
+        if !m.domains.is_empty()
+            && (m.kind != "js-command"
+                || m.domains.len() > 8
+                || m.domains.iter().any(|name| !domain_name(name))
+                || m.domains.iter().collect::<BTreeSet<_>>().len() != m.domains.len())
+        {
+            return Err("插件请求的域名无效".into());
+        }
+        if m.script() {
+            if m.files.len() != 1
+                || !m.files.get("main.js").is_some_and(|hash| {
+                    hash.len() == 64 && hash.bytes().all(|v| v.is_ascii_hexdigit())
+                })
+                || !m.extensions.is_empty()
+                || !m.skip_with_marker.is_empty()
+                || m.priority != 0
+                || m.requires != ["javascript"]
+                || !m.platforms.is_empty()
+                || m.fallback
+            {
+                return Err("脚本包仅可包含 main.js 并依赖 JavaScript 引擎".into());
+            }
+            if (m.kind == "js-lyrics"
+                && (m.suffixes.is_empty()
+                    || m.suffixes.len() > 4
+                    || m.suffixes
+                        .iter()
+                        .any(|s| !s.ends_with(".lyrics.json") && !s.ends_with(".lyrics.txt"))))
+                || (m.kind == "js-command" && !m.suffixes.is_empty())
+            {
+                return Err("歌词脚本只可读取同名的 *.lyrics.json 或 *.lyrics.txt".into());
+            }
+        } else if m.kind == "sidecar" {
             // Untrusted third-party packages can register filename patterns.
             // They cannot ship code, commands, templates, URLs or absolute paths.
             if !m.files.is_empty()
@@ -170,7 +230,7 @@ impl Plugin {
         self.enabled && self.problem.is_empty()
     }
     pub fn executable(&self) -> Result<PathBuf> {
-        if !self.active() || self.info.kind == "sidecar" {
+        if !self.active() || self.info.kind == "sidecar" || self.info.script() {
             return Err("插件未启用".into());
         }
         let file = self.dir.join(worker_name());
@@ -178,6 +238,39 @@ impl Plugin {
             return Err("插件文件已更改，请重新安装".into());
         }
         Ok(file)
+    }
+    pub fn grants(&self) -> BTreeSet<String> {
+        let path = self.dir.join("grants.json");
+        if self.info.domains.is_empty() || !regular(&path) {
+            return BTreeSet::new();
+        }
+        let Ok(raw) = read_small(&path) else {
+            return BTreeSet::new();
+        };
+        let Ok((fingerprint, mut allowed)) =
+            serde_json::from_slice::<(String, BTreeSet<String>)>(&raw)
+        else {
+            return BTreeSet::new();
+        };
+        if self.info.files.get("main.js") != Some(&fingerprint) {
+            return BTreeSet::new();
+        }
+        allowed.retain(|host| self.info.domains.contains(host));
+        allowed
+    }
+    pub fn script_text(&self) -> Result<String> {
+        if !self.active() || !self.info.script() {
+            return Err("脚本未启用".into());
+        }
+        let path = self.dir.join("main.js");
+        if !regular(&path) {
+            return Err("脚本已移除".into());
+        }
+        let raw = read_small(&path)?;
+        if self.info.files.get("main.js") != Some(&sha(&raw)) {
+            return Err("脚本已更改，请重新安装".into());
+        }
+        Ok(String::from_utf8(raw)?)
     }
     pub fn command(&self) -> Result<Command> {
         let mut cmd = platform::command(self.executable()?);
@@ -269,7 +362,14 @@ impl Store {
     pub fn local() -> Self {
         let catalog = std::env::var_os("SIDEB_CATALOG")
             .map(PathBuf::from)
-            .unwrap_or_else(|| platform::app_dir().join("sideb.catalog.json"));
+            .unwrap_or_else(|| {
+                let app = platform::app_dir();
+                #[cfg(target_os = "macos")]
+                if app.ends_with("Contents/MacOS") {
+                    return app.parent().unwrap().join("Resources/sideb.catalog.json");
+                }
+                app.join("sideb.catalog.json")
+            });
         let pins = read_small(&catalog)
             .ok()
             .and_then(|d| serde_json::from_slice(&d).ok())
@@ -335,7 +435,13 @@ impl Store {
             let kinds: BTreeSet<_> = out
                 .iter()
                 .filter(|p| p.active())
-                .map(|p| p.info.kind.clone())
+                .map(|p| {
+                    if p.info.kind == "js-lyrics" {
+                        "lyrics".to_owned()
+                    } else {
+                        p.info.kind.clone()
+                    }
+                })
                 .collect();
             let mut changed = false;
             for p in &mut out {
@@ -377,6 +483,12 @@ impl Store {
         if dest.exists() && (!directory(&dest) || !regular(&dest.join("plugin.json"))) {
             return Err("同名目录已存在".into());
         }
+        if dest.exists() {
+            let old: Manifest = serde_json::from_slice(&read_small(&dest.join("plugin.json"))?)?;
+            if old.kind != info.kind {
+                return Err("已有同名的其他类型插件，请先移除它".into());
+            }
+        }
         let staging = self
             .root
             .join(format!(".new-{}-{}", info.id, std::process::id()));
@@ -385,7 +497,11 @@ impl Store {
             .join(format!(".old-{}-{}", info.id, std::process::id()));
         fs::create_dir(&staging)?;
         let result = (|| -> Result<()> {
-            let mut left = PACKAGE_MAX;
+            let mut left = if info.script() {
+                MANIFEST_MAX
+            } else {
+                PACKAGE_MAX
+            };
             for name in info.files.keys() {
                 let mut file = zip.by_name(name)?;
                 if file.is_symlink() || file.size() > left || !file.is_file() {
@@ -448,6 +564,26 @@ impl Store {
         }
         Ok(())
     }
+    pub fn permit(&self, id: &str, domain: &str, granted: bool) -> Result<()> {
+        let plugin = self
+            .list()
+            .into_iter()
+            .find(|p| p.info.id == id)
+            .ok_or("插件未安装")?;
+        if plugin.info.kind != "js-command" || !plugin.info.domains.iter().any(|s| s == domain) {
+            return Err("插件未声明这个域名".into());
+        }
+        let mut allowed = plugin.grants();
+        if granted {
+            plugin.script_text()?;
+            allowed.insert(domain.to_owned());
+        } else {
+            allowed.remove(domain);
+        }
+        let fingerprint = plugin.info.files.get("main.js").ok_or("缺少脚本")?;
+        platform::save_json(&plugin.dir.join("grants.json"), &(fingerprint, allowed))?;
+        Ok(())
+    }
     pub fn uninstall(&self, id: &str) -> Result<()> {
         let dir = self.path(id)?;
         if !directory(&dir) || !regular(&dir.join("plugin.json")) {
@@ -477,3 +613,7 @@ pub fn by_kind(kind: &str) -> Option<Plugin> {
         .find(|p| p.active() && p.info.kind == kind)
         .cloned()
 }
+
+#[cfg(test)]
+#[path = "plugin_tests.rs"]
+mod tests;

@@ -5,7 +5,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         println!("{} {}", name, answer.message);
     }
     assert!(scripts::available().len() >= 3);
-    let data = rodio::buffer::SamplesBuffer::new(2, 48000, vec![0.4f32; 8192]);
+    let data = rodio::buffer::SamplesBuffer::new(
+        2u16.try_into().unwrap(),
+        48000u32.try_into().unwrap(),
+        vec![0.4f32; 8192],
+    );
     let result: Vec<_> = fx::Filter::new(data, "gain.vst3")?.collect();
     println!("{} samples {} {}", result.len(), result[0], result[8191]);
     assert!(result.iter().all(|x| (*x - 0.2).abs() < 0.001));

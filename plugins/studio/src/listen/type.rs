@@ -315,7 +315,6 @@ pub struct Style {
     pub blur: f32,
     pub time: f32,
     pub opacity: f32,
-    pub still: bool,
 }
 impl Ink {
     pub fn draw(&self, canvas: &mut Canvas<'_>, s: Style) {
@@ -333,15 +332,21 @@ impl Ink {
         };
         let weight = (p.clamp(0., 1.) * 256.) as u32;
         let timed = !self.words.is_empty() && s.light > 0.001;
+        // Each pixel is composited once. The timed layer owns complete rows of
+        // the main line. Translations and untimed rows stay in the base pass.
+        let span = if timed {
+            self.words[0].y0..self.words.last().unwrap().y1
+        } else {
+            0..0
+        };
         for y in start..end {
+            if span.contains(&y) {
+                continue;
+            }
             let yy = (y as i32 + yoff) as usize;
             let fade = canvas.fade(yy);
             let factor = if y >= self.body_h { 0.68 } else { 1. };
-            let alpha = if timed && y < self.body_h {
-                s.opacity * (1. - s.light)
-            } else {
-                s.opacity
-            };
+            let alpha = s.opacity;
             if alpha * fade < 0.002 {
                 continue;
             }
@@ -371,38 +376,27 @@ impl Ink {
             }
             let duration = (seg.end - seg.t).max(0.04);
             let progress = ((s.time - seg.t) / duration).clamp(0., 1.);
-            let emphasis = ((duration - 0.3) * 1.2).clamp(0., 1.);
-            let wave = if s.still {
-                0.
-            } else {
-                (progress * std::f32::consts::PI).sin().max(0.) * s.light
-            };
-            let lift = (fs * wave * (0.038 + 0.042 * emphasis)).round() as i32;
             let width = seg.advance;
             let feather = (fs * 0.34).min(width * 0.55).max(1.);
             let front = (width + feather) * progress;
-            let glow = (emphasis * wave * 0.64 * 256.) as u32;
-            for y in seg.y0..seg.y1 {
-                let yy = (y as i32 + yoff - lift) as usize;
-                if yy >= canvas.height {
-                    continue;
-                }
-                let fade = canvas.fade(yy) * s.light;
+            for y in seg.y0.max(start)..seg.y1.min(end) {
+                let yy = (y as i32 + yoff) as usize;
+                let fade = canvas.fade(yy) * s.opacity;
                 let dst = &mut canvas.pixels[yy * w..(yy + 1) * w];
-                let sharp = &self.sharp.as_raw()[y * w..(y + 1) * w];
-                let halo = &self.far.as_raw()[y * w..(y + 1) * w];
+                let a = &one.as_raw()[y * w..(y + 1) * w];
+                let b = &two.as_raw()[y * w..(y + 1) * w];
                 let (left, right) = self.bounds[y];
                 for x in seg.x0.max(left)..seg.x1.min(right) {
-                    let glyph = sharp[x] as u32;
-                    let soft = halo[x] as u32 * glow >> 8;
-                    if glyph + soft == 0 {
+                    let glyph = (a[x] as u32 * (256 - weight) + b[x] as u32 * weight) >> 8;
+                    if glyph == 0 {
                         continue;
                     }
                     let rel = (x as f32 + 0.5 - seg.left).clamp(0., width);
                     let u = if seg.rtl { width - rel } else { rel };
                     let v = ((front - u) / feather).clamp(0., 1.);
-                    let ink =
-                        (fade * (glyph as f32 * (0.42 + 0.58 * v) + soft as f32)).min(255.) as u32;
+                    // The sweep modulates glyph coverage. At no point can the
+                    // highlight put ink in the transparent gaps between strokes.
+                    let ink = (fade * glyph as f32 * (1. - 0.58 * s.light * (1. - v))) as u32;
                     dst[x] = [(ink + dst[x].a as u32 * (255 - ink) / 255) as u8; 4].into();
                 }
             }
@@ -414,6 +408,63 @@ impl Ink {
 mod tests {
     use super::*;
     use lyric_format::parse;
+    #[test]
+    fn singing_changes_light_without_moving_glyphs() {
+        let mut t = Typesetter::new();
+        let s = parse(
+            "[00:00]<00:00>风从<00:01>街道<00:02>那边<00:03>吹来<00:04>\n[00:00]A breeze down the avenue",
+        );
+        let m = t.measure(&s.cues, 470., 48., true);
+        let mask = t.ink(&s.cues[0], m[0], 500, 15, 48.);
+        assert!(mask.words.len() >= 4);
+        let render = |time, light| {
+            let mut pixels = vec![slint::Rgba8Pixel::default(); 500 * 330];
+            let mut canvas = Canvas {
+                pixels: &mut pixels,
+                width: 500,
+                height: 330,
+                origin: 0,
+                viewport: 330,
+                fs: 48.,
+            };
+            mask.draw(
+                &mut canvas,
+                Style {
+                    top: 66.,
+                    light,
+                    blur: 0.,
+                    time,
+                    opacity: 1.,
+                },
+            );
+            pixels
+        };
+        let sharp = render(0., 0.);
+        assert!(sharp.iter().any(|p| p.a == 255));
+        for time in [0., 0.25, 0.5, 1.5, 2.6, 3.5, 4.1] {
+            for light in [0.15, 0.5, 1.] {
+                let live = render(time, light);
+                for (i, (a, b)) in live.iter().zip(&sharp).enumerate() {
+                    assert!(
+                        a.a <= b.a,
+                        "stray alpha at ({},{}), t={time}, light={light}",
+                        i % 500,
+                        i / 500
+                    );
+                    assert!(
+                        a.a as f32 + 1.0 >= b.a as f32 * 0.42,
+                        "glyph shifted at {i}, t={time}"
+                    );
+                    assert!(a.r == a.a && a.g == a.a && a.b == a.a);
+                }
+            }
+        }
+        assert!(
+            render(0., 1.) != render(3.8, 1.),
+            "word timing must remain visible"
+        );
+    }
+
     #[test]
     fn timed_word_progress_uses_its_glyphs_and_continues_across_wraps() {
         let mut t = Typesetter::new();
@@ -440,7 +491,6 @@ mod tests {
                     blur: 0.,
                     time: at,
                     opacity: 1.,
-                    still: true,
                 },
             );
             pixels

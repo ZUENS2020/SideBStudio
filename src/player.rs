@@ -1,5 +1,5 @@
 //! Minimal single-folder transport. No playlist database or extension state.
-use rodio::{OutputStream, Sink};
+use rodio::{DeviceSinkBuilder, MixerDeviceSink as OutputStream, Player as Sink};
 use sideb_engine::{
     media::{self, Result, Track},
     platform::{self, Playback},
@@ -28,11 +28,39 @@ pub struct Player {
     audio: Option<Audio>,
 }
 
+/// Cache tag reads, never the existence of a file. The filesystem is walked
+/// on every refresh. Decoder installation/upgrade invalidates its cached tags.
+fn fingerprint() -> String {
+    let all = sideb_engine::plugins::current();
+    let decoders = all
+        .iter()
+        .filter(|p| p.active() && p.info.kind == "decoder")
+        .map(|p| &p.info)
+        .collect::<Vec<_>>();
+    serde_json::to_string(&(env!("CARGO_PKG_VERSION"), decoders)).unwrap()
+}
+fn read_index(root: &str, key: &str) -> Option<Vec<Track>> {
+    let path = platform::home().join("index.json");
+    if fs::metadata(&path).ok()?.len() > 128 * 1024 * 1024 {
+        return None;
+    }
+    let (saved, decoder, tracks): (String, String, Vec<Track>) =
+        serde_json::from_slice(&fs::read(path).ok()?).ok()?;
+    (saved == root && decoder == key).then_some(tracks)
+}
 pub fn index(root: &str, old: &[Track], generation: &AtomicU64, ticket: u64) -> Option<Vec<Track>> {
+    let hash = fingerprint();
+    let warm = if old.is_empty() {
+        read_index(root, &hash)
+    } else {
+        None
+    };
+    let old = warm.as_deref().unwrap_or(old);
     let cache: HashMap<_, _> = old.iter().map(|t| (platform::key(&t.path), t)).collect();
     let mut files = media::files(root);
     files.sort_by_cached_key(|file| file.to_lowercase());
     let mut rows = Vec::with_capacity(files.len());
+    let mut changed = vec![];
     for path in files {
         if generation.load(Ordering::Relaxed) != ticket {
             return None;
@@ -49,10 +77,20 @@ pub fn index(root: &str, old: &[Track], generation: &AtomicU64, ticket: u64) -> 
         {
             rows.push(old.clone());
         } else {
-            let mut t = media::track(&path);
+            changed.push(rows.len());
+            let mut t = media::tags(&path, |_| false);
             t.stamp = stamp;
             rows.push(t);
         }
+    }
+    media::enrich(&mut rows, &changed, || {
+        generation.load(Ordering::Relaxed) != ticket
+    });
+    if generation.load(Ordering::Relaxed) != ticket {
+        return None;
+    }
+    if rows.as_slice() != old {
+        let _ = platform::save_json(&platform::home().join("index.json"), &(root, hash, &rows));
     }
     Some(rows)
 }
@@ -119,8 +157,10 @@ impl Player {
         if seconds > 0. {
             src.try_seek(Duration::from_secs_f32(seconds))?;
         }
-        let (device, handle) = OutputStream::try_default().map_err(|_| "没有可用的音频输出设备")?;
-        let sink = Sink::try_new(&handle)?;
+        let mut device =
+            DeviceSinkBuilder::open_default_sink().map_err(|_| "没有可用的音频输出设备")?;
+        device.log_on_drop(false);
+        let sink = Sink::connect_new(device.mixer());
         sink.set_volume(self.state.volume);
         self.audio = None;
         sink.append(src);

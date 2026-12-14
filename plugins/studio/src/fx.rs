@@ -106,10 +106,10 @@ pub struct Filter<S> {
 }
 impl<S: Source<Item = f32>> Filter<S> {
     pub fn new(src: S, name: &str) -> Result<Self> {
-        if src.channels() != 2 {
+        if src.channels().get() != 2 {
             return Err("VST3 requires stereo".into());
         }
-        let worker = Worker::new(name, src.sample_rate())?;
+        let worker = Worker::new(name, src.sample_rate().get())?;
         Ok(Self {
             src,
             worker: Some(worker),
@@ -158,13 +158,13 @@ impl<S: Source<Item = f32>> Iterator for Filter<S> {
     }
 }
 impl<S: Source<Item = f32>> Source for Filter<S> {
-    fn current_frame_len(&self) -> Option<usize> {
+    fn current_span_len(&self) -> Option<usize> {
         None
     }
-    fn channels(&self) -> u16 {
+    fn channels(&self) -> rodio::ChannelCount {
         self.src.channels()
     }
-    fn sample_rate(&self) -> u32 {
+    fn sample_rate(&self) -> rodio::SampleRate {
         self.src.sample_rate()
     }
     fn total_duration(&self) -> Option<Duration> {

@@ -274,7 +274,8 @@ impl App {
                 let msg = p
                     .problem
                     .replace("frontend 类型的插件", "完整界面插件")
-                    .replace("lyrics 类型的插件", "歌词来源插件");
+                    .replace("lyrics 类型的插件", "歌词来源插件")
+                    .replace("javascript 类型的插件", "JavaScript 引擎");
                 Addon {
                     id: info.id.as_str().into(),
                     title: info.name.as_str().into(),
@@ -284,6 +285,7 @@ impl App {
                     problem: msg.into(),
                     enabled: p.enabled,
                     active: p.active(),
+                    network: !p.info.domains.is_empty(),
                 }
             })
             .collect::<Vec<_>>();
@@ -446,10 +448,38 @@ fn operate(op: &str, id: &str, files: Option<Vec<PathBuf>>) -> Result<String> {
     }
 }
 
+fn permissions(u: &Window, id: &str, all: &[plugins::Plugin]) {
+    if let Some(plugin) = all
+        .iter()
+        .find(|p| p.info.id == id && !p.info.domains.is_empty())
+    {
+        let grants = plugin.grants();
+        let entries = plugin
+            .info
+            .domains
+            .iter()
+            .map(|host| ui::Access {
+                host: host.as_str().into(),
+                granted: grants.contains(host),
+            })
+            .collect::<Vec<_>>();
+        u.set_domains(ModelRc::new(VecModel::from(entries)));
+        u.set_inspector(id.into());
+        u.set_inspecting(format!("{} · 联网权限", plugin.info.name).into());
+    } else {
+        u.set_inspector("".into());
+    }
+}
+
 fn manage(u: &Window, op: String, id: String, files: Option<Vec<PathBuf>>) {
     if u.get_installing() {
         return;
     }
+    if op == "domains" {
+        permissions(u, &id, &plugins::current());
+        return;
+    }
+    let editing = u.get_inspector().to_string();
     u.set_installing(true);
     let w = u.as_weak();
     std::thread::spawn(move || {
@@ -460,12 +490,22 @@ fn manage(u: &Window, op: String, id: String, files: Option<Vec<PathBuf>>) {
                 .collect::<Vec<_>>()
         };
         let prev = decoders(&plugins::current());
-        let msg = operate(&op, &id, files).unwrap_or_else(|e| e.to_string());
+        let msg = if matches!(op.as_str(), "grant" | "revoke") {
+            Store::local()
+                .permit(&editing, &id, op == "grant")
+                .map(|_| String::new())
+        } else {
+            operate(&op, &id, files)
+        }
+        .unwrap_or_else(|e| e.to_string());
         let all = plugins::refresh();
         let changed = decoders(&all) != prev;
         let _ = w.upgrade_in_event_loop(move |u| {
             APP.with_borrow_mut(|a| {
                 a.addons(&u, &all);
+                if !u.get_inspector().is_empty() {
+                    permissions(&u, &u.get_inspector(), &all);
+                }
                 u.set_installing(false);
                 if !msg.is_empty() {
                     a.notice(&u, msg);
@@ -502,6 +542,31 @@ fn main() -> Result<()> {
         Err(fs::TryLockError::Error(e)) => return Err(e.into()),
     }
     let u = Window::new()?;
+    u.set_manual_path(cfg!(target_os = "linux"));
+    let w = u.as_weak();
+    u.on_submit_path(move |s| {
+        let u = w.unwrap();
+        let name = s.trim().trim_matches('"');
+        let path = PathBuf::from(name);
+        let err = if !path.is_absolute() {
+            "请输入完整路径"
+        } else if u.get_manager() {
+            if path.is_file() && media::extension(&path) == "sbp" {
+                u.set_entering(false);
+                manage(&u, "install".into(), String::new(), Some(vec![path]));
+                return;
+            }
+            "请指定存在的 .sbp 文件"
+        } else {
+            if path.is_dir() {
+                u.set_entering(false);
+                APP.with_borrow_mut(|a| a.changed(&u, name.to_string()));
+                return;
+            }
+            "找不到音乐文件夹，请检查路径"
+        };
+        APP.with_borrow_mut(|a| a.notice(&u, err));
+    });
     let w = u.as_weak();
     u.on_act(move |k, n| {
         let u = w.unwrap();

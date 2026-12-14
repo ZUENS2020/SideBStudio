@@ -14,11 +14,7 @@ pub struct Shelf {
     pub detail_ids: Vec<usize>,
 }
 fn artist(t: &media::Track) -> &str {
-    if t.artist.trim().is_empty() {
-        "未知艺人"
-    } else {
-        &t.artist
-    }
+    side_b::deck::performer(t)
 }
 fn lead(t: &media::Track) -> &str {
     artist(t).split(" / ").next().unwrap_or("未知艺人")

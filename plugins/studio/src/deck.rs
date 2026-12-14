@@ -55,8 +55,32 @@ pub const LISTS: [&str; 6] = [ALL, FAV, "播放队列", "最近播放", "常听�
 pub fn clock(s: f32) -> String {
     format!("{:02}:{:02}", s as usize / 60, s as usize % 60)
 }
+pub fn performer(t: &Track) -> &str {
+    match t.artist.trim() {
+        "" => "未知艺人",
+        name => name,
+    }
+}
 pub fn label(t: &Track) -> String {
-    format!("{}   /   {}", t.artist, t.album)
+    let artist = performer(t);
+    match t.album.trim() {
+        "" => artist.into(),
+        album if album == t.title.trim() => artist.into(),
+        album => format!("{artist}   /   {album}"),
+    }
+}
+
+#[test]
+fn track_label_has_no_orphan_separator() {
+    let mut t = Track::default();
+    assert_eq!(label(&t), "未知艺人");
+    t.artist = "杜鹃".into();
+    t.album = "  ".into();
+    assert_eq!(label(&t), "杜鹃");
+    t.album = "夏日".into();
+    assert_eq!(label(&t), "杜鹃   /   夏日");
+    t.title = t.album.clone();
+    assert_eq!(label(&t), "杜鹃");
 }
 pub fn scan(roots: Vec<String>, old: Vec<Track>) -> Vec<Track> {
     use crate::platform::key;
@@ -89,6 +113,7 @@ pub fn scan(roots: Vec<String>, old: Vec<Track>) -> Vec<Track> {
             }
         });
         all.sort();
+        let mut changed = vec![];
         for p in all {
             let stamp = std::fs::metadata(&p)
                 .and_then(|m| m.modified())
@@ -109,7 +134,8 @@ pub fn scan(roots: Vec<String>, old: Vec<Track>) -> Vec<Track> {
                 t.offline = false;
                 continue;
             }
-            let mut t = track_tagged(&p, |tag| {
+            changed.push(id);
+            let mut t = tags(&p, |tag| {
                 tag.get_string(&lofty::tag::ItemKey::Lyrics)
                     .is_some_and(|x| !x.trim().is_empty())
             });
@@ -122,6 +148,7 @@ pub fn scan(roots: Vec<String>, old: Vec<Track>) -> Vec<Track> {
                 data[id] = t
             }
         }
+        enrich(&mut data, &changed, || false);
     }
     data
 }

@@ -1,6 +1,6 @@
 """Render and measure the native Side B playback view with an isolated, muted index.
 
-Build with cargo build --release --features view-tests --bin side-b.
+Build the workspace with view-tests and stage its matching plugin packages.
 Give a cached library on the command line. Audio remains untouched.
 """
 
@@ -16,6 +16,7 @@ import time
 from pathlib import Path
 
 import psutil
+from test_profile import provision
 
 # Original fixture, independent of the lyrics of any song played in the test.
 WORDS = """[00:00.00]透过橱窗的光
@@ -92,17 +93,19 @@ def run():
     a.add_argument(
         "--mode",
         default="capture",
-        choices=["capture", "film", "perf", "stress", "voices", "search"],
+        choices=["capture", "film", "ink", "perf", "stress", "voices", "search"],
     )
     a.add_argument("--dest", default="out/listen")
+    a.add_argument("--stage", default=None)
     arg = a.parse_args()
     w, h = arg.size.split("x")
     Path("out").mkdir(exist_ok=True)
     dst = Path(arg.dest)
     dst.mkdir(parents=True, exist_ok=True)
-    exe = Path("target/release/side-b.exe").absolute()
     with tempfile.TemporaryDirectory(dir=Path("out").resolve()) as tmp:
         p = Path(tmp)
+        catalog = provision(tmp, arg.stage)
+        exe = p / "Plugins/studio" / ("worker.exe" if os.name == "nt" else "worker")
         seed(
             arg.source,
             p,
@@ -116,9 +119,14 @@ def run():
         job = subprocess.Popen(
             [exe, "--view-test"],
             env=dict(
-                os.environ, SIDEB_HOME=tmp, SIDEB_PROBE=arg.mode, SIDEB_W=w, SIDEB_H=h
+                os.environ,
+                SIDEB_CATALOG=catalog,
+                SIDEB_HOME=tmp,
+                SIDEB_PROBE=arg.mode,
+                SIDEB_W=w,
+                SIDEB_H=h,
             ),
-            creationflags=subprocess.CREATE_NO_WINDOW,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             cwd=p,
         )
         proc = psutil.Process(job.pid)

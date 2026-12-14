@@ -135,34 +135,42 @@ pub fn start(u: &Studio) {
     u.window().set_size(slint::PhysicalSize::new(w, h));
     if mode == "search" {
         after(u, 150, |u| dispatch(u, "scan", 0));
-        after(u, 1480, |u| dispatch(u, "nav", 8));
-        after(u, 1960, |u| {
-            assert_eq!(u.get_page(), 13);
-            shot(u, "search");
-            u.set_query("has:lyrics".into());
-            u.invoke_named("search".into(), "has:lyrics".into());
-        });
-        after(u, 2500, |u| {
-            assert!(u.get_songs().row_count() > 0 && u.get_songs().row_data(0).unwrap().words);
-            APP.with_borrow(|a| assert!(a.d.view.contains(&a.d.current().unwrap())));
-            shot(u, "indexed");
-            dispatch(u, "listen", 0);
-        });
-        after(u, 3440, |u| {
-            assert!(u.get_has_lyrics());
-            shot(u, "local");
-            dispatch(u, "listen", 0);
-        });
-        after(u, 4130, |u| {
-            assert_eq!(u.get_page(), 1);
-            dispatch(u, "panel", 0);
-        });
-        after(u, 4690, |u| {
-            assert!(u.get_panel() && u.get_queue_glass().size().width > 0);
-            shot(u, "queue");
-            report();
-            let _ = slint::quit_event_loop();
-        });
+        fn search_ready(u: &Studio, left: usize) {
+            if APP.with_borrow(|a| a.scanning) {
+                assert!(left > 0, "library scan timed out");
+                after(u, 100, move |u| search_ready(u, left - 1));
+                return;
+            }
+            dispatch(u, "nav", 8);
+            after(u, 480, |u| {
+                assert_eq!(u.get_page(), 13);
+                shot(u, "search");
+                u.set_query("has:lyrics".into());
+                u.invoke_named("search".into(), "has:lyrics".into());
+            });
+            after(u, 1020, |u| {
+                assert!(u.get_songs().row_count() > 0 && u.get_songs().row_data(0).unwrap().words);
+                APP.with_borrow(|a| assert!(a.d.view.contains(&a.d.current().unwrap())));
+                shot(u, "indexed");
+                dispatch(u, "listen", 0);
+            });
+            after(u, 1960, |u| {
+                assert!(u.get_has_lyrics());
+                shot(u, "local");
+                dispatch(u, "listen", 0);
+            });
+            after(u, 2650, |u| {
+                assert_eq!(u.get_page(), 1);
+                dispatch(u, "panel", 0);
+            });
+            after(u, 3210, |u| {
+                assert!(u.get_panel() && u.get_queue_glass().size().width > 0);
+                shot(u, "queue");
+                report();
+                let _ = slint::quit_event_loop();
+            });
+        }
+        after(u, 450, |u| search_ready(u, 180));
         return;
     }
     if mode == "film" {
@@ -171,6 +179,26 @@ pub fn start(u: &Studio) {
     }
     after(u, 720, |u| dispatch(u, "listen", 0));
     after(u, 1300, |u| dispatch(u, "toggle", 0));
+    if mode == "ink" {
+        for (ms, name) in [
+            (1580, "start"),
+            (2460, "middle"),
+            (3480, "end"),
+            (4530, "wind"),
+            (5220, "street"),
+            (6100, "breeze"),
+        ] {
+            after(u, ms, move |u| {
+                assert!(u.get_has_lyrics() && u.get_playing());
+                shot(u, name);
+            });
+        }
+        after(u, 6600, |_| {
+            report();
+            let _ = slint::quit_event_loop();
+        });
+        return;
+    }
     if mode == "voices" {
         after(u, 2200, |u| {
             assert!(u.get_has_translation());
@@ -336,9 +364,16 @@ pub fn start(u: &Studio) {
     });
     after(u, 8170, |u| {
         assert!(u.get_playing());
-        assert!(u.get_retreat() < 0.001);
-        report();
-        let _ = slint::quit_event_loop();
+        fn after_return(u: &Studio, attempts: usize) {
+            if u.get_retreat() >= 0.001 && attempts > 0 {
+                after(u, 35, move |u| after_return(u, attempts - 1));
+                return;
+            }
+            assert!(u.get_retreat() < 0.001, "return transition did not settle");
+            report();
+            let _ = slint::quit_event_loop();
+        }
+        after_return(u, 24);
     });
 }
 

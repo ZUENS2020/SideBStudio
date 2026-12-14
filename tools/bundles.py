@@ -1,4 +1,5 @@
 """Build optional .sbp packages and a separate, offline release catalog."""
+
 import argparse
 import hashlib
 import json
@@ -16,12 +17,17 @@ NATIVE = {
     "lyrics": "sideb-lyrics",
     "cloudmusic": "sideb-cloudmusic",
     "translation": "sideb-translation",
+    "javascript": "sideb-javascript",
 }
 
 
 def host_target():
-    os_name = {"Darwin": "macos", "Linux": "linux", "Windows": "windows"}[platform.system()]
-    arch = {"amd64": "x86_64", "arm64": "aarch64"}.get(platform.machine().lower(), platform.machine().lower())
+    os_name = {"Darwin": "macos", "Linux": "linux", "Windows": "windows"}[
+        platform.system()
+    ]
+    arch = {"amd64": "x86_64", "arm64": "aarch64"}.get(
+        platform.machine().lower(), platform.machine().lower()
+    )
     return f"{os_name}-{arch}"
 
 
@@ -45,10 +51,17 @@ def packages(release, root, target, sandbox=True):
     files = []
 
     def add(folder, data):
-        manifest = json.loads((HERE / folder / "plugin.json").read_text(encoding="utf-8"))
+        manifest = json.loads(
+            (HERE / folder / "plugin.json").read_text(encoding="utf-8")
+        )
         if data:
-            manifest.update(platforms=[target], files={name: sha(file.read_bytes()) for name, file in data.items()})
-        raw = json.dumps(manifest, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode()
+            manifest.update(
+                platforms=[target],
+                files={name: sha(file.read_bytes()) for name, file in data.items()},
+            )
+        raw = json.dumps(
+            manifest, sort_keys=True, ensure_ascii=False, separators=(",", ":")
+        ).encode()
         if data:
             catalog.append(sha(raw))
         path = out / (manifest["id"] + ".sbp")
@@ -65,16 +78,36 @@ def packages(release, root, target, sandbox=True):
     if target == "windows-x86_64" and sandbox:
         helper = release / "side-b-worker.exe"
         scripts = {worker: helper}
-        for name in ["python.exe", "python314.dll", "vcruntime140.dll", "vcruntime140_1.dll",
-                     "python314.zip", "python314._pth", "LICENSE.txt"]:
+        for name in [
+            "python.exe",
+            "python314.dll",
+            "vcruntime140.dll",
+            "vcruntime140_1.dll",
+            "python314.zip",
+            "python314._pth",
+            "LICENSE.txt",
+        ]:
             scripts["python/" + name] = release / "python" / name
         for p in (HERE / "sdk/scripts").iterdir():
             if p.suffix in (".py", ".js"):
                 scripts["scripts/" + p.name] = p
         add("sandbox/scripts", scripts)
-        add("sandbox/effects", {worker: helper, "side-b-fx.exe": release / "side-b-fx.exe"})
-    add("sdk/sidecar", {})
-    (root / "sideb.catalog.json").write_text(json.dumps(sorted(catalog)) + "\n", encoding="utf-8")
+        add(
+            "sandbox/effects",
+            {worker: helper, "side-b-fx.exe": release / "side-b-fx.exe"},
+        )
+    import sys
+
+    sys.path.insert(0, str(HERE / "sdk"))
+    from pack import package
+
+    for project in ("sidecar", "artist", "lined"):
+        folder = HERE / "sdk" / project
+        meta = json.loads((folder / "plugin.json").read_text(encoding="utf-8"))
+        files.append(package(folder, out / (meta["id"] + ".sbp")))
+    (root / "sideb.catalog.json").write_text(
+        json.dumps(sorted(catalog)) + "\n", encoding="utf-8"
+    )
     return files
 
 

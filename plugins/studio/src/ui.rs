@@ -157,7 +157,7 @@ component Rail inherits Rectangle {
 }
 
 export component Studio inherits Window {
- title:"Side B";preferred-width:1180px;preferred-height:758px;
+ title:"Side B Studio";icon:@image-url("../../../src/icons/app.svg");preferred-width:1180px;preferred-height:758px;
  min-width:page==4 ? 520px : 930px;min-height:page==4 ? 114px : 610px;background:#fff;
  in property<[Row]> songs;
  in property<[Tile]> albums;
@@ -340,7 +340,7 @@ export component Studio inherits Window {
  if page!=4 && page!=2:Rectangle{x:0;y:0;width:root.side;height:100%;background:#f4f4f6;
  Image{source:root.ambient;width:100%;height:100%;image-fit:ImageFit.cover;opacity:0.085;}
  Rectangle{x:parent.width - 1px;width:1px;background:#dedee0;}
- Rectangle{x:21px;y:21px;width:29px;height:29px;border-radius:7px;background:@linear-gradient(150deg,#ff5471,#e71b40);Icon{name:"music";ink:white;width:21px;height:21px;}}
+ Image{x:21px;y:21px;width:29px;height:29px;source:@image-url("../../../src/icons/app.svg");}
  T{x:59px;y:17px;height:36px;text:"Side B";font-weight:800;font-size:22px;letter-spacing:-0.6px;}
  Field{x:15px;y:69px;width:parent.width - 30px;search:true;hint:"搜索";focused=>{if root.query==""{root.action("nav",8);}}text <=> root.query;edited(s)=>{root.named("search",s);}accepted=>{root.action("enter",0);keys.focus();}}
  Nav{x:11px;y:111px;width:parent.width - 24px;title:"主页";active:root.page==12;icon:"grid";fire=>{keys.focus();root.action("nav",7);}}

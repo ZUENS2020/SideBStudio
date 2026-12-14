@@ -1,0 +1,227 @@
+use super::*;
+
+struct Fixture {
+    root: PathBuf,
+    store: Store,
+}
+impl Fixture {
+    fn new() -> Self {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static ID: AtomicU64 = AtomicU64::new(1);
+        let root = std::env::temp_dir().join(format!(
+            "sideb-plugins-{}-{}-{}",
+            std::process::id(),
+            std::time::UNIX_EPOCH.elapsed().unwrap().as_nanos(),
+            ID.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir(&root).unwrap();
+        let store = Store {
+            root: root.join("packages"),
+            pins: BTreeSet::new(),
+            catalog: root.join("official.json"),
+        };
+        Self { root, store }
+    }
+    fn manifest(&self) -> Manifest {
+        Manifest {
+            api: 1,
+            id: "example".into(),
+            name: "Example".into(),
+            version: "1".into(),
+            kind: "decoder".into(),
+            platforms: vec![target()],
+            files: BTreeMap::from([(worker_name().into(), sha(b"data"))]),
+            ..Default::default()
+        }
+    }
+    fn pack(&mut self, m: &Manifest, trusted: bool, files: &[(&str, &[u8])]) -> PathBuf {
+        let path = self.root.join("addon.sbp");
+        let mut zip = zip::ZipWriter::new(File::create(&path).unwrap());
+        let options = zip::write::SimpleFileOptions::default();
+        zip.start_file("plugin.json", options).unwrap();
+        let raw = serde_json::to_vec(m).unwrap();
+        if trusted {
+            self.store.pins.insert(sha(&raw));
+        }
+        zip.write_all(&raw).unwrap();
+        for &(name, data) in files {
+            zip.start_file(name, options).unwrap();
+            zip.write_all(data).unwrap();
+        }
+        zip.finish().unwrap();
+        path
+    }
+}
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.root);
+    }
+}
+
+#[test]
+fn package_install_is_inert_and_tamper_fails_closed() {
+    let mut f = Fixture::new();
+    let m = f.manifest();
+    let p = f.pack(&m, false, &[(worker_name(), b"data")]);
+    assert!(f.store.install(&p).is_err());
+    let different_platform = Manifest {
+        platforms: vec!["other-platform".into()],
+        ..m.clone()
+    };
+    let p = f.pack(&different_platform, true, &[(worker_name(), b"data")]);
+    assert!(f.store.install(&p).is_err());
+    assert!(f.store.list().is_empty());
+    let p = f.pack(&m, true, &[(worker_name(), b"data")]);
+    f.store.install(&p).unwrap();
+    assert!(!f.store.list()[0].enabled);
+    f.store.enable(&m.id, true).unwrap();
+    let pkg = f.store.list().remove(0);
+    assert!(pkg.active());
+    let exe = pkg.executable().unwrap();
+    fs::write(&exe, b"changed").unwrap();
+    assert!(pkg.executable().is_err());
+    assert!(!f.store.list()[0].active());
+    f.store.enable(&m.id, false).unwrap();
+    assert!(f.store.enable(&m.id, true).is_err());
+    assert!(!f.store.list()[0].active());
+    f.store.uninstall(&m.id).unwrap();
+    assert!(f.store.list().is_empty());
+}
+#[test]
+fn bad_update_cannot_break_working_package_or_write_outside_it() {
+    let mut f = Fixture::new();
+    let mut m = f.manifest();
+    let p = f.pack(&m, true, &[(worker_name(), b"data")]);
+    f.store.install(&p).unwrap();
+    f.store.enable(&m.id, true).unwrap();
+    let p = f.pack(&m, true, &[(worker_name(), b"wrong")]);
+    assert!(f.store.install(&p).is_err());
+    assert!(f.store.list()[0].active());
+    m.files.insert("../../escape".into(), sha(b"bad"));
+    let p = f.pack(
+        &m,
+        true,
+        &[(worker_name(), b"data"), ("../../escape", b"bad")],
+    );
+    assert!(f.store.install(&p).is_err());
+    assert!(!f.root.join("escape").exists());
+    assert!(f.store.uninstall("..").is_err());
+    assert!(f.store.enable("a/b", false).is_err());
+    assert!(f.store.list()[0].active());
+}
+#[test]
+fn portable_associations_are_data_only() {
+    let mut f = Fixture::new();
+    let mut m = Manifest {
+        api: 1,
+        id: "alt".into(),
+        name: "Lyric".into(),
+        version: "1".into(),
+        kind: "sidecar".into(),
+        suffixes: vec!["custom.lrc".into()],
+        ..Default::default()
+    };
+    let p = f.pack(&m, false, &[]);
+    f.store.install(&p).unwrap();
+    f.store.enable(&m.id, true).unwrap();
+    assert!(f.store.list()[0].active());
+    assert!(f.store.list()[0].command().is_err());
+    for ext in ["../input.lrc", "input.exe", "https://x.lrc", "a\\b.lrc"] {
+        m.suffixes = vec![ext.to_string()];
+        let p = f.pack(&m, false, &[]);
+        assert!(f.store.install(&p).is_err());
+    }
+}
+#[test]
+fn disabled_or_missing_dependencies_are_not_active() {
+    let mut f = Fixture::new();
+    let mut m = f.manifest();
+    m.requires.push("frontend".into());
+    let p = f.pack(&m, true, &[(worker_name(), b"data")]);
+    f.store.install(&p).unwrap();
+    f.store.enable(&m.id, true).unwrap();
+    assert!(f.store.list()[0].enabled && !f.store.list()[0].active());
+    let mut front = f.manifest();
+    front.kind = "frontend".into();
+    front.id = "ui".into();
+    let p = f.pack(&front, true, &[(worker_name(), b"data")]);
+    f.store.install(&p).unwrap();
+    f.store.enable("ui", true).unwrap();
+    assert!(f.store.list().iter().all(Plugin::active));
+    f.store.enable("ui", false).unwrap();
+    assert!(!f.store.list().iter().any(Plugin::active));
+}
+
+#[test]
+fn script_packages_do_not_smuggle_native_code_or_inherit_grants() {
+    let mut f = Fixture::new();
+    let mut host = f.manifest();
+    host.kind = "javascript".into();
+    host.id = "js-engine".into();
+    let p = f.pack(&host, true, &[(worker_name(), b"data")]);
+    f.store.install(&p).unwrap();
+    f.store.enable(&host.id, true).unwrap();
+    let code = b"function run() { return {}; }";
+    let mut m = Manifest {
+        api: 1,
+        id: "test-command".into(),
+        name: "Command".into(),
+        version: "1".into(),
+        kind: "js-command".into(),
+        files: BTreeMap::from([("main.js".to_string(), sha(code))]),
+        requires: vec!["javascript".into()],
+        domains: vec!["example.org".into()],
+        ..Default::default()
+    };
+    let p = f.pack(&m, false, &[("main.js", code)]);
+    f.store.install(&p).unwrap();
+    assert!(f.store.permit(&m.id, "example.org", true).is_err());
+    f.store.enable(&m.id, true).unwrap();
+    let current = |store: &Store| {
+        store
+            .list()
+            .into_iter()
+            .find(|p| p.info.id == "test-command")
+            .unwrap()
+    };
+    assert!(current(&f.store).grants().is_empty());
+    for host in ["other.example.org", "EXAMPLE.ORG", "localhost", "127.0.0.1"] {
+        assert!(f.store.permit(&m.id, host, true).is_err());
+    }
+    f.store.permit(&m.id, "example.org", true).unwrap();
+    assert_eq!(
+        current(&f.store).grants(),
+        BTreeSet::from(["example.org".into()])
+    );
+    let mut wrong = m.clone();
+    wrong.files.insert(worker_name().into(), sha(b"data"));
+    let p = f.pack(
+        &wrong,
+        false,
+        &[("main.js", code), (worker_name(), b"data")],
+    );
+    assert!(f.store.install(&p).is_err());
+    let mut other = host.clone();
+    other.id = m.id.clone();
+    let p = f.pack(&other, true, &[(worker_name(), b"data")]);
+    assert!(f.store.install(&p).is_err());
+    assert!(current(&f.store).active());
+    m.version = "2".into();
+    let p = f.pack(&m, false, &[("main.js", code)]);
+    f.store.install(&p).unwrap();
+    assert!(!current(&f.store).enabled);
+    assert!(current(&f.store).grants().is_empty());
+    for name in [
+        "*.example.org",
+        "example.org:443",
+        "https://example.org",
+        "127.0.0.1",
+        "x.local",
+        "x.lan",
+        "x..org",
+    ] {
+        m.domains = vec![name.into()];
+        let p = f.pack(&m, false, &[("main.js", code)]);
+        assert!(f.store.install(&p).is_err());
+    }
+}

@@ -1,5 +1,5 @@
 use crate::media::*;
-use rodio::{OutputStream, Sink, Source};
+use rodio::{DeviceSinkBuilder, MixerDeviceSink as OutputStream, Player as Sink, Source};
 use std::{
     sync::{
         Arc,
@@ -54,10 +54,10 @@ struct Eq<S> {
     energy: f32,
     level: Arc<AtomicU32>,
 }
-impl<S: Source<Item = i16>> Iterator for Eq<S> {
+impl<S: Source<Item = f32>> Iterator for Eq<S> {
     type Item = f32;
     fn next(&mut self) -> Option<f32> {
-        let mut x = self.inner.next()? as f32 / 32768.;
+        let mut x = self.inner.next()?;
         if self.n % 1024 == 0 {
             // A single relaxed store per block keeps visualization off the audio callback.
             self.level
@@ -66,14 +66,14 @@ impl<S: Source<Item = i16>> Iterator for Eq<S> {
             for i in 0..10 {
                 let v = self.gains[i].load(Ordering::Relaxed);
                 if self.prev[i] != v {
-                    self.filters[i].configure(self.sample_rate() as f32, i, v);
+                    self.filters[i].configure(self.sample_rate().get() as f32, i, v);
                     self.prev[i] = v
                 }
             }
             self.active = self.prev.iter().any(|v| *v != 0)
         }
-        if self.active && self.channels() <= 2 {
-            let c = self.n % self.channels() as usize;
+        if self.active && self.channels().get() <= 2 {
+            let c = self.n % self.channels().get() as usize;
             for filter in &mut self.filters {
                 x = filter.run(x, c)
             }
@@ -83,14 +83,14 @@ impl<S: Source<Item = i16>> Iterator for Eq<S> {
         Some(x.clamp(-1., 1.))
     }
 }
-impl<S: Source<Item = i16>> Source for Eq<S> {
-    fn current_frame_len(&self) -> Option<usize> {
-        self.inner.current_frame_len()
+impl<S: Source<Item = f32>> Source for Eq<S> {
+    fn current_span_len(&self) -> Option<usize> {
+        self.inner.current_span_len()
     }
-    fn channels(&self) -> u16 {
+    fn channels(&self) -> rodio::ChannelCount {
         self.inner.channels()
     }
-    fn sample_rate(&self) -> u32 {
+    fn sample_rate(&self) -> rodio::SampleRate {
         self.inner.sample_rate()
     }
     fn total_duration(&self) -> Option<Duration> {
@@ -119,7 +119,7 @@ pub fn outputs() -> Vec<String> {
         .output_devices()
         .into_iter()
         .flatten()
-        .filter_map(|d| d.name().ok())
+        .filter_map(|d| d.description().ok().map(|desc| desc.name().to_string()))
         .collect()
 }
 impl Audio {
@@ -137,14 +137,15 @@ impl Audio {
         } else {
             default_host()
                 .output_devices()?
-                .find(|x| x.name().ok().as_deref() == Some(device))
+                .find(|x| x.description().is_ok_and(|d| d.name() == device))
         };
-        let (stream, handle) = if let Some(o) = chosen {
-            OutputStream::try_from_device(&o)?
+        let mut stream = if let Some(o) = chosen {
+            DeviceSinkBuilder::from_device(o)?.open_sink_or_fallback()?
         } else {
-            OutputStream::try_default()?
+            DeviceSinkBuilder::open_default_sink()?
         };
-        let sink = Sink::try_new(&handle)?;
+        stream.log_on_drop(false);
+        let sink = Sink::connect_new(stream.mixer());
         sink.set_volume(vol);
         let level = Arc::new(AtomicU32::new(0));
         let mut src = Eq {

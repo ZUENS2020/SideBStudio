@@ -160,7 +160,7 @@ fn rescan(u: &Studio, a: &mut App) {
                 }
                 let id = a.d.current().or(a.d.preview());
                 if u.get_page() == 2 {
-                    a.d.load_sheet(id)
+                    listen::read_sheet(&u, &mut a.d, id)
                 } else {
                     a.d.lyric_id = None;
                 }
@@ -205,7 +205,7 @@ fn folder(u: &Studio, mode: String, for_track: Option<String>) {
                             a.d.save();
                             a.d.refresh_lyric_filter();
                             if shown {
-                                a.d.load_sheet(current);
+                                listen::read_sheet(&u, &mut a.d, current);
                                 u.set_show_words(true);
                             }
                         } else {
@@ -276,7 +276,7 @@ fn dispatch(u: &Studio, k: &str, n: i32) {
                     }
                     a.d.s.lyric_files.remove(&path);
                     a.d.refresh_lyric_filter();
-                    a.d.load_sheet(id);
+                    listen::read_sheet(u, &mut a.d, id);
                     a.d.save();
                     u.set_show_words(true);
                 } else {
@@ -542,7 +542,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let u = Studio::new()?;
     u.set_hosted(hosted);
     u.set_can_read(side_b::lyrics::enabled());
-    u.set_can_script(plugins::by_kind("scripts").is_some());
+    u.set_can_script(!scripts::available().is_empty());
     u.set_can_effect(plugins::by_kind("effects").is_some());
     listen::bind(&u);
     let w = u.as_weak();

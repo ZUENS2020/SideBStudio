@@ -100,11 +100,11 @@ fn main() -> Result<()> {
                     "-ar",
                     "48000",
                     "-f",
-                    "s16le",
+                    "f32le",
                     "pipe:1",
                 ]);
                 let mut out = io::stdout().lock();
-                out.write_all(b"SBA1")?;
+                out.write_all(b"SBA2")?;
                 out.write_all(&48000u32.to_le_bytes())?;
                 out.write_all(&2u16.to_le_bytes())?;
                 out.flush()?;

@@ -1,8 +1,12 @@
+from test_profile import provision
 import os, time, subprocess, psutil, pathlib, sqlite3, json, tempfile
-exe=pathlib.Path("target/release/side-b.exe").absolute()
+exe=pathlib.Path("target/release/side-b-studio.exe").absolute()
 with tempfile.TemporaryDirectory() as d:
+    catalog=provision(d)
+    if not os.environ.get("SIDEB_TEST_LIBRARY"):
+        raise SystemExit("Provide SIDEB_TEST_LIBRARY with the 38-song comparison library")
     for trial in range(3):
-        p=subprocess.Popen([exe,"--selfcheck"],env=dict(os.environ,SIDEB_HOME=d),creationflags=subprocess.CREATE_NO_WINDOW)
+        p=subprocess.Popen([exe,"--selfcheck"],env=dict(os.environ,SIDEB_HOME=d,SIDEB_CATALOG=catalog),creationflags=subprocess.CREATE_NO_WINDOW)
         try:
             proc=psutil.Process(p.pid)
             time.sleep(2)

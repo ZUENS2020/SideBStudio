@@ -15,7 +15,7 @@ pub struct Native {
     dec: Box<dyn Decoder>,
     params: CodecParameters,
     id: u32,
-    buf: SampleBuffer<i16>,
+    buf: SampleBuffer<f32>,
     i: usize,
     rate: u32,
     ch: u16,
@@ -75,8 +75,8 @@ impl Native {
     }
 }
 impl Iterator for Native {
-    type Item = i16;
-    fn next(&mut self) -> Option<i16> {
+    type Item = f32;
+    fn next(&mut self) -> Option<f32> {
         if self.i >= self.buf.samples().len() {
             self.refill().ok()?
         }
@@ -86,14 +86,14 @@ impl Iterator for Native {
     }
 }
 impl Source for Native {
-    fn current_frame_len(&self) -> Option<usize> {
+    fn current_span_len(&self) -> Option<usize> {
         None
     }
-    fn channels(&self) -> u16 {
-        self.ch
+    fn channels(&self) -> rodio::ChannelCount {
+        rodio::ChannelCount::new(self.ch).unwrap()
     }
-    fn sample_rate(&self) -> u32 {
-        self.rate
+    fn sample_rate(&self) -> rodio::SampleRate {
+        rodio::SampleRate::new(self.rate).unwrap()
     }
     fn total_duration(&self) -> Option<Duration> {
         let t = self.params.time_base?.calc_time(self.params.n_frames?);
@@ -109,7 +109,7 @@ impl Source for Native {
                     track_id: Some(self.id),
                 },
             )
-            .map_err(|e| SeekError::Other(Box::new(e)))?;
+            .map_err(|e| SeekError::Other(std::sync::Arc::new(e)))?;
         self.dec.reset();
         self.i = self.buf.samples().len();
         let skip = at.required_ts.saturating_sub(at.actual_ts);
@@ -121,8 +121,9 @@ impl Source for Native {
         };
         let mut left = frames.saturating_mul(self.ch as usize);
         while left > 0 {
-            self.refill()
-                .map_err(|e| SeekError::Other(Box::new(std::io::Error::other(e.to_string()))))?;
+            self.refill().map_err(|e| {
+                SeekError::Other(std::sync::Arc::new(std::io::Error::other(e.to_string())))
+            })?;
             self.i = left.min(self.buf.samples().len());
             left -= self.i;
         }

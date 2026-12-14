@@ -144,36 +144,59 @@ impl symphonia::core::io::MediaSource for Stream {
     }
 }
 
+fn probe(stream: Stream, m: Value) -> Track {
+    let mut t = Track::default();
+    let m = m.get("mainMusic").unwrap_or(&m);
+    if let Some(v) = m["musicName"].as_str() {
+        t.title = v.into()
+    }
+    t.artist = m["artist"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|x| x[0].as_str().or(x.as_str()))
+        .collect::<Vec<_>>()
+        .join(" / ");
+    t.album = m["album"].as_str().unwrap_or("").into();
+    t.seconds = m["duration"].as_f64().unwrap_or_default() as f32 / 1000.;
+
+    if t.seconds <= 0.
+        && let Ok(src) = Native::open(stream)
+    {
+        t.seconds = src.total_duration().unwrap_or_default().as_secs_f32();
+    }
+
+    t
+}
+
 fn main() -> Result<()> {
     use std::io::Write;
     let mut args = std::env::args().skip(1);
     let op = args.next().ok_or("command")?;
+    if op == "probe-batch" {
+        let files: Vec<String> = serde_json::from_reader(io::stdin().take(8 * 1024 * 1024))?;
+        if files.len() > 64 {
+            return Err("batch limit".into());
+        }
+        // A corrupt file must not invalidate the remaining rows or their ordering.
+        let tags = files
+            .into_iter()
+            .map(|file| {
+                open(&file, false)
+                    .ok()
+                    .map(|(stream, m, _)| probe(stream, m))
+            })
+            .collect::<Vec<_>>();
+        serde_json::to_writer(io::stdout().lock(), &tags)?;
+        return Ok(());
+    }
     let path = args.next().ok_or("path")?;
     let (stream, m, pic) = open(&path, op == "art")?;
     let mut out = io::BufWriter::with_capacity(32768, io::stdout().lock());
     match op.as_str() {
         "art" => out.write_all(&pic)?,
         "probe" => {
-            let mut t = Track::default();
-            let m = m.get("mainMusic").unwrap_or(&m);
-            if let Some(v) = m["musicName"].as_str() {
-                t.title = v.into()
-            }
-            t.artist = m["artist"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|x| x[0].as_str().or(x.as_str()))
-                .collect::<Vec<_>>()
-                .join(" / ");
-            t.album = m["album"].as_str().unwrap_or("").into();
-            t.seconds = m["duration"].as_f64().unwrap_or_default() as f32 / 1000.;
-
-            if t.seconds <= 0.
-                && let Ok(src) = Native::open(stream)
-            {
-                t.seconds = src.total_duration().unwrap_or_default().as_secs_f32();
-            }
+            let t = probe(stream, m);
             serde_json::to_writer(&mut out, &t)?;
         }
         "decode" => {
@@ -182,9 +205,9 @@ fn main() -> Result<()> {
             if pos > 0 {
                 src.try_seek(Duration::from_millis(pos))?;
             }
-            out.write_all(b"SBA1")?;
-            out.write_all(&src.sample_rate().to_le_bytes())?;
-            out.write_all(&src.channels().to_le_bytes())?;
+            out.write_all(b"SBA2")?;
+            out.write_all(&src.sample_rate().get().to_le_bytes())?;
+            out.write_all(&src.channels().get().to_le_bytes())?;
             for sample in src {
                 out.write_all(&sample.to_le_bytes())?;
             }

@@ -6,7 +6,7 @@ use rodio::Source;
 use serde::{Deserialize, Serialize};
 use std::{fs::File, path::Path, time::Duration};
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
-#[derive(Clone, Serialize, Deserialize, Default, Debug)]
+#[derive(Clone, Serialize, Deserialize, Default, Debug, PartialEq)]
 #[serde(default)]
 pub struct Track {
     pub path: String,
@@ -49,7 +49,7 @@ fn adapters(path: &str) -> Vec<Plugin> {
         .collect()
 }
 
-pub fn decoder(path: &str) -> Result<Box<dyn Source<Item = i16> + Send>> {
+pub fn decoder(path: &str) -> Result<Box<dyn Source<Item = f32> + Send>> {
     let adapters = adapters(path);
     let native = STANDARD.contains(&extension(Path::new(path)).as_str());
     let mut reason = "此格式没有已启用的解码插件".to_owned();
@@ -70,9 +70,12 @@ pub fn decoder(path: &str) -> Result<Box<dyn Source<Item = i16> + Send>> {
     Err(reason.into())
 }
 pub fn track(path: &str) -> Track {
-    track_tagged(path, |_| false)
+    let mut t = tags(path, |_| false);
+    enrich(std::slice::from_mut(&mut t), &[0], || false);
+    t
 }
-pub fn track_tagged(path: &str, flag: impl FnOnce(&lofty::tag::Tag) -> bool) -> Track {
+/// Built-in metadata only. Feed changed rows to enrich once per scan.
+pub fn tags(path: &str, flag: impl FnOnce(&lofty::tag::Tag) -> bool) -> Track {
     let mut t = Track {
         path: path.into(),
         embedded: Some(false),
@@ -96,30 +99,95 @@ pub fn track_tagged(path: &str, flag: impl FnOnce(&lofty::tag::Tag) -> bool) -> 
             t.album = tag.album().unwrap_or_default().into_owned();
         }
     }
-    for p in adapters(path) {
-        if p.info.fallback && t.seconds > 0. {
-            continue;
-        }
-        if let Ok(raw) = p.request(&["probe", path], vec![], 64 * 1024, Duration::from_secs(6))
-            && let Ok(meta) = serde_json::from_slice::<Track>(&raw)
-        {
-            if !meta.title.is_empty() {
-                t.title = meta.title;
-            }
-            if !meta.artist.is_empty() {
-                t.artist = meta.artist;
-            }
-            if !meta.album.is_empty() {
-                t.album = meta.album;
-            }
-            if (0.0..=86400.).contains(&meta.seconds) {
-                t.seconds = meta.seconds;
-            }
-            break;
-        }
-    }
     t
 }
+
+fn apply(t: &mut Track, meta: Track) {
+    if !meta.title.trim().is_empty() {
+        t.title = meta.title;
+    }
+    if !meta.artist.trim().is_empty() {
+        t.artist = meta.artist;
+    }
+    if !meta.album.trim().is_empty() {
+        t.album = meta.album;
+    }
+    if (0.0..=86400.).contains(&meta.seconds) {
+        t.seconds = meta.seconds;
+    }
+}
+
+fn batch(p: &Plugin, tracks: &[Track], ids: &[usize]) -> Option<Vec<Option<Track>>> {
+    let paths = ids.iter().map(|&id| &tracks[id].path).collect::<Vec<_>>();
+    let raw = p
+        .request(
+            &["probe-batch"],
+            serde_json::to_vec(&paths).ok()?,
+            ids.len() * 64 * 1024,
+            Duration::from_secs(8),
+        )
+        .ok()?;
+    let result = serde_json::from_slice::<Vec<Option<Track>>>(&raw).ok()?;
+    (result.len() == ids.len()).then_some(result)
+}
+
+/// Preserve discovery order and timestamps. A provider may set tags only.
+/// Batching reduces process startup cost for a newly selected music folder.
+pub fn enrich(tracks: &mut [Track], changed: &[usize], cancel: impl Fn() -> bool) {
+    if changed.is_empty() {
+        return;
+    }
+    let mut done = std::collections::HashSet::new();
+    for p in plugins::current()
+        .iter()
+        .filter(|p| p.active() && p.info.kind == "decoder")
+    {
+        let ids = changed
+            .iter()
+            .copied()
+            .filter(|i| {
+                let t = &tracks[*i];
+                !done.contains(i)
+                    && (!p.info.fallback || t.seconds <= 0.)
+                    && p.info.extensions.contains(&extension(Path::new(&t.path)))
+            })
+            .collect::<Vec<_>>();
+        for chunk in ids.chunks(64) {
+            if cancel() {
+                return;
+            }
+            if p.info.probe_batch
+                && chunk.len() > 1
+                && let Some(result) = batch(p, tracks, chunk)
+            {
+                for (&i, meta) in chunk.iter().zip(result) {
+                    if let Some(meta) = meta {
+                        apply(&mut tracks[i], meta);
+                        done.insert(i);
+                    }
+                }
+                continue;
+            }
+            for &i in chunk {
+                if cancel() {
+                    return;
+                }
+                let t = &mut tracks[i];
+                if let Ok(raw) = p.request(
+                    &["probe", &t.path],
+                    vec![],
+                    64 * 1024,
+                    Duration::from_secs(6),
+                ) && let Ok(meta) = serde_json::from_slice::<Track>(&raw)
+                {
+                    apply(t, meta);
+                    done.insert(i);
+                }
+            }
+        }
+    }
+}
+
 pub fn cover(path: &str) -> Option<image::RgbImage> {
     let p = Path::new(path);
     let bytes = lofty::read_from_path(p)
@@ -198,7 +266,7 @@ pub fn catalog(root: &str, mut inspect: impl FnMut(&Path)) -> Vec<String> {
 }
 pub fn check(path: &str) -> Result<()> {
     let mut d = decoder(path)?;
-    let count = d.sample_rate() as usize * d.channels() as usize / 4;
+    let count = d.sample_rate().get() as usize * d.channels().get() as usize / 4;
     if d.by_ref().take(count).count() != count {
         return Err("short".into());
     }

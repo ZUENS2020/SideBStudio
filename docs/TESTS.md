@@ -1,52 +1,65 @@
-# 0.3.0 本地界面验收
+# Side B 0.5.0 构建与验证
 
-- Windows x64 发布构建。cargo test --release --lib --bin side-b 通过 7 项。编译保留 Slint 宏默认版本提示。
-- tools/smoke.py 使用临时索引和零音量，38 首本地歌曲中搜索到 33 首 NCM。3 次通过建表、切换视图、按队列位置播放、隐藏、恢复和进度持久化检查。后台独占内存 19.50 至 19.91 MiB。
-- tools/library_bench.py 六次热启动中位数 175.2 ms，独占内存中位数 17.4 MiB。时间从创建进程到事件循环标记，排除系统托盘、全局快捷键、目录复扫与封面全部就绪时间。十万条模拟数据单次 209.0 ms，25.25 MiB。
-- --snapshot 导出界面，另用本地 MP3 副本及临时七行中文 LRC 检查十秒位置的高亮。tools/motion.py 从 out/profile/library.sqlite 创建临时库并渲染 145 帧，需 100% 缩放和 ffmpeg。已抽查队列进出、搜索、专辑详情及歌词。动画录像采用程序定时切换，不代表实际鼠标操作帧率。
-- 未逐项验证高 DPI、多屏切换、超长多行歌词、连续快速滚动及实体鼠标命中。没有对 Apple Music 全部在线页面做逐像素验收。
+记录日期为 2026 年 12 月 14 日。历史测试数据与 0.5 的程序和包格式不同，见[旧版本验收记录](history/TESTS-0.3.md)。
 
-# 0.2.0 资料库界面回归记录
+## 如何构建
 
-2026-12-14 · Windows x64 · Rust + Slint。旧界面已归档到 Git 标签 v0.1-studio。下文旧版数据用于对照，原来的透视与动效不属于现在的主程序。
+使用 Rust 2024 工具链，本地验证使用 rustc 1.98.0，依赖以 Cargo.lock 为准。Python 打包器使用 3.11 以上版本。所有命令从仓库根目录执行。基础播放器单独构建时不需要 Python、Node、FFmpeg、VST3、SQLite 或脚本引擎。
 
-- 参考 [Apple Music Windows 版迷你播放程序](https://support.apple.com/zh-cn/guide/music-windows/mus71d7dcfce/windows) 的紧凑控制与播放队列。标识、图标和布局在本项目内实现。
-- 本机 38 首歌曲。专辑按标题和第一署名艺人分组，防止合作艺人导致同一张专辑重复出现。艺人视图按照完整艺人标签分组。缺失专辑名时以曲目名代替。图片来自本地文件，发行包不包括用户封面、曲目及录屏。
-- 运行 cargo test --release --lib --bin side-b，6 项核心测试、1 项资料库分组测试通过。tools/smoke.py 三次临时资料库回归通过，覆盖网格进入详情、艺人页、歌曲列表、新建空列表、过滤、EQ、隐藏后播放、恢复、退出、再启动及浏览时播放曲目不变。音量设为 0。使用 Slint 回调和渲染快照，未覆盖全部实体鼠标和输入法行为。
-- tools/library_bench.py 用真实本地曲库，排除首次进程，六轮进程启动至事件循环标记的中位数为 164.6 ms，P95 为 177.2 ms，1.6 秒后进程私有工作集中位数为 16.68 MiB。另一次模拟十万条空路径记录测试为 216.3 ms、24.73 MiB。测试路径未注册托盘、热键和目录监视。指标不等同于首帧上屏或真实冷启动。150 ms 热启动目标仍未达成。
-- 后台静音播放窗口隐藏三次测得主进程私有工作集 18.98、19.11、19.36 MiB。当前保留缩略图供重新打开。未测量第三方扩展、显存或整机电耗。
+```sh
+cargo build --locked --release
+cargo tree --locked -p side-b --edges normal
+```
 
----
+Windows x64 使用 Visual C++ x64 工具、Windows SDK 和 Python 3.14。可选脚本隔离测试还使用 Node。在 PowerShell 执行 `./tools/build.ps1` 完整构建并检查安装包。无需 Windows 原生脚本和效果器时使用 `./tools/build.ps1 -WithoutSandbox`。安装测试在临时目录运行两次，检查文件内容及升级备份。该测试不创建用户开始菜单快捷方式。
 
-# 0.1.0 开发预览 · 验收记录
+Linux 和 macOS 使用系统原生 Rust 工具链。Linux 编译需 pkg-config、ALSA 和 Fontconfig 开发包，桌面端需要对应运行库、字体、X11 或 Wayland。macOS 使用 Xcode Command Line Tools、系统 SQLite、Core Audio，生成的应用和 worker 仅使用本机临时签名。该包未经过 Apple 公证。
 
-2026-12-14，Windows x64，i9-12900H，Rust 1.98 MSVC。所有构建、测试和资料仅限本机。测试模式使用 SIDEB_HOME 指向单独的临时目录。未安装到系统，未切换壁纸。
+```sh
+cargo test --workspace --release --locked
+cargo build --workspace --release --bins --locked
+python tools/package_tests.py
+python tools/package.py
+```
 
-## 原型与参考
+输出在 `dist/0.5.0`。可执行 `python tools/verify_release.py dist/0.5.0`，在不运行包内代码的情况下复核压缩包、脚本、原生程序和校验清单。基础版与插件分别归档，额外生成 SDK 和 SHA-256 清单。参数 `--source` 将当前 Git HEAD 写入源码包，须先提交需交付的修改。CI 见 [desktop.yml](../.github/workflows/desktop.yml)，包括 Windows、Linux、Apple 芯片与 Intel Mac，系统标签参照 [GitHub 托管运行器](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)。本地没有推送或触发远程运行。
 
-对照两段用户录屏，重新抽取 5.98 秒帧。固定第三行，对齐标题、序号和封面位置，按输入方向计算旧条缩短与新条增长。透视投影用同一相机，封面与上平面共用坐标。CPU 光栅化 540 像素方图，鼠标停止后不继续计算。录屏帧不入发行包。
-四个仓库按固定提交下载于 reference，文件数和校验见 sources.txt，重建用 python tools/references.py。设计参考包括 [D-CELL](https://whitelabel.unbeatablegame.com/press-kit)、[foobar2000 的组件与无缝播放](https://www.foobar2000.org/?page=Overview) 以及 [MusicBee 的影院界面讨论](https://getmusicbee.com/forum/index.php?topic=39780.0)。
+## 自动化回归
 
-## 已跑过
+带 `view-tests` 的程序用于测试，不作为发行二进制。隔离测试使用临时用户目录，音乐增删操作仅发生在测试夹具内。Windows 完整包先运行一次构建脚本生成可选运行时。若跳过可选运行时，给下面两个 Python 命令都追加 `--without-sandbox`。
 
-- cargo test --release --lib 共 6 项，含 EQ、搜索组合、歌单排序与改名、预览不改队列、透视投影、脚本校验。
-- cargo run --release --bin verify，38/38 个文件读到封面并解码前 250 ms，跳至第 7 秒可继续取样。33 首 NCM、5 首 MP3。排除四个应用提示音。
-- ffmpeg 正弦测试文件每种 12 秒，文件名含中文。AAC、AIFF、FLAC、M4A、MP3、OGG、Opus、WAV、WMA、WV 共 10 种通过相同采样和跳转检查。部分路径用 FFmpeg 子进程。原封装遇到 FLAC 不可定位和 M4A 初始化异常，换为直接实现 Symphonia MediaSource 后重测通过。
-- cargo run --release --bin playcheck，默认设备，程序音量 0，验证进度、预览不中断、暂停、恢复、50% 跳转与切歌。未做主观听音评测。
-- python tools/smoke.py 运行三次全应用回调测试，覆盖首屏、规则过滤、歌单、各页面、隐藏窗口播放、恢复、退出和数据库持久化。曾发现 Windows 关闭时线程析构崩溃，显式释放播放器和监视器后已通过。三轮后台主进程私有工作集 10.59、10.48、11.18 MiB。1 秒 CPU 采样读数均为 0，不能推断持续零开销。
-- cargo run --release --bin soak 反复解码 399 首次，累计 86471.6 秒 PCM，耗时 96.77 秒。此项只覆盖快速解码。
-- python tools/isolation.py 验证 JS、Python 基础输出、JS 无法连接本机测试监听器、死循环超时退出。Windows 会创建并清理临时 AppContainer。只测试了一个回环地址，不代表完整沙箱审计。
-- VST3 测试使用 vst3 0.3.0 crate 的 gain 示例 DLL。tools/fxcheck.py 验证独立进程的输入输出，cargo run --release --bin extensions 验证脚本结果及播放链的 8192 个样本，0.4 × 0.5 得到 0.2。未捆绑该测试 DLL。
-- 主程序 --snapshot 使用 Slint 自带渲染快照，检查选歌、曲库、播放、EQ、关于、歌单和透视。脚本回调测试不能替代物理键鼠、输入法及多显示器测试。
+```sh
+cargo build --workspace --release --locked --bins --features view-tests
+python tools/bundles.py --stage out/dev
+python tools/package_tests.py --ui
+```
 
-## 性能口径
+- 在上一条测试命令追加 `--real "音乐目录" --ncm N`，用该目录的实际 NCM 数量替换 N。每个真实文件检查封面、初始解码和跳转。Windows 和 Linux 的测试音频设备需要可用，自动化测试音量为零。FFmpeg 和 ffprobe 在 PATH 中时生成额外格式夹具。
+- Windows 可执行 `python tools/isolation.py`。VST3 测试 `python tools/fxcheck.py` 需要另行构建的增益测试模块 `out/gain/release/examples/gain.dll`。该模块不随用户包分发。
+- 启动测量使用 `python tools/bench_core.py --stage out/dev --library "音乐目录" --count 5`，需安装 psutil。计时从启动进程到 Slint 的第一次完整快照，以及扫描完成后的快照。以 2.1 秒静置后的 USS 作为进程独占内存估算，不计系统共享库或另开的 Studio。
+- 沉浸页测量使用 `python tools/listen_probe.py "已有的 library.sqlite" --stage out/dev --song "曲名片段" --mode ink --size 1280x960 --dest out/words`。源库以只读方式复制到临时目录，需包含至少两首可读歌曲。默认使用自拟歌词测试逐字、双语和间奏。可选模式为 `capture`、`voices`、`search`、`stress`、`perf` 与 `film`。搜索测试配合 `--real` 指定实际带歌词的曲目。录像需要 FFmpeg，输出为静音视频。
 
-tools/bench.py 使用相同 1 万条模拟元数据，两套 release 程序均创建 1120×690 逻辑像素窗口。Python 计时至事件循环写出就绪标记，排除首轮，统计剩余六轮。USS 是私有工作集估算，private 为私有提交量。GPUI 仅为选歌基准原型，未覆盖 Slint 全部页面、托盘和脚本。benchmark.csv 为第一轮原始值，Slint 响应中位数 170.6 ms，GPUI 825.2 ms。工作集约 9 与 21 MiB。以这些数据暂选 Slint，未完成视觉、帧时间等全部加权项。
+## 本机实测范围
 
-## 待实现或待验收
+- Windows x64 和 WSL Ubuntu 26.04 x86_64 分别通过 31 项工作区测试，以及额外的发行插件集成测试。Linux 窗口使用 Xvfb 和 PulseAudio 虚拟输出，没有连接真实 Linux 音箱。另用 Ubuntu 22.04 运行库打开首屏与路径输入框。Linux 发行文件按 glibc 2.35 重新链接。没有单独验证 Wayland 和系统门户的原生文件选择器。
+- Apple 芯片和 Intel macOS 各执行 `cargo check --workspace --locked --all-targets`，对应目标为 `aarch64-apple-darwin` 和 `x86_64-apple-darwin`。这只验证条件编译、类型及依赖，不包含在 Mac 上的链接、图形、音频和安装测试。
+- 两个实际运行环境中，用户音乐目录的 38 首歌曲都能读取封面、解码并定位。其中 33 首是 NCM。NCM 插件还会按清单忽略播放器安装目录的 resource 子目录。因此基础版扫描 9 项，启用 NCM 后为 38 项，其中 5 首是 MP3。每一首 NCM 的批量标题、艺人、专辑和时长都与逐个读取一致。插入一个损坏文件不会造成结果错位。
+- WAV、FLAC、MP3、AAC/M4A、Vorbis/OGG、Opus、AIFF 和 WMA 夹具，包含中文、日文、长文件名、无标签及无封面。比较测试前后夹具哈希。切换转换器、歌词、译文、脚本引擎、Studio 和 NCM，覆盖了未启用、依赖缺失、卸载、更新、损坏、错误平台和文件路径越界。检查了域名授权、撤销及重装清空授权，未进行公网连通测试。
+- 实际 Windows 窗口中选择过文件夹、批量安装、启用、滚动、点歌、定位、切换 Studio、按真实歌词搜索和返回。另从正式 ZIP 解出干净副本，使用自拟网易云格式逐字与译文 JSON 验证无封面歌曲的读入和返回。测试不向其他应用注入代码，未修改歌曲。
+- 单独测试 Windows Python、Node、阻断本机回环请求、死循环超时和 AppContainer VST3 增益响应。VST3 只测了一个立体声增益实例，输入 0.4，经 0.5 增益输出约 0.2。
 
-- P1/P2 仍需真实冷启动、帧时间、显存、多屏 DPI 和物理键鼠测试。缺完整场景插画、精细转场及多款迷你播放器。
-- P3/P4 待补非 NCM 私有格式适配、CUE、专辑墙、标签批改、去重和移动关联、FTS 与拼音、复杂歌单编辑与撤销、统计报告。现有智能搜索为简单的与或组合。当前预览采用路径对应的稳定数组索引。
-- P5 待补桌面歌词、逐字及双语排版、独占模式、ReplayGain、更多 EQ、无缝与交叉淡化、自定义热键和开机启动。
-- P6 当前脚本只支持手动执行、元数据输入及搜索和 EQ 输出，JS 依赖本机 Node。尚无联网授权代理、任意主题与页面扩展、第三方解码 SDK，未支持 VST3 原生编辑器、多效果器链和延迟补偿。音频处理存在同步等待，不能保证专业低延迟。
-- P7 未做 8/24 小时实际连续运行、多设备热切换和完整安全审计。安装包只在独立目录验证，未签名。当前版本仅供本机试用。
+### 歌词高亮
+
+按用户给出的句子检查七个时间位置和三档高亮权重。对比未调色的清晰字形透明度，要求每个像素的覆盖值不超出字形，未唱部分保持可见，预乘白色通道与 alpha 一致。另测断行、词内推进和合唱。截取 1280×960、1920×1080、2560×1440、3440×1440 和 3840×2160 实际渲染的六个时刻。逐字没有位移，笔画外无叠加光晕。前后文仍有柔焦，当前行不参与背景模糊。
+
+### 性能记录
+
+在同一台 Windows 电脑、同一目录使用优化构建的测试窗口。第一次读取使用空索引，未清空操作系统文件缓存。后续五次取中位数。所列内存是基础播放器的静置 USS。
+
+| 已启用的扩展 | 首次读完 | 后续首帧 | 后续读完 | 独占内存 |
+| --- | ---: | ---: | ---: | ---: |
+| 无 | 213 ms | 175 ms | 196 ms | 6.96 MiB |
+| NCM | 216 ms | 178 ms | 203 ms | 6.94 MiB |
+| NCM、Studio、本地歌词、译文 | 318 ms | 232 ms | 254 ms | 6.89 MiB |
+
+在这批文件上，逐首调用工作进程的 NCM 首轮合计约 2.88 秒，改为批量后合计 216 毫秒。静置一秒采样的 CPU 占用中位数低于测量分辨率。沉浸歌词测试窗口在 2560×1440 约每秒更新 58 次，在 3840×2160 约每秒 46 次。后者未达到稳定 60 次。采样包含逐字、滚动与背景，未测物理显示器的呈现帧率。

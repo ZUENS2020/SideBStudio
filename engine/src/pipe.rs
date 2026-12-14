@@ -40,14 +40,11 @@ impl Pipe {
                 if n == 0 {
                     break;
                 }
-                let n = if n % 2 == 1 {
-                    if input.read_exact(&mut buf[n..n + 1]).is_err() {
-                        break;
-                    }
-                    n + 1
-                } else {
-                    n
-                };
+                let aligned = n.next_multiple_of(4);
+                if input.read_exact(&mut buf[n..aligned]).is_err() {
+                    break;
+                }
+                let n = aligned;
                 if send.send(buf[..n].to_vec()).is_err() {
                     break;
                 }
@@ -69,7 +66,7 @@ impl Pipe {
             .map_err(|_| "无法启动解码器")?;
         pipe.rate = u32::from_le_bytes(header[4..8].try_into().unwrap());
         pipe.channels = u16::from_le_bytes(header[8..10].try_into().unwrap());
-        if &header[0..4] != b"SBA1"
+        if &header[0..4] != b"SBA2"
             || !(1..=16).contains(&pipe.channels)
             || !(1000..=768000).contains(&pipe.rate)
         {
@@ -89,33 +86,33 @@ impl Drop for Pipe {
     }
 }
 impl Iterator for Pipe {
-    type Item = i16;
-    fn next(&mut self) -> Option<i16> {
+    type Item = f32;
+    fn next(&mut self) -> Option<f32> {
         if self.at >= self.buf.len() {
             self.buf = self.chunks.recv_timeout(Duration::from_secs(2)).ok()?;
             self.at = 0;
         }
-        let s = i16::from_le_bytes([self.buf[self.at], self.buf[self.at + 1]]);
-        self.at += 2;
-        Some(s)
+        let s = f32::from_le_bytes(self.buf[self.at..self.at + 4].try_into().unwrap());
+        self.at += 4;
+        Some(if s.is_finite() { s.clamp(-1., 1.) } else { 0. })
     }
 }
 impl Source for Pipe {
-    fn current_frame_len(&self) -> Option<usize> {
+    fn current_span_len(&self) -> Option<usize> {
         None
     }
-    fn channels(&self) -> u16 {
-        self.channels
+    fn channels(&self) -> rodio::ChannelCount {
+        rodio::ChannelCount::new(self.channels).unwrap()
     }
-    fn sample_rate(&self) -> u32 {
-        self.rate
+    fn sample_rate(&self) -> rodio::SampleRate {
+        rodio::SampleRate::new(self.rate).unwrap()
     }
     fn total_duration(&self) -> Option<Duration> {
         None
     }
     fn try_seek(&mut self, pos: Duration) -> std::result::Result<(), SeekError> {
         let replacement = Self::spawn(self.plugin.clone(), &self.path, pos)
-            .map_err(|e| SeekError::Other(Box::new(io::Error::other(e.to_string()))))?;
+            .map_err(|e| SeekError::Other(std::sync::Arc::new(io::Error::other(e.to_string()))))?;
         *self = replacement;
         Ok(())
     }

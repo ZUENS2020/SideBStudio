@@ -9,6 +9,7 @@
     "ncm"
   ],
   "priority": 40,
+  "probe_batch": true,
   "skip_with_marker": {
     "cloudmusic.exe": "resource"
   }

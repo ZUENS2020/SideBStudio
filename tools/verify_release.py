@@ -1,0 +1,133 @@
+"""Validate distributed archives in place without extracting or running them."""
+
+import argparse
+import hashlib
+import io
+import json
+import tarfile
+import zipfile
+from pathlib import Path, PurePosixPath
+
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def clean(name):
+    p = PurePosixPath(name)
+    assert not p.is_absolute() and ".." not in p.parts and "\\" not in name
+    assert not set(p.parts).intersection(
+        {"Data", "__pycache__", ".git", "target", "out", "reference", ".cargo-cache"}
+    )
+    assert p.suffix.lower() not in {
+        ".ncm",
+        ".mp3",
+        ".ogg",
+        ".wav",
+        ".flac",
+        ".m4a",
+        ".sqlite",
+        ".mp4",
+    }
+    assert p.name not in {
+        "library.sqlite",
+        "player.json",
+        "frontend.json",
+        "grants.json",
+    }
+
+
+def core(archive):
+    if archive.suffix == ".zip":
+        with zipfile.ZipFile(archive) as z:
+            assert z.testzip() is None
+            files = {f: z.read(f) for f in z.namelist()}
+            assert len(files) == len(z.infolist())
+    else:
+        with tarfile.open(archive) as tar:
+            files = {f.name: tar.extractfile(f).read() for f in tar if f.isfile()}
+            assert len(files) == len(tar.getmembers())
+            assert tar.getmember("SideB/SideB").mode == 0o755
+    for name in files:
+        clean(name)
+        assert not name.endswith(".sbp") and "Plugins" not in PurePosixPath(name).parts
+    if "-macOS-" in archive.name:
+        assert "SideB/Side B.app/Contents/MacOS/SideB" in files
+        return set(
+            json.loads(files["SideB/Side B.app/Contents/Resources/sideb.catalog.json"])
+        )
+    expected = {"SideB/README.md", "SideB/NOTICE.txt", "SideB/sideb.catalog.json"}
+    expected.update(
+        {"SideB/SideB.exe", "SideB/portable.flag"}
+        if "-Windows-" in archive.name
+        else {"SideB/SideB"}
+    )
+    assert set(files) == expected
+    return set(json.loads(files["SideB/sideb.catalog.json"]))
+
+
+def verify(folder):
+    hashes = {}
+    for line in (folder / "SHA256SUMS.txt").read_text(encoding="ascii").splitlines():
+        expected, name = line.split("  ", 1)
+        assert name == Path(name).name and name not in hashes
+        assert digest((folder / name).read_bytes()) == expected, name
+        hashes[name] = expected
+    assert set(hashes) == {
+        p.name for p in folder.iterdir() if p.suffix in (".gz", ".zip", ".exe")
+    }
+    count = 0
+    for file in folder.glob("*-Plugins.zip"):
+        base = file.name.removesuffix("-Plugins.zip")
+        platform = base.removeprefix("SideB-").lower()
+        pins = core(
+            folder / (base + (".tar.gz" if platform.startswith("linux") else ".zip"))
+        )
+        found = set()
+        ids = set()
+        with zipfile.ZipFile(file) as z:
+            assert z.testzip() is None
+            for name in z.namelist():
+                if name in {"README.md", "NOTICE.txt"}:
+                    continue
+                clean(name)
+                with zipfile.ZipFile(io.BytesIO(z.read(name))) as package:
+                    raw = package.read("plugin.json")
+                    m = json.loads(raw)
+                    assert (
+                        m["api"] == 1
+                        and name == "Plugins/" + m["id"] + ".sbp"
+                        and m["id"] not in ids
+                    )
+                    ids.add(m["id"])
+                    payload = m.get("files", {})
+                    assert set(package.namelist()) == set(payload) | {"plugin.json"}
+                    assert len(package.namelist()) == 1 + len(payload)
+                    for rel, expected in payload.items():
+                        clean(rel)
+                        assert digest(package.read(rel)) == expected
+                    if m["kind"] in ("js-command", "js-lyrics"):
+                        assert set(payload) == {"main.js"}
+                    elif m["kind"] == "sidecar":
+                        assert not payload
+                    else:
+                        assert m["platforms"] == [platform]
+                        found.add(digest(raw))
+        assert found == pins and len(ids) >= 10
+        assert "domain-example" not in ids
+        print(platform, len(ids), "plugins,", len(pins), "native pins OK")
+        count += 1
+    assert count > 0
+    for name in ("SideB-Source.zip", "SideB-SDK.zip"):
+        if name in hashes:
+            with zipfile.ZipFile(folder / name) as z:
+                assert z.testzip() is None
+                for f in z.namelist():
+                    clean(f)
+    print(len(hashes), "archive checksums OK")
+
+
+if __name__ == "__main__":
+    cli = argparse.ArgumentParser()
+    cli.add_argument("folder", type=Path)
+    verify(cli.parse_args().folder)

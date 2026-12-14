@@ -12,7 +12,7 @@ fn main() -> Result<()> {
     while seconds < 86400. {
         for path in &items {
             let mut input = decoder(path)?;
-            let rate = input.sample_rate() as f64 * input.channels() as f64;
+            let rate = input.sample_rate().get() as f64 * input.channels().get() as f64;
             let n = input.by_ref().count();
             if n == 0 {
                 return Err("zero samples".into());
