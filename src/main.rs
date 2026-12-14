@@ -1,7 +1,11 @@
 #![windows_subsystem = "windows"]
 mod glass;
 mod library_ui;
+mod listen;
 mod ui;
+#[cfg(feature = "view-tests")]
+#[path = "../tools/validation.rs"]
+mod validation;
 use side_b::scripts;
 use side_b::{deck::*, media};
 use slint::{ComponentHandle, Model, ModelRc, SharedPixelBuffer, Timer, TimerMode, VecModel};
@@ -22,47 +26,15 @@ fn progress(u: &Studio, d: &Deck) {
         .or(d.preview())
         .map(|i| d.tracks[i].seconds)
         .unwrap_or(0.);
-    u.set_timing(format!("{}  /  {}", clock(d.s.pos), clock(end)).into());
-    u.set_position((d.s.pos / end.max(1.)).min(1.));
-    u.set_playing(d.playing());
-    let n = d
-        .lines
-        .partition_point(|x| x.0 <= d.s.pos + d.s.lyric_offset as f32 / 1000.);
-    u.set_line(n as i32 - 1);
-    u.set_lyric(
-        if n == 0 {
-            if d.lines.is_empty() {
-                "暂无歌词"
-            } else {
-                "···"
-            }
-        } else {
-            &d.lines[n - 1].1
-        }
-        .into(),
-    );
-    u.set_adjacent(d.lines.get(n).map(|x| x.1.as_str()).unwrap_or("").into())
+    listen::time_labels(u, d, d.playback_time(), end);
 }
 fn sync(u: &Studio, a: &mut App) {
-    let d = &a.d;
     if u.get_panel() {
-        u.set_upcoming(ModelRc::new(VecModel::from(
-            d.s.queue
-                .iter()
-                .filter_map(|&id| d.tracks.get(id))
-                .map(|t| slint::SharedString::from(t.title.as_str()))
-                .collect::<Vec<_>>(),
-        )));
-        u.set_cursor(d.s.cursor as i32);
+        let jump = u.get_cursor() != a.d.s.cursor as i32
+            || u.get_queue_count() != a.d.s.queue.len() as i32;
+        library_ui::queue(u, a, jump);
     }
-    if u.get_page() == 2 {
-        u.set_verses(ModelRc::new(VecModel::from(
-            d.lines
-                .iter()
-                .map(|(_, s)| slint::SharedString::from(s.as_str()))
-                .collect::<Vec<_>>(),
-        )));
-    }
+    let d = &a.d;
     u.set_group(d.kind.as_str().into());
     u.set_count(
         format!(
@@ -114,6 +86,7 @@ fn sync(u: &Studio, a: &mut App) {
     );
     progress(u, d);
     library_ui::rebuild(u, a);
+    listen::sync(u, &mut a.d);
 }
 fn watch(u: &Studio, a: &mut App) {
     use notify::{RecursiveMode, Watcher};
@@ -150,6 +123,8 @@ fn watch(u: &Studio, a: &mut App) {
                             | "aiff"
                             | "ape"
                             | "lrc"
+                            | "yrc"
+                            | "ttml"
                     )
                 })
             }) {
@@ -187,6 +162,12 @@ fn rescan(u: &Studio, a: &mut App) {
             APP.with_borrow_mut(|a| {
                 a.scanning = false;
                 a.d.install(data);
+                let id = a.d.current().or(a.d.preview());
+                if u.get_page() == 2 {
+                    a.d.load_sheet(id)
+                } else {
+                    a.d.lyric_id = None;
+                }
                 if u.get_page() == 11 || (u.get_page() == 2 && a.shelf.listening_from == 11) {
                     a.d.view = a.shelf.detail_ids.clone();
                 }
@@ -195,11 +176,14 @@ fn rescan(u: &Studio, a: &mut App) {
         });
     });
 }
-fn folder(u: &Studio, mode: String) {
+fn folder(u: &Studio, mode: String, for_track: Option<String>) {
     let w = u.as_weak();
     std::thread::spawn(move || {
         use std::os::windows::process::CommandExt;
         let picker = match mode.as_str() {
+            "attach" => {
+                "$d=New-Object Windows.Forms.OpenFileDialog; $d.Title='选择本地歌词'; $d.Filter='本地歌词|*.lrc;*.ttml;*.yrc;*.txt'; $prop='FileName'"
+            }
             "import" => {
                 "$d=New-Object Windows.Forms.OpenFileDialog; $d.Filter='Playlists|*.m3u;*.m3u8;*.pls'; $prop='FileName'"
             }
@@ -208,14 +192,77 @@ fn folder(u: &Studio, mode: String) {
             }
             _ => "$d=New-Object Windows.Forms.FolderBrowserDialog; $prop='SelectedPath'",
         };
-        if let Ok(o)=std::process::Command::new("powershell.exe").creation_flags(0x08000000).args(["-NoProfile","-STA","-Command",&format!(r#"Add-Type -AssemblyName System.Windows.Forms; [Console]::OutputEncoding=[Text.Encoding]::UTF8; {picker}; if($d.ShowDialog() -eq 'OK'){{[Console]::Write($d.$prop)}}"#)]).output(){
- let p=String::from_utf8_lossy(&o.stdout).trim().to_owned();
- if !p.is_empty()&&mode!="folder"{let _=w.upgrade_in_event_loop(move|u|APP.with_borrow_mut(|a|{let r=if mode=="import"{a.d.import(p.as_ref())}else{a.d.export(p.as_ref())};a.d.error=match r{Ok(())=>"歌单操作完成".into(),Err(e)=>e.to_string()};sync(&u,a)}));}
- else if std::path::Path::new(&p).is_dir(){let _=w.upgrade_in_event_loop(move|u|APP.with_borrow_mut(|a|{if !a.d.s.roots.contains(&p){a.d.s.roots.push(p);watch(&u,a)}rescan(&u,a);sync(&u,a)}));}
- }
+        let script = format!(
+            r#"Add-Type -AssemblyName System.Windows.Forms; [Console]::OutputEncoding=[Text.Encoding]::UTF8; {picker}; if($d.ShowDialog() -eq 'OK'){{[Console]::Write($d.$prop)}}"#
+        );
+        let result = std::process::Command::new("powershell.exe")
+            .creation_flags(0x08000000)
+            .args(["-NoProfile", "-STA", "-Command", &script])
+            .output();
+        let file = match result {
+            Ok(result) if result.status.success() => {
+                String::from_utf8_lossy(&result.stdout).trim().to_owned()
+            }
+            _ => {
+                let _ = w.upgrade_in_event_loop(|u| u.set_status("文件选择窗口未能打开".into()));
+                return;
+            }
+        };
+        if file.is_empty() {
+            return;
+        }
+        let valid = mode != "attach" || side_b::lyrics::file(file.as_ref()).is_some();
+        let _ = w.upgrade_in_event_loop(move |u| {
+            APP.with_borrow_mut(|a| {
+                match mode.as_str() {
+                    "attach" => {
+                        if valid && let Some(track) = for_track {
+                            let current = a.d.current().or(a.d.preview());
+                            let shown = current.is_some_and(|i| a.d.tracks[i].path == track);
+                            a.d.s.lyric_files.insert(track, file);
+                            a.d.save();
+                            a.d.refresh_lyric_filter();
+                            if shown {
+                                a.d.load_sheet(current);
+                                u.set_show_words(true);
+                            }
+                        } else {
+                            a.d.error = "无法读取歌词，请检查文件编码和时间标签".into()
+                        }
+                    }
+                    "import" | "export" => {
+                        let result = if mode == "import" {
+                            a.d.import(file.as_ref())
+                        } else {
+                            a.d.export(file.as_ref())
+                        };
+                        a.d.error = match result {
+                            Ok(()) => "歌单操作完成".into(),
+                            Err(e) => e.to_string(),
+                        };
+                    }
+                    _ if std::path::Path::new(&file).is_dir() => {
+                        if !a.d.s.roots.contains(&file) {
+                            a.d.s.roots.push(file);
+                            watch(&u, a)
+                        }
+                        rescan(&u, a)
+                    }
+                    _ => return,
+                }
+                sync(&u, a)
+            })
+        });
     });
 }
 fn dispatch(u: &Studio, k: &str, n: i32) {
+    if k == "listen" {
+        if u.get_page() == 2 {
+            listen::leave(u)
+        } else {
+            listen::enter(u)
+        }
+    }
     if k == "restore" {
         let p = APP.with_borrow(|a| a.mini_from);
         dispatch(u, "page", p);
@@ -227,7 +274,48 @@ fn dispatch(u: &Studio, k: &str, n: i32) {
     APP.with_borrow_mut(|a| {
         a.d.error.clear();
         match k {
-            "panel" => u.set_panel(!u.get_panel()),
+            "panel" => {
+                if !u.get_panel() {
+                    glass::capture(u, glass::Layer::Queue);
+                    u.set_cursor(-1);
+                }
+                u.set_panel(!u.get_panel())
+            }
+            "attach" | "reload" => {
+                let id = a.d.current().or(a.d.preview());
+                if let Some(i) = id {
+                    let path = a.d.tracks[i].path.clone();
+                    if k == "attach" {
+                        folder(u, k.into(), Some(path));
+                        return;
+                    }
+                    a.d.s.lyric_files.remove(&path);
+                    a.d.refresh_lyric_filter();
+                    a.d.load_sheet(id);
+                    a.d.save();
+                    u.set_show_words(true);
+                } else {
+                    a.d.error = "先从资料库选择一首歌曲".into()
+                }
+            }
+            "translation" | "crisp" | "zoom" | "motion" => {
+                match k {
+                    "translation" => a.d.s.hide_translation = !a.d.s.hide_translation,
+                    "crisp" => a.d.s.clear_lyrics = !a.d.s.clear_lyrics,
+                    "zoom" => {
+                        a.d.s.lyric_zoom = if n == 0 {
+                            0
+                        } else {
+                            (a.d.s.lyric_zoom + n).clamp(-4, 5)
+                        }
+                    }
+                    _ => {
+                        a.d.s.still = !u.get_still();
+                        u.set_still(a.d.s.still);
+                    }
+                }
+                a.d.save()
+            }
             "listen" => {
                 if u.get_page() == 2 {
                     u.set_page(a.shelf.listening_from);
@@ -289,7 +377,7 @@ fn dispatch(u: &Studio, k: &str, n: i32) {
                     u.window().set_size(a.previous)
                 }
             }
-            "folder" => folder(u, k.into()),
+            "folder" => folder(u, k.into(), None),
             "scan" => rescan(u, a),
             "quit" => {
                 a.d.save();
@@ -332,6 +420,9 @@ fn dispatch(u: &Studio, k: &str, n: i32) {
                 u.set_volume(a.d.s.volume);
                 u.set_delay(format!("{} ms", a.d.s.lyric_offset).into());
                 progress(u, &a.d);
+                if k != "volume" && k != "mute" {
+                    listen::reset(u)
+                }
             }
             "eq" => {
                 u.get_eq()
@@ -428,6 +519,29 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Err(std::fs::TryLockError::Error(e)) => return Err(e.into()),
     }
     let u = Studio::new()?;
+    listen::bind(&u);
+    let w = u.as_weak();
+    u.on_queue_window(move || {
+        if let Some(u) = w.upgrade() {
+            if u.get_panel() {
+                APP.with_borrow_mut(|a| library_ui::queue(&u, a, false));
+            } else {
+                let weak = u.as_weak();
+                Timer::single_shot(Duration::from_millis(355), move || {
+                    if let Some(u) = weak.upgrade().filter(|u| !u.get_panel()) {
+                        u.set_upcoming(ModelRc::default());
+                        u.set_queue_glass(slint::Image::default());
+                    }
+                });
+            }
+        }
+    });
+    let w = u.as_weak();
+    u.on_frost(move || {
+        if let Some(u) = w.upgrade() {
+            glass::capture(&u, glass::Layer::Menu)
+        }
+    });
     let w = u.as_weak();
     u.on_refract(move || {
         if let Some(u) = w.upgrade() {
@@ -436,11 +550,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
     u.set_still(
         std::env::args().any(|x| x == "--snapshot")
-            || std::env::var_os("SIDEB_REDUCE_MOTION").is_some(),
+            || std::env::var_os("SIDEB_REDUCE_MOTION").is_some()
+            || APP.with_borrow(|a| a.d.s.still),
     );
     let motion =
         std::env::var_os("SIDEB_HOME").is_some() && std::env::args().any(|x| x == "--motion");
-    let test = motion || std::env::args().any(|x| x == "--snapshot" || x == "--bench");
+    #[cfg(feature = "view-tests")]
+    let validating =
+        std::env::var_os("SIDEB_HOME").is_some() && std::env::args().any(|x| x == "--view-test");
+    #[cfg(not(feature = "view-tests"))]
+    let validating = false;
+    let test =
+        validating || motion || std::env::args().any(|x| x == "--snapshot" || x == "--bench");
     if std::env::var_os("SIDEB_HOME").is_some() && std::env::args().any(|x| x == "--selfcheck") {
         let w = u.as_weak();
         Timer::single_shot(Duration::from_millis(1100), move || {
@@ -576,6 +697,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     a.d.refresh()
                 }
                 "list" => {
+                    if u.get_page() == 2 {
+                        u.window().set_fullscreen(false);
+                    }
                     u.set_page(1);
                     a.shelf.chunk = 0;
                     a.d.query.clear();
@@ -595,7 +719,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         a.d.edit(&name, false)
                     }
                 }
-                "import" | "export" => folder(&u, k.into()),
+                "import" | "export" => folder(&u, k.into(), None),
                 _ => {
                     if let Err(e) = a.d.arrange(&k, &name) {
                         a.d.error = e.to_string()
@@ -635,12 +759,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 if before != a.d.current() || !a.d.playing() {
                     sync(&w.unwrap(), a)
                 } else if w.unwrap().window().is_visible() {
-                    progress(&w.unwrap(), &a.d)
+                    progress(&w.unwrap(), &a.d);
+                    listen::request(&w.unwrap())
                 }
             }
         })
     });
     u.show()?;
+    #[cfg(feature = "view-tests")]
+    if validating {
+        validation::start(&u);
+    }
     if motion {
         let w = u.as_weak();
         for frame in 0..146 {
@@ -703,6 +832,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     u.set_drawer(true)
                 } else {
                     dispatch(&u, "page", i);
+                }
+                if u.get_page() == 2 {
+                    APP.with_borrow(|a| listen::frame(&u, &a.d));
                 }
                 glass::refresh(&u);
                 if let Ok(img) = u.window().take_snapshot() {

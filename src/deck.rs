@@ -23,6 +23,11 @@ pub struct Session {
     pub device: String,
     pub speed: i32,
     pub lyric_offset: i32,
+    pub lyric_files: BTreeMap<String, String>,
+    pub hide_translation: bool,
+    pub clear_lyrics: bool,
+    pub lyric_zoom: i32,
+    pub still: bool,
     pub rules: BTreeMap<String, String>,
 }
 pub struct Deck {
@@ -37,7 +42,9 @@ pub struct Deck {
     pub error: String,
     pub offset: f32,
     pub db: Connection,
-    pub lines: Vec<(f32, String)>,
+    pub sheet: crate::lyrics::Sheet,
+    pub lyric_id: Option<usize>,
+    pub revision: u64,
     pub bag: Vec<usize>,
     pub back: Vec<usize>,
     pub effect: Option<String>,
@@ -65,14 +72,17 @@ pub fn label(t: &Track) -> String {
     format!("{}   /   {}", t.artist, t.album)
 }
 pub fn scan(roots: Vec<String>, old: Vec<Track>) -> Vec<Track> {
+    // WalkDir preserves the spelling of the root. Picker paths and the automatic
+    // Windows root can use different separators for exactly the same file.
+    let key = |path: &str| path.replace('/', "\\").to_lowercase();
     let mut map: HashMap<_, _> = old
         .iter()
         .enumerate()
-        .map(|(i, t)| (t.path.to_lowercase(), i))
+        .map(|(i, t)| (key(&t.path), i))
         .collect();
     let mut data = old;
     for root in roots {
-        let mut all = files(&root);
+        let (mut all, lyrics) = catalog(&root);
         all.sort();
         for p in all {
             let stamp = std::fs::metadata(&p)
@@ -81,15 +91,28 @@ pub fn scan(roots: Vec<String>, old: Vec<Track>) -> Vec<Track> {
                 .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
                 .map(|x| x.as_millis() as u64)
                 .unwrap_or(0);
-            let id = *map.entry(p.to_lowercase()).or_insert(data.len());
-            if data.get(id).is_some_and(|t| t.stamp == stamp) {
+            let id = *map.entry(key(&p)).or_insert(data.len());
+            let sidecar = !lyrics.is_empty()
+                && lyrics.contains(
+                    &std::path::Path::new(&p)
+                        .with_extension("")
+                        .to_string_lossy()
+                        .to_lowercase(),
+                );
+            if let Some(t) = data.get_mut(id)
+                && t.stamp == stamp
+                && t.embedded.is_some()
+            {
+                t.sidecar = sidecar;
                 continue;
             }
             let mut t = track(&p);
+            t.sidecar = sidecar;
             t.stamp = stamp;
             if id == data.len() {
                 data.push(t)
             } else {
+                t.path.clone_from(&data[id].path);
                 data[id] = t
             }
         }
@@ -146,7 +169,9 @@ impl Deck {
             error: String::new(),
             offset: 0.,
             db,
-            lines: vec![],
+            sheet: Default::default(),
+            lyric_id: None,
+            revision: 0,
             bag: vec![],
             back: vec![],
             effect: None,
@@ -154,7 +179,6 @@ impl Deck {
         d.refresh();
         if let Some(i) = d.current() {
             d.focus = i;
-            d.lines = lyrics(&d.tracks[i].path)
         }
         d
     }
@@ -190,6 +214,22 @@ impl Deck {
     pub fn preview(&self) -> Option<usize> {
         self.view.get(self.focus).copied()
     }
+    pub fn refresh_lyric_filter(&mut self) {
+        let tests_lyrics =
+            |q: &str| q.contains("有歌词") || q.to_ascii_lowercase().contains("has:lyrics");
+        if tests_lyrics(&self.query)
+            || self
+                .s
+                .rules
+                .get(&self.kind)
+                .is_some_and(|q| tests_lyrics(q))
+        {
+            self.refresh()
+        }
+    }
+    pub fn listed_lyrics(&self, t: &Track) -> bool {
+        t.sidecar || t.embedded == Some(true) || self.s.lyric_files.contains_key(&t.path)
+    }
     pub fn refresh(&mut self) {
         let mut list = match self.kind.as_str() {
             ALL => (0..self.tracks.len()).collect(),
@@ -211,6 +251,7 @@ impl Deck {
                         &self.tracks[*i],
                         &rule,
                         *self.s.counts.get(i).unwrap_or(&0),
+                        self.listed_lyrics(&self.tracks[*i]),
                     )
                 })
                 .collect()
@@ -218,7 +259,13 @@ impl Deck {
         let q = self.query.trim().to_lowercase();
         list.retain(|i| {
             self.tracks.get(*i).is_some_and(|t| {
-                q.is_empty() || crate::lists::matches(t, &q, *self.s.counts.get(i).unwrap_or(&0))
+                q.is_empty()
+                    || crate::lists::matches(
+                        t,
+                        &q,
+                        *self.s.counts.get(i).unwrap_or(&0),
+                        self.listed_lyrics(t),
+                    )
             })
         });
         self.view = list;
@@ -254,6 +301,21 @@ impl Deck {
             self.refresh()
         }
         self.save()
+    }
+    pub fn load_sheet(&mut self, id: Option<usize>) {
+        self.sheet = id
+            .and_then(|i| self.tracks.get(i))
+            .map(|t| crate::lyrics::load(&t.path, self.s.lyric_files.get(&t.path)))
+            .unwrap_or_default();
+        self.lyric_id = id;
+        self.revision = self.revision.wrapping_add(1);
+    }
+    pub fn playback_time(&self) -> f32 {
+        self.audio
+            .as_ref()
+            .filter(|_| self.playing())
+            .map(|a| self.offset + a.sink.get_pos().as_secs_f32())
+            .unwrap_or(self.s.pos)
     }
     pub fn play_view(&mut self, i: usize) -> Result<()> {
         if i >= self.view.len() {
@@ -296,7 +358,11 @@ impl Deck {
         };
         audio.sink.set_speed(self.speed());
         self.audio = Some(audio);
-        self.lines = lyrics(&t.path);
+        // The library, mini player and tray do not need a parsed lyric sheet.
+        if self.lyric_id != Some(i) {
+            self.lyric_id = None;
+            self.sheet = Default::default();
+        }
         self.offset = pos;
         self.s.pos = pos;
         self.error = err;
@@ -344,6 +410,7 @@ impl Deck {
             if a.sink.is_paused() {
                 a.sink.play()
             } else {
+                self.s.pos = self.playback_time();
                 a.sink.pause();
                 self.save()
             }
@@ -414,24 +481,26 @@ impl Deck {
                     self.save();
                 }
             }
-            "verse" => {
-                if let (Some(i), Some((t, _))) = (self.current(), self.lines.get(n as usize)) {
-                    self.seek(
-                        ((*t - self.s.lyric_offset as f32 / 1000.)
-                            / self.tracks[i].seconds.max(1.))
-                        .clamp(0., 1.),
-                    )?
+            "verse" | "jump" => {
+                let id = self.current().or(self.preview());
+                if self.lyric_id != id {
+                    self.load_sheet(id);
                 }
-            }
-            "jump" => {
-                if let Some(i) = self.current() {
-                    let time = self.s.pos + self.s.lyric_offset as f32 / 1000.;
-                    let j = self.lines.partition_point(|x| x.0 <= time);
-                    if let Some((t, _)) = self.lines.get(j) {
-                        self.seek(
-                            (*t - self.s.lyric_offset as f32 / 1000.)
-                                / self.tracks[i].seconds.max(1.),
-                        )?
+                if !self.sheet.plain {
+                    let time = self.playback_time() + self.s.lyric_offset as f32 / 1000.;
+                    let j = if cmd == "jump" {
+                        self.sheet.cues.partition_point(|c| c.start <= time)
+                    } else {
+                        n as usize
+                    };
+                    if let Some(c) = self.sheet.cues.get(j) {
+                        let pos = (c.start - self.s.lyric_offset as f32 / 1000.).max(0.);
+                        if self.current().is_none() {
+                            self.play_view(self.focus)?
+                        }
+                        if let Some(i) = self.current() {
+                            self.seek(pos / self.tracks[i].seconds.max(1.))?
+                        }
                     }
                 }
             }
@@ -486,4 +555,46 @@ fn preview_and_library_do_not_touch_queue() {
     d.edit("春", true);
     assert_eq!(d.preview(), None);
     assert_eq!(d.s.queue, [0, 2, 0]);
+}
+
+#[test]
+fn sidecar_filter_tracks_new_and_removed_files_without_retagging_audio() {
+    let root = std::env::temp_dir().join(format!(
+        "sideb-index-test-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir(&root).unwrap();
+    let song = root.join("Station.夜行.mp3");
+    let lrc = song.with_extension("LRC");
+    std::fs::write(&song, b"metadata fixture").unwrap();
+    let roots = vec![root.to_string_lossy().into_owned()];
+    let first = scan(roots.clone(), vec![]);
+    let stamp = first[0].stamp;
+    let alternate = roots[0].replace('\\', "/");
+    let again = scan(vec![alternate], first.clone());
+    assert_eq!(again.len(), 1);
+    assert_eq!(again[0].path, first[0].path);
+    assert!(!first[0].sidecar);
+    std::fs::write(&lrc, b"[00:00]test").unwrap();
+    let second = scan(roots.clone(), first);
+    assert!(second[0].sidecar);
+    assert_eq!(second[0].stamp, stamp);
+    std::fs::remove_file(lrc).unwrap();
+    let mut d = Deck::load(Connection::open_in_memory().unwrap());
+    d.install(scan(roots, second));
+    d.query = "has:lyrics".into();
+    d.refresh();
+    assert!(d.view.is_empty());
+    d.s.lyric_files.insert(
+        song.to_string_lossy().into_owned(),
+        "user-selected.ttml".into(),
+    );
+    d.refresh_lyric_filter();
+    assert_eq!(d.view, [0]);
+    std::fs::remove_file(song).unwrap();
+    std::fs::remove_dir(root).unwrap();
 }

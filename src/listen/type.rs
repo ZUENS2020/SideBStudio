@@ -1,0 +1,465 @@
+use image::{GrayImage, imageops};
+use parley::{
+    Alignment, AlignmentOptions, FontContext, FontFamily, FontWeight, Layout, LayoutContext,
+    LineHeight, OverflowWrap, PositionedLayoutItem, StyleProperty,
+};
+use side_b::lyrics::Cue;
+use std::borrow::Cow;
+use swash::{
+    FontRef,
+    scale::{Render, ScaleContext, Source},
+    zeno::Format,
+};
+
+pub struct Typesetter {
+    fonts: FontContext,
+    layout: LayoutContext<()>,
+    scale: ScaleContext,
+}
+
+#[derive(Clone, Copy)]
+pub struct Metrics {
+    pub height: f32,
+    pub main: f32,
+    pub center: f32,
+}
+
+struct Segment {
+    // Ownership of whitespace and overhang differs from the distance travelled
+    // by the highlight. A short final word must not sweep the whole column.
+    word: usize,
+    left: f32,
+    advance: f32,
+    x0: usize,
+    x1: usize,
+    y0: usize,
+    y1: usize,
+    t: f32,
+    end: f32,
+    rtl: bool,
+}
+pub struct Ink {
+    sharp: GrayImage,
+    near: GrayImage,
+    far: GrayImage,
+    words: Vec<Segment>,
+    bounds: Vec<(usize, usize)>,
+    margin: i32,
+    body_h: usize,
+}
+impl Typesetter {
+    pub fn new() -> Self {
+        Self {
+            fonts: FontContext::new(),
+            layout: LayoutContext::new(),
+            scale: ScaleContext::new(),
+        }
+    }
+    fn shape(&mut self, text: &str, w: f32, fs: f32, right: bool, secondary: bool) -> Layout<()> {
+        let mut b = self.layout.ranged_builder(&mut self.fonts, text, 1., false);
+        b.push_default(StyleProperty::FontFamily(FontFamily::Source(
+            Cow::Borrowed("Segoe UI, Microsoft YaHei UI, Yu Gothic UI, sans-serif"),
+        )));
+        b.push_default(StyleProperty::FontWeight(FontWeight::new(if secondary {
+            600.
+        } else {
+            700.
+        })));
+        b.push_default(StyleProperty::FontSize(fs));
+        b.push_default(StyleProperty::LineHeight(LineHeight::FontSizeRelative(
+            1.21,
+        )));
+        b.push_default(StyleProperty::LetterSpacing(-fs * 0.032));
+        b.push_default(StyleProperty::OverflowWrap(OverflowWrap::Anywhere));
+        let mut layout = b.build(text);
+        layout.break_all_lines(Some(w));
+        layout.align(
+            if right {
+                Alignment::Right
+            } else {
+                Alignment::Start
+            },
+            AlignmentOptions::default(),
+        );
+        layout
+    }
+    pub fn measure(&mut self, cues: &[Cue], w: f32, fs: f32, bilingual: bool) -> Vec<Metrics> {
+        let mut top = 0.;
+        cues.iter()
+            .enumerate()
+            .map(|(i, c)| {
+                if c.dots {
+                    // Interludes use the existing gap. Only the live one expands.
+                    return Metrics {
+                        main: 0.,
+                        height: fs * 0.61,
+                        center: (top - fs * 0.415).max(0.),
+                    };
+                }
+                let fs = if c.backing { fs * 0.72 } else { fs };
+                let body = self
+                    .shape(&c.text, w, fs, c.right, false)
+                    .height()
+                    .min(fs * 24.);
+                let sub = if bilingual && !c.secondary.is_empty() {
+                    self.shape(&c.secondary, w, fs * 0.60, c.right, true)
+                        .height()
+                        .min(fs * 12.)
+                        + fs * 0.16
+                } else {
+                    0.
+                };
+                let height = body + sub;
+                let m = Metrics {
+                    main: body,
+                    height,
+                    center: top + height / 2.,
+                };
+                top += height
+                    + fs * if cues.get(i + 1).is_some_and(|next| next.backing) {
+                        0.28
+                    } else {
+                        0.83
+                    };
+                m
+            })
+            .collect()
+    }
+    pub fn ink(&mut self, c: &Cue, m: Metrics, width: usize, pad: usize, fs: f32) -> Ink {
+        let w = (width - 2 * pad) as f32;
+        let fs = if c.backing { fs * 0.72 } else { fs };
+        let mut sharp = GrayImage::new(width as u32, m.height.ceil() as u32 + 2 * pad as u32);
+        let mut words = Vec::new();
+        let main = self.shape(&c.text, w, fs, c.right, false);
+        let pad = pad as f32;
+        self.draw_layout(&main, &mut sharp, pad, pad);
+        if m.height > m.main {
+            let sub = self.shape(&c.secondary, w, fs * 0.60, c.right, true);
+            self.draw_layout(&sub, &mut sharp, pad, pad + m.main + fs * 0.16);
+        }
+        if !c.words.is_empty() {
+            for (li, line) in main.lines().enumerate() {
+                let mut x = line.metrics().offset + pad;
+                let y = pad + (li as f32) * fs * 1.21;
+                let mut spans: Vec<(usize, f32, f32, bool)> = Vec::new();
+                for run in line.runs() {
+                    for cluster in run.visual_clusters() {
+                        let byte = cluster.text_range().start;
+                        let word = c
+                            .words
+                            .partition_point(|word| word.bytes.end <= byte)
+                            .min(c.words.len() - 1);
+                        let nx = x + cluster.advance();
+                        if !cluster.is_space_or_nbsp() {
+                            if let Some(last) = spans.last_mut().filter(|last| last.0 == word) {
+                                last.2 = nx
+                            } else {
+                                spans.push((word, x, nx, cluster.is_rtl()))
+                            }
+                        }
+                        x = nx;
+                    }
+                }
+                for (j, &(i, a, b, rtl)) in spans.iter().enumerate() {
+                    let word = &c.words[i];
+                    let x0 = if j == 0 {
+                        0.
+                    } else {
+                        (spans[j - 1].2 + a) * 0.5
+                    };
+                    let x1 = spans
+                        .get(j + 1)
+                        .map(|next| (b + next.1) * 0.5)
+                        .unwrap_or(width as f32);
+                    words.push(Segment {
+                        word: i,
+                        left: a,
+                        advance: (b - a).max(1.),
+                        x0: x0.round() as usize,
+                        x1: (x1.round() as usize).min(width),
+                        y0: y.round() as usize,
+                        y1: ((y + fs * 1.21).round() as usize).min(sharp.height() as usize),
+                        t: word.start,
+                        end: word.end,
+                        rtl,
+                    });
+                }
+            }
+            // A span may wrap. Give each visual fragment its actual fraction
+            // of the word clock, so the second line starts after the first.
+            let mut totals = vec![0f32; c.words.len()];
+            let mut done = vec![0f32; c.words.len()];
+            for seg in &words {
+                totals[seg.word] += seg.advance;
+            }
+            for seg in &mut words {
+                let idx = seg.word;
+                let orig = &c.words[idx];
+                let duration = orig.end - orig.start;
+                seg.t = orig.start + duration * done[idx] / totals[idx];
+                done[idx] += seg.advance;
+                seg.end = orig.start + duration * done[idx] / totals[idx];
+            }
+        }
+        let near = imageops::fast_blur(&sharp, (fs * 0.048).max(1.));
+        let far = imageops::fast_blur(&sharp, (fs * 0.083).max(1.6));
+        let bounds = sharp
+            .as_raw()
+            .chunks_exact(width)
+            .zip(near.as_raw().chunks_exact(width))
+            .zip(far.as_raw().chunks_exact(width))
+            .map(|((a, b), c)| {
+                let mut xs = (0..width).filter(|&x| a[x] | b[x] | c[x] != 0);
+                let Some(lo) = xs.next() else { return (0, 0) };
+                (lo, xs.next_back().unwrap_or(lo) + 1)
+            })
+            .collect();
+        Ink {
+            bounds,
+            sharp,
+            near,
+            far,
+            words,
+            margin: pad as i32,
+            body_h: (m.main + pad).round() as usize,
+        }
+    }
+    fn draw_layout(&mut self, layout: &Layout<()>, out: &mut GrayImage, x: f32, y: f32) {
+        for line in layout.lines() {
+            if line.metrics().baseline + y > out.height() as f32 {
+                break;
+            }
+            for item in line.items() {
+                let PositionedLayoutItem::GlyphRun(gr) = item else {
+                    continue;
+                };
+                let run = gr.run();
+                let font = run.font();
+                let Some(face) = FontRef::from_index(font.data.as_ref(), font.index as usize)
+                else {
+                    continue;
+                };
+                let mut scaler = self
+                    .scale
+                    .builder(face)
+                    .size(run.font_size())
+                    .hint(true)
+                    .normalized_coords(run.normalized_coords().iter().map(|c| c.to_bits()))
+                    .build();
+                let mut render = Render::new(&[Source::Outline]);
+                render.format(Format::Alpha);
+                for g in gr.positioned_glyphs() {
+                    let Some(bitmap) = render.render(&mut scaler, g.id as u16) else {
+                        continue;
+                    };
+                    let left = (x + g.x).round() as i32 + bitmap.placement.left;
+                    let top = (y + g.y).round() as i32 - bitmap.placement.top;
+                    let w = bitmap.placement.width as usize;
+                    if w == 0 {
+                        continue;
+                    }
+                    let stride = out.width() as usize;
+                    for (j, row) in bitmap.data.chunks_exact(w).enumerate() {
+                        let v = top + j as i32;
+                        if v < 0 || v >= out.height() as i32 {
+                            continue;
+                        }
+                        let offset = v as usize * stride;
+                        let dst = &mut out.as_mut()[offset..offset + stride];
+                        for (i, a) in row.iter().enumerate() {
+                            if let Some(pixel) = dst.get_mut((left + i as i32) as usize) {
+                                *pixel = (*pixel).max(*a)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+pub struct Canvas<'a> {
+    pub pixels: &'a mut [slint::Rgba8Pixel],
+    pub width: usize,
+    pub height: usize,
+    pub fs: f32,
+    pub origin: usize,
+    pub viewport: usize,
+}
+impl Canvas<'_> {
+    fn fade(&self, y: usize) -> f32 {
+        let v = self.origin + y;
+        let dist = v.min(self.viewport - 1 - v) as f32;
+        let p = ((dist / self.viewport as f32 - 0.037) / 0.135).clamp(0., 1.);
+        p * p * (3. - 2. * p)
+    }
+    // Premultiplied white. The unlit part of the glyph remains legible.
+    pub fn round(&mut self, cx: f32, cy: f32, w: f32, h: f32, r: f32, opacity: f32) {
+        for y in ((cy - h / 2.).floor() as usize)..((cy + h / 2.).ceil() as usize).min(self.height)
+        {
+            let dy = ((y as f32 + 0.5 - cy).abs() - h / 2. + r).max(0.);
+            let hw = w / 2. - r + (r * r - dy * dy).max(0.).sqrt();
+            let alpha = opacity * self.fade(y);
+            let row = &mut self.pixels[y * self.width..(y + 1) * self.width];
+            for x in ((cx - hw).floor() as usize)..((cx + hw).ceil() as usize).min(self.width) {
+                let coverage = (hw - (x as f32 + 0.5 - cx).abs() + 0.5).clamp(0., 1.);
+                let val = (255. * alpha * coverage) as u8;
+                row[x] = [val; 4].into();
+            }
+        }
+    }
+}
+pub struct Style {
+    pub top: f32,
+    pub light: f32,
+    pub blur: f32,
+    pub time: f32,
+    pub opacity: f32,
+    pub still: bool,
+}
+impl Ink {
+    pub fn draw(&self, canvas: &mut Canvas<'_>, s: Style) {
+        let w = canvas.width;
+        let yoff = s.top.round() as i32 - self.margin;
+        let start = (-yoff).max(0) as usize;
+        let end = ((canvas.height as i32 - yoff).max(0) as usize).min(self.sharp.height() as usize);
+        if start >= end {
+            return;
+        }
+        let (one, two, p) = if s.blur <= 1. {
+            (&self.sharp, &self.near, s.blur)
+        } else {
+            (&self.near, &self.far, s.blur - 1.)
+        };
+        let weight = (p.clamp(0., 1.) * 256.) as u32;
+        let timed = !self.words.is_empty() && s.light > 0.001;
+        for y in start..end {
+            let yy = (y as i32 + yoff) as usize;
+            let fade = canvas.fade(yy);
+            let factor = if y >= self.body_h { 0.68 } else { 1. };
+            let alpha = if timed && y < self.body_h {
+                s.opacity * (1. - s.light)
+            } else {
+                s.opacity
+            };
+            if alpha * fade < 0.002 {
+                continue;
+            }
+            let gain = (fade * alpha * factor * 256.) as u32;
+            let dst = &mut canvas.pixels[yy * w..(yy + 1) * w];
+            let a = &one.as_raw()[y * w..(y + 1) * w];
+            let b = &two.as_raw()[y * w..(y + 1) * w];
+            let (left, right) = self.bounds[y];
+            for ((px, &a), &b) in dst[left..right]
+                .iter_mut()
+                .zip(&a[left..right])
+                .zip(&b[left..right])
+            {
+                let ink = (a as u32 * (256 - weight) + b as u32 * weight) * gain >> 16;
+                if ink > 0 {
+                    *px = [(ink + px.a as u32 * (255 - ink) / 255) as u8; 4].into()
+                }
+            }
+        }
+        if !timed {
+            return;
+        }
+        let fs = canvas.fs;
+        for seg in &self.words {
+            if seg.x1 <= seg.x0 {
+                continue;
+            }
+            let duration = (seg.end - seg.t).max(0.04);
+            let progress = ((s.time - seg.t) / duration).clamp(0., 1.);
+            let emphasis = ((duration - 0.3) * 1.2).clamp(0., 1.);
+            let wave = if s.still {
+                0.
+            } else {
+                (progress * std::f32::consts::PI).sin().max(0.) * s.light
+            };
+            let lift = (fs * wave * (0.038 + 0.042 * emphasis)).round() as i32;
+            let width = seg.advance;
+            let feather = (fs * 0.34).min(width * 0.55).max(1.);
+            let front = (width + feather) * progress;
+            let glow = (emphasis * wave * 0.64 * 256.) as u32;
+            for y in seg.y0..seg.y1 {
+                let yy = (y as i32 + yoff - lift) as usize;
+                if yy >= canvas.height {
+                    continue;
+                }
+                let fade = canvas.fade(yy) * s.light;
+                let dst = &mut canvas.pixels[yy * w..(yy + 1) * w];
+                let sharp = &self.sharp.as_raw()[y * w..(y + 1) * w];
+                let halo = &self.far.as_raw()[y * w..(y + 1) * w];
+                let (left, right) = self.bounds[y];
+                for x in seg.x0.max(left)..seg.x1.min(right) {
+                    let glyph = sharp[x] as u32;
+                    let soft = halo[x] as u32 * glow >> 8;
+                    if glyph + soft == 0 {
+                        continue;
+                    }
+                    let rel = (x as f32 + 0.5 - seg.left).clamp(0., width);
+                    let u = if seg.rtl { width - rel } else { rel };
+                    let v = ((front - u) / feather).clamp(0., 1.);
+                    let ink =
+                        (fade * (glyph as f32 * (0.42 + 0.58 * v) + soft as f32)).min(255.) as u32;
+                    dst[x] = [(ink + dst[x].a as u32 * (255 - ink) / 255) as u8; 4].into();
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use side_b::lyrics::parse;
+    #[test]
+    fn timed_word_progress_uses_its_glyphs_and_continues_across_wraps() {
+        let mut t = Typesetter::new();
+        let s = parse("[00:00]<00:00>AA<00:01>W<00:02>");
+        let m = t.measure(&s.cues, 470., 48., true);
+        let mask = t.ink(&s.cues[0], m[0], 500, 15, 48.);
+        let tail = mask.words.last().unwrap();
+        assert!(tail.advance < 60. && tail.x1 == 500);
+        let render = |at| {
+            let mut pixels = vec![slint::Rgba8Pixel::default(); 500 * 200];
+            let mut canvas = Canvas {
+                pixels: &mut pixels,
+                width: 500,
+                height: 200,
+                origin: 0,
+                viewport: 200,
+                fs: 48.,
+            };
+            mask.draw(
+                &mut canvas,
+                Style {
+                    top: 66.,
+                    light: 1.,
+                    blur: 0.,
+                    time: at,
+                    opacity: 1.,
+                    still: true,
+                },
+            );
+            pixels
+                .chunks_exact(500)
+                .map(|line| line[tail.x0..].iter().map(|p| p.a as u32).sum::<u32>())
+                .sum::<u32>()
+        };
+        let levels = [render(1.), render(1.5), render(2.)];
+        assert!(
+            levels[0] > 0 && levels[0] < levels[1] && levels[1] < levels[2],
+            "{levels:?}"
+        );
+        let s = parse("[00:00]<00:00>Across the quiet waterfront<00:04>");
+        let m = t.measure(&s.cues, 145., 38., true);
+        let mask = t.ink(&s.cues[0], m[0], 175, 15, 38.);
+        assert!(mask.words.len() > 1);
+        assert!((mask.words.last().unwrap().end - 4.).abs() < 0.001);
+        for pair in mask.words.windows(2) {
+            assert!((pair[0].end - pair[1].t).abs() < 0.001);
+        }
+    }
+}

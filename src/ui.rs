@@ -1,6 +1,7 @@
 slint::slint! {
+#[edition = "1.19"]
 import { ScrollView, AboutSlint } from "std-widgets.slint";
-export struct Row { num:string, title:string, artist:string, sub:string, idx:int, selected:bool, art:image, album:string, active:bool, fav:bool }
+export struct Row { num:string, title:string, artist:string, sub:string, idx:int, selected:bool, art:image, album:string, active:bool, fav:bool, words:bool }
 export struct Tile { name:string, sub:string, art:image, index:int }
 component T inherits Text {
  color:#202023; font-size:14px; font-family:"Microsoft YaHei UI";vertical-alignment:center;overflow:elide;
@@ -10,6 +11,8 @@ component Icon inherits Image {
  in property<color> ink:#242428;
  width:18px;height:18px;colorize:ink;image-fit:contain;
  source:name=="music" ? @image-url("icons/music.svg") :
+ name=="expand" ? @image-url("icons/expand.svg") :
+ name=="translate" ? @image-url("icons/translate.svg") :
  name=="time" ? @image-url("icons/time.svg") :
  name=="album" ? @image-url("icons/album.svg") :
  name=="artist" ? @image-url("icons/artist.svg") :
@@ -88,6 +91,71 @@ component Art inherits Rectangle {
  if pic.width>0:Image {source:root.pic;width:100%;height:100%;image-fit:ImageFit.cover;}
  Rectangle {border-width:1px;border-color:#0000000b;border-radius:parent.border-radius;}
 }
+component Transport inherits Rectangle {
+ in property<string> icon;
+ in property<bool> selected;
+ out property<bool> over:pad.has-hover;
+ in property<bool> dim;
+ in property<length> size:20px;
+ callback fire();
+ width:42px;height:42px;border-radius:self.height/2;
+ background:pad.pressed ? #ffffff41 : root.selected ? #ffffffd8 : pad.has-hover ? #ffffff22 : transparent;
+ animate background {duration:145ms;easing:ease-out;}
+ Icon{name:root.icon;width:root.size*(pad.pressed ? 0.72 : 1);height:self.width;
+ ink:root.selected ? #37373a : root.dim && !pad.has-hover ? #ffffff87 : white;
+ animate width{duration:120ms;easing:ease-out;}}
+ pad:=TouchArea{mouse-cursor:pointer;clicked=>{root.fire();}}
+}
+component Frost inherits Rectangle {
+ border-radius:22px;
+ background:@linear-gradient(150deg,#ffffff25,#ffffff12 60%,#ffffff1d);
+ border-width:1px;border-color:#ffffff35;
+ drop-shadow-blur:16px;drop-shadow-color:#0000001c;drop-shadow-offset-y:4px;
+}
+component TrackLabel inherits Rectangle {
+ in property<string> title;
+ in property<bool> primary;
+ in property<bool> still;
+ in property<length> size;
+ // Fit small overflows without a marquee. Use pointer reveal for very long metadata.
+ sample:=T{visible:false;text:root.title;font-family:"Segoe UI";font-size:root.size;font-weight:root.primary ? 700 : 500;letter-spacing: -0.4px;}
+ property<length> fit:max(14px,root.size*clamp((root.width - 3px)/max(1px,sample.preferred-width),0.885,1));
+ property<length> excess:max(0px,label.preferred-width + 2px - self.width);
+ clip:true;
+ label:=T {
+  x:hit.has-hover ? -root.excess : 0px;y:0;
+  width:hit.has-hover ? root.width + root.excess : root.width;height:100%;
+  text:root.title;font-family:"Segoe UI";font-size:root.fit;
+  font-weight:root.primary ? 700 : 500;letter-spacing: -0.4px;
+  color:root.primary ? #ffffffef : #ffffff96;
+  animate x {duration:root.still ? 0ms : hit.has-hover ? clamp(900ms,22ms*(root.excess/1px),12000ms) : 180ms;easing:ease-in-out;}
+  animate width {duration:root.still || hit.has-hover ? 0ms : 180ms;}
+ }
+ hit:=TouchArea{}
+}
+component Rail inherits Rectangle {
+ in property<float> ratio;
+ in property<length> size:7px;
+ in property<string> elapsed;
+ in property<string> rest;
+ in property<float> seconds;
+ pure function stamp(s:float)->string {return floor(s/60)+":"+(mod(floor(s),60)<10 ? "0" : "")+mod(floor(s),60);}
+ in property<bool> mini;
+ callback seek(float);
+ property<float> display:grip.pressed ? clamp(grip.mouse-x/self.width,0,1) : root.ratio;
+ height:32px;
+ Rectangle{x:0;y:parent.height/2 - self.height/2;
+ width:100%;height:root.size*(grip.pressed ? 2.1 : grip.has-hover ? 1.55 : 1);
+ animate height{duration:200ms;easing:ease-in-out;}
+ border-radius:self.height/2;background:#ffffff38;clip:true;
+ Rectangle{x:0;width:parent.width*root.display;height:100%;border-radius:parent.border-radius;background:grip.has-hover ? #fffffff0 : #ffffff9f;animate background{duration:140ms;}}
+ }
+ if !mini:T{x:0;y:26px;width:45%;height:18px;text:grip.pressed ? root.stamp(root.display*root.seconds) : root.elapsed;color:grip.has-hover ? #ffffffcc : #ffffff73;font-size:clamp(11px,root.size*1.75,15px);font-weight:600;font-family:"Segoe UI";}
+ if !mini:T{x:parent.width*0.55;y:26px;width:45%;height:18px;text:grip.pressed ? "−"+root.stamp((1 - root.display)*root.seconds) : root.rest;color:grip.has-hover ? #ffffffcc : #ffffff73;font-size:clamp(11px,root.size*1.75,15px);font-weight:600;font-family:"Segoe UI";horizontal-alignment:right;}
+ grip:=TouchArea{mouse-cursor:pointer;pointer-event(e)=>{if e.kind==PointerEventKind.up && e.button==PointerEventButton.left {root.seek(clamp(self.mouse-x/self.width,0,1));}}
+ moved=>{if self.pressed && root.mini{root.seek(root.display);}}}
+}
+
 export component Studio inherits Window {
  title:"Side B";preferred-width:1180px;preferred-height:758px;
  min-width:page==4 ? 520px : 930px;min-height:page==4 ? 114px : 610px;background:#fff;
@@ -109,13 +177,10 @@ export component Studio inherits Window {
  in property<string> artist;
  in property<string> actual;
  in property<string> actual-sub;
- in property<string> timing;
  in property<string> mode;
  in property<string> group;
  in property<string> count;
  in property<string> status;
- in property<string> lyric;
- in property<string> adjacent;
  in property<float> position;
  in property<float> volume;
  in property<bool> playing;
@@ -130,10 +195,91 @@ export component Studio inherits Window {
  in property<image> ambient;
  in property<bool> sampling;
  in-out property<bool> panel;
- in property<[string]> upcoming;
+ in property<[Tile]> upcoming;
+ in property<int> queue-first;
+ in property<int> queue-count;
+ in-out property<length> queue-y <=> queue-scroll.content-y;
+ callback queue-window();
+ in property<image> queue-glass;
+ in property<bool> queue-sampling;
+ property<length> q-width:root.page==2 ? clamp(336px,root.width*0.392,580px) : 336px;
+ property<length> q-left:root.page==2 ? root.width*0.5 + (root.text-w - root.q-width)/2 : root.width - 354px;
+ property<length> q-top:root.page==2 ? max(26px,root.height*0.0875) : 16px;
+ property<length> q-height:root.page==2 ? root.height - root.q-top - max(84px,root.q-top) : root.height - 112px;
+ out property<float> queue-left:root.q-left/1px;
+ out property<float> queue-top:root.q-top/1px;
+ out property<float> queue-width:root.q-width/1px;
+ out property<float> queue-height:root.q-height/1px;
  in property<int> cursor;
- in property<[string]> verses;
- in property<int> line;
+ in property<image> field;
+ in property<image> previous-view;
+ in property<image> return-view;
+ in property<image> return-cover;
+ in property<bool> lift-cover;
+ in property<bool> retracting;
+ in property<float> return-x;
+ in property<float> return-size;
+ out property<float> cover-x:root.center-x/root.width;
+ out property<float> cover-size:root.deck-w/root.height*(root.playing ? 1 : 0.732);
+ out property<float> retreat:root.retracting ? 1 : 0;
+ animate retreat{duration:root.retracting || root.still ? 0ms : 410ms;easing:cubic-bezier(0.24,0.76,0.21,1);}
+ in property<image> large-art;
+ in property<image> outgoing;
+ in property<bool> changing;
+ in property<bool> unfolding;
+ in property<float> duration-s;
+ out property<float> expansion:root.unfolding ? 0 : 1;
+ animate expansion {duration:root.unfolding || root.still ? 0ms : 480ms;easing:cubic-bezier(0.21,0.78,0.22,1);}
+ out property<float> dissolve:root.changing ? 0 : 1;
+ animate dissolve {duration:root.changing || root.still ? 0ms : 360ms;easing:ease-out;}
+ property<bool> controls:true;
+ property<bool> darken:root.page==2 && !root.controls;
+ Timer{running:root.page==2 && root.controls;interval:2800ms;triggered=>{root.controls=false;}}
+
+ in property<image> caption;
+ in property<image> lit;
+ in property<float> lit-y;
+ in property<float> lit-h;
+ in property<string> performer;
+ in property<string> elapsed;
+ in property<string> rest;
+ in property<bool> has-lyrics;
+ in property<bool> has-translation;
+ in property<bool> translation;
+ in property<bool> attached;
+ in property<bool> crisp;
+ in property<int> zoom;
+ in-out property<bool> show-words:true;
+ in-out property<bool> song-menu:false;
+ in-out property<bool> volume-menu:false;
+ in property<image> frosted;
+ callback reader(string,float);
+ function toggle-words(){
+   if root.panel{root.panel=false;root.show-words=true;}
+   else if root.has-lyrics{root.show-words=!root.show-words;}
+   else{root.action("attach",0);}
+ }
+ callback frost();
+ changed show-words=>{root.reader("reset",0);}
+ property<length> deck-w:min(self.width*0.37,self.height*0.42);
+ property<length> center-x:(root.has-lyrics && root.show-words) || root.panel ? root.width*0.25 : root.width*0.5;
+ property<length> artwork-y:root.height*0.38;
+ property<length> meta-y:root.height*0.634;
+ property<length> text-w:min(self.width*0.4375,self.height*0.84);
+ out property<float> column-width:text-w/1px;
+ out property<float> song-size:clamp(29px,min(self.width*0.038,self.height*0.054),76px)/1px;
+ property<length> menu-width:274px;
+ property<length> menu-height:346px;
+ property<length> menu-x:root.center-x + root.deck-w/2 - 34px;
+ property<length> menu-y:min(root.meta-y + 9px,root.height - root.menu-height - 24px);
+ out property<float> popup-left:menu-x/1px;
+ out property<float> popup-top:menu-y/1px;
+ out property<float> popup-width:menu-width/1px;
+ out property<float> popup-height:menu-height/1px;
+ animate center-x{duration:root.still ? 0ms : 490ms;easing:cubic-bezier(0.2,0.82,0.16,1);}
+ property<float> show-sheet:root.song-menu ? 1 : 0;
+ animate show-sheet{duration:root.still ? 0ms : 250ms;easing:cubic-bezier(0.18,0.9,0.28,1);}
+
  in property<bool> still;
  property<length> dock-w:min(846px,root.width - root.side - 38px);
  property<length> dock-x:root.side + (root.width - root.side - dock-w)/2;
@@ -144,7 +290,7 @@ export component Studio inherits Window {
  callback refract();
  changed width=>{root.refract();}
  changed height=>{root.refract();}
- changed panel=>{root.refract();}
+ changed panel=>{root.refract();if root.panel{root.song-menu=false;root.volume-menu=false;}else{root.queue-window();}}
  property<float> modal:root.drawer || root.create ? 1 : 0;
  animate modal{duration:root.still ? 0ms : 180ms;easing:ease-out;}
  changed drawer=>{root.refract();}
@@ -152,7 +298,7 @@ export component Studio inherits Window {
  property<bool> entering:false;
  property<float> reveal:entering ? 0 : 1;
  animate reveal {duration:root.entering || root.still ? 0ms : 280ms;easing:ease-out;}
- changed page=>{root.panel=false;root.entering=!root.still;root.refract();}
+ changed page=>{root.controls=true;root.panel=false;root.song-menu=false;root.volume-menu=false;root.entering=!root.still;root.refract();}
  Timer{running:root.entering;interval:16ms;triggered=>{root.entering=false;}}
 
  changed reveal=>{if root.reveal==1 {root.refract();}}
@@ -172,6 +318,13 @@ export component Studio inherits Window {
  callback named(string,string);
  forward-focus:keys;
  keys:=FocusScope {key-pressed(e)=>{
+ if root.page==2{
+   if e.text==Key.Escape{if root.song-menu{root.song-menu=false;}else if root.panel{root.panel=false;}else if root.volume-menu{root.volume-menu=false;}else{root.action("listen",0);}return accept;}
+   if e.text==Key.DownArrow || e.text==Key.UpArrow{root.reader("scroll",e.text==Key.DownArrow ? -100 : 100);return accept;}
+   if e.text=="l" && root.has-lyrics{root.toggle-words();return accept;}
+   if e.text=="f" || e.text==Key.F11{root.action("full",0);return accept;}
+   if e.text==Key.Return{root.action("toggle",0);return accept;}
+ }
  if e.text==" "{root.action("toggle",0);return accept;}
  if e.text==Key.DownArrow{root.action("step",1);return accept;}
  if e.text==Key.UpArrow{root.action("step",-1);return accept;}
@@ -180,7 +333,7 @@ export component Studio inherits Window {
  if e.text==Key.RightArrow{root.action("next",1);return accept;}
  if e.text==Key.LeftArrow{root.action("next",-1);return accept;}
  return reject;}}
- if page!=4:Rectangle{x:0;y:0;width:root.side;height:100%;background:#f4f4f6;
+ if page!=4 && page!=2:Rectangle{x:0;y:0;width:root.side;height:100%;background:#f4f4f6;
  Image{source:root.ambient;width:100%;height:100%;image-fit:ImageFit.cover;opacity:0.085;}
  Rectangle{x:parent.width - 1px;width:1px;background:#dedee0;}
  Rectangle{x:21px;y:21px;width:29px;height:29px;border-radius:7px;background:@linear-gradient(150deg,#ff5471,#e71b40);Icon{name:"music";ink:white;width:21px;height:21px;}}
@@ -204,14 +357,11 @@ export component Studio inherits Window {
  Rectangle{x:17px;y:parent.height - 58px;height:1px;width:parent.width - 34px;background:#dedee2;}
  Nav{x:11px;y:parent.height - 47px;width:parent.width - 23px;title:"设置";icon:"settings";active:root.page==3 || (root.page>=5 && root.page<=8);fire=>{root.action("page",3);}}
  }
- if page==2:Rectangle{x:root.side;width:root.width - root.side;background:#474258;
- Image{source:root.ambient;width:100%;height:100%;image-fit:ImageFit.cover;}
- Rectangle{background:@linear-gradient(135deg,#11111a66,#080816bf);}
- }
- if page!=4:Rectangle{x:root.side + 31px;y:24px + (1 - root.reveal)*15px;opacity:0.4 + 0.6*root.reveal;width:parent.width - root.side - 62px;height:parent.height - (root.grid || root.table || root.page==12 ? 30px : 115px);
+ if page!=4 && page!=2:Rectangle{x:root.side + 31px;y:24px + (1 - root.reveal)*15px;opacity:0.4 + 0.6*root.reveal;width:parent.width - root.side - 62px;height:parent.height - (root.grid || root.table || root.page==12 ? 30px : 115px);
  if root.page==13:Rectangle{
  T{x:0;y:0;height:46px;text:"搜索";font-size:30px;font-weight:800;}
  T{x:0;y:55px;height:24px;text:"浏览分类";font-size:19px;font-weight:700;}
+ Btn{x:parent.width - 105px;y:51px;plain:true;width:105px;icon:"lyrics";text:"有歌词";fire=>{keys.focus();root.query="has:lyrics";root.named("search",root.query);}}
  for c[i] in ["喜欢的歌曲","常听歌曲","最近播放","艺人","专辑","最近添加","长篇曲目","从未播放","全部歌曲"]:Rectangle{
  x:mod(i,3)*(self.width + 16px);y:96px + floor(i/3)*(self.height + 16px);
  width:(parent.width - 32px)/3;height:min((parent.height - 145px)/3,self.width*0.55);
@@ -302,11 +452,13 @@ export component Studio inherits Window {
  ScrollView{x:0;y:38px;height:parent.height - 38px;width:100%;scrolled=>{root.refract();}content-height:102px + root.songs.length*53px;horizontal-scrollbar-policy:always-off;
  for song[i] in root.songs:Rectangle{x:0;y:i*53px;width:root.width - root.side - 76px;height:53px;border-radius:6px;background:song.selected ? #fce6ea : hit.has-hover ? #f0f0f3 : mod(i,2)==0 ? #f8f8fa : #fff;
  Art{x:8px;width:36px;height:36px;pic:song.art;}
- T{x:56px;width:parent.width * 0.39 - 66px;text:song.title;color:song.active ? #e12349 : #222225;font-weight:600;font-size:13px;}
+ T{x:56px;width:parent.width * 0.39 - (song.words ? 92px : 66px);text:song.title;color:song.active ? #e12349 : #222225;font-weight:600;font-size:13px;}
  T{x:parent.width * 0.39;width:parent.width * 0.2;text:song.artist;color:#68686d;font-size:13px;}
  T{x:parent.width * 0.6;width:parent.width * 0.4 - 122px;text:song.album;color:#68686d;font-size:13px;}
  T{x:parent.width - 105px;width:48px;text:song.sub;color:#737378;font-size:12px;}
  hit:=TouchArea{mouse-cursor:pointer;clicked=>{keys.focus();root.action("play",song.idx);}}
+ if song.words:Btn{x:parent.width*0.39 - 36px;icon:"lyrics";sz:15px;plain:song.active;muted:!song.active;
+ fire=>{keys.focus();if !song.active{root.action("play",song.idx);}root.show-words=true;root.action("listen",0);}}
  Btn{x:parent.width - 64px;icon:"heart";sz:15px;plain:song.fav;muted:!song.fav;fire=>{root.action("like",song.idx);}}
  Btn{x:parent.width - 32px;icon:"more";plain:true;fire=>{root.action("focus",song.idx);root.drawer=true;root.confirm-delete=false;}}
  }
@@ -317,32 +469,6 @@ export component Studio inherits Window {
  T{y:parent.height/2 - 30px;height:28px;text:root.query!="" ? "没有符合条件的歌曲" : "这里还没有音乐";horizontal-alignment:center;font-size:18px;font-weight:700;}
  Btn{y:parent.height/2 + 16px;text:"添加音乐文件夹";width:150px;red:true;fire=>{root.action("folder",0);}}
  }
- }
- if root.page==2:Rectangle{
- Btn{x:0;y:4px;icon:"back";white:true;fire=>{root.action("listen",0);}}
- Btn{x:parent.width - 88px;y:4px;text:"全屏";white:true;plain:true;fire=>{root.action("full",0);}}
- property<length> size:min(parent.height - 158px,parent.width*0.42);
- Rectangle{x:parent.width*0.235 - self.width/2;y:parent.height/2 - self.height/2 - 33px;width:parent.size*(root.playing ? 1 : 0.92);height:self.width;
- animate width{duration:root.still ? 0ms : 380ms;easing:ease-in-out;}
- drop-shadow-blur:28px;drop-shadow-color:#0006;drop-shadow-offset-y:12px;background:#222;border-radius:12px;
- Art{width:100%;height:100%;pic:root.cover;border-radius:12px;}
- T{x:0;y:parent.height + 14px;width:100%;height:31px;text:root.actual;font-size:21px;font-weight:700;color:white;}
- T{x:0;y:parent.height + 46px;width:100%;height:23px;text:root.actual-sub;color:#ffffffc0;}
- T{x:0;y:parent.height + 72px;width:100%;height:20px;text:root.timing;color:#ffffffab;font-size:12px;}
- }
- Rectangle{x:parent.width*0.51;y:50px;width:47%;height:parent.height - 122px;clip:true;
- if root.verses.length==0:T{text:"暂无歌词";color:#ffffffad;font-size:23px;font-weight:700;}
- property<length> rise:max(0,root.line)*84px;
- animate rise{duration:root.still ? 0ms : 400ms;easing:ease-in-out;}
- for verse[i] in root.verses:Rectangle{x:0;y:parent.height*0.42 + i*84px - parent.rise;width:100%;height:82px;
- visible:self.y> -82px && self.y<parent.height;
- opacity:i==root.line || jumparea.has-hover ? 1 : abs(root.line - i)<2 ? 0.57 : 0.3;
- animate opacity{duration:250ms;}
- T{x:0;width:100%;height:100%;color:white;text:verse;wrap:word-wrap;font-size:i==root.line ? 25px : 21px;animate font-size{duration:250ms;}font-weight:800;}
- jumparea:=TouchArea{mouse-cursor:pointer;clicked=>{root.action("verse",i);}}
- }
- }
- for s[i] in ["歌词提前",root.delay,"歌词延后"]:Btn{x:parent.width * 0.51 + i*99px;y:parent.height - 48px;text:s;plain:true;white:true;fire=>{root.action("delay",100 - i*100);}}
  }
  if root.page==3 || (root.page>=5 && root.page<=8):Rectangle{
  T{x:0;y:0;height:48px;text:"设置";font-size:28px;font-weight:800;}
@@ -360,7 +486,7 @@ export component Studio inherits Window {
  TouchArea{moved=>{if self.pressed{root.action("eq",i*100+round(24*clamp((self.mouse-y - 38px)/(self.height - 82px),0,1)));}}clicked=>{root.action("eq",i*100+round(24*clamp((self.mouse-y - 38px)/(self.height - 82px),0,1)));}}
  }}
  if root.page==5:Rectangle{x:0;y:136px;width:100%;height:parent.height - 140px;
- T{x:0;y:0;height:36px;text:"Side B   0.3.0";font-size:22px;font-weight:700;}
+ T{x:0;y:0;height:36px;text:"Side B   0.4.0";font-size:22px;font-weight:700;}
  T{x:0;y:45px;width:100%;height:98px;text:"本地资料库 · Windows 64 位\nCtrl + Alt + J / K / L    上一首、播放暂停、下一首\n搜索支持 artist:、album:、ext:、plays>=、sec>=，用 & 和 | 组合条件。";}
  Btn{x:0;y:163px;width:136px;text:"添加音乐文件夹";fire=>{root.action("folder",0);}}
  Btn{x:148px;y:163px;text:"重新扫描";fire=>{root.action("scan",0);}}
@@ -377,25 +503,141 @@ export component Studio inherits Window {
  }
  }
  }
+ if page==2:Rectangle{
+ background:#333336;clip:true;
+ Image{source:root.field;image-fit:fill;width:100%;height:100%;}
+ if root.expansion<0.99:Image{source:root.previous-view;image-fit:fill;width:100%;height:100%;opacity:1 - root.expansion;}
  if root.panel:TouchArea{clicked=>{root.panel=false;}}
+ if root.has-lyrics:Rectangle{
+  x:parent.width*0.50 + 2px + 18px*(1 - self.opacity);y:0;width:root.text-w;height:100%;
+  opacity:root.show-words && !root.panel ? root.expansion : 0;visible:!root.queue-sampling && self.opacity>0.001;
+  animate opacity{duration:root.still ? 0ms : 215ms;easing:ease-out;}
+  Image{source:root.caption;image-fit:fill;width:100%;height:100%;}
+  if root.lit.width>0:Image{source:root.lit;image-fit:fill;width:100%;y:parent.height*root.lit-y;height:parent.height*root.lit-h;}
+  TouchArea{enabled:root.show-words && !root.panel;mouse-cursor:pointer;
+    changed has-hover=>{if !self.has-hover{root.reader("leave",0);}}
+    moved=>{root.reader("move",self.mouse-y/1px);}
+    clicked=>{root.reader("click",self.mouse-y/1px);}
+    scroll-event(e)=>{root.reader("scroll",e.delta-y/1px);return accept;}
+  }
+ }
  Rectangle{
- x:root.panel ? root.width - 354px : root.width + 24px;y:16px;width:336px;height:root.height - 128px;
- animate x{duration:root.still ? 0ms : 260ms;easing:ease-out;}
- background:#fafafcfa;border-radius:23px;border-color:#dddde2;border-width:1px;
+ visible:!root.lift-cover;
+ x:root.center-x*root.expansion + (root.dock-x + 228px)*(1 - root.expansion) - self.width/2;
+ y:root.artwork-y*root.expansion + (root.dock-y + 36px)*(1 - root.expansion) - self.height/2;
+ property<float> strength:root.playing ? 1 : 0.732;
+ animate strength{duration:root.still ? 0ms : 480ms;easing:cubic-bezier(0.21,0.84,0.17,1);}
+ width:root.deck-w*self.strength*root.expansion + 54px*(1 - root.expansion);
+ height:self.width;
+ border-radius:root.deck-w*0.026;background:#ffffff0c;
+ drop-shadow-blur:self.width*0.095;drop-shadow-offset-y:self.width*0.035;drop-shadow-color:root.playing ? #00000052 : #00000027;
+ if root.large-art.width>0:Art{width:100%;height:100%;pic:root.large-art;border-radius:parent.border-radius;}
+ if root.outgoing.width>0 && root.dissolve<1:Art{width:100%;height:100%;pic:root.outgoing;border-radius:parent.border-radius;opacity:1 - root.dissolve;}
+ if root.large-art.width==0:Icon{name:"music";width:47%;height:47%;ink:#ffffff26;}
+ TouchArea{mouse-cursor:pointer;clicked=>{root.toggle-words();}}
+ }
+ Rectangle{x:root.center-x - self.width/2;y:root.meta-y + 20px*(1 - root.expansion);width:root.deck-w;height:root.height*0.18;opacity:root.expansion;
+ property<length> msg:clamp(16px,root.height*0.0225,32px);
+ TrackLabel{x:0;y:0;width:parent.width - 38px;height:parent.msg*1.21;title:root.actual;primary:true;size:parent.msg;still:root.still;}
+ TrackLabel{x:0;y:parent.msg*1.12;width:parent.width - 38px;height:parent.msg*1.17;title:root.performer;size:parent.msg;still:root.still;}
+ Transport{x:parent.width - 36px;y:parent.msg*1.18 - self.height/2;icon:"more";size:21px;
+ fire=>{root.panel=false;root.volume-menu=false;root.frost();root.song-menu=true;}}
+ Rail{x:0;y:parent.height*0.384 - self.height/2;width:100%;size:clamp(5px,root.height*0.008,10px);ratio:root.position;elapsed:root.elapsed;rest:root.rest;seconds:root.duration-s;
+ seek(v)=>{root.action("seek",round(v*1000));}}
+ for control[i] in ["shuffle","prev",root.playing ? "pause" : "play","next","repeat"]:Transport{
+  x:parent.width*[0.035,0.26,0.5,0.74,0.965][i] - self.width/2;y:parent.height*0.71 - self.height/2;
+  icon:control;selected:(i==0 && root.mode=="随机播放") || (i==4 && root.mode=="单曲循环");
+  dim:i==0 || i==4;size:clamp(24px,root.deck-w*0.094,48px)*(i==0 || i==4 ? 0.52 : 1);
+  width:self.size + 20px;height:self.width;
+  fire=>{root.action(["shuffle","next","toggle","next","repeat"][i],i==1 ? -1 : 1);}
+ }
+ }
+ corner:=TouchArea{x:0;y:0;width:195px;height:93px;}
+ Frost{x:16px;y:15px;width:132px;height:42px;opacity:(!root.darken || corner.has-hover || backbtn.over || expandbtn.over || minibtn.over) ? root.expansion : 0;
+ animate opacity {duration:root.still ? 0ms : 220ms;easing:ease-out;}
+ backbtn:=Transport{x:3px;icon:"back";fire=>{root.action("listen",0);}}
+ expandbtn:=Transport{x:45px;icon:"expand";size:17px;fire=>{root.action("full",0);}}
+ minibtn:=Transport{x:87px;icon:"mini";size:18px;fire=>{root.action("page",4);}}
+ }
+ Frost{x:18px;y:parent.height - 59px;opacity:root.expansion*(root.volume-menu ? 1 : 0.76);width:root.volume-menu ? 224px : 46px;height:44px;animate width{duration:root.still ? 0ms : 220ms;easing:ease-out;}
+ Transport{x:2px;icon:"vol";dim:root.volume==0;fire=>{root.volume-menu=!root.volume-menu;}}
+ if root.volume-menu:Rail{x:50px;width:max(1px,parent.width - 75px);ratio:root.volume;size:6px;mini:true;seek(v)=>{root.action("volume",round(v*100));}}
+ }
+ Frost{opacity:root.expansion;x:parent.width - self.width - 14px;y:parent.height - 56px;width:root.has-translation && !root.panel && root.show-words ? 132px : 90px;
+ animate width{duration:root.still ? 0ms : 195ms;easing:ease-out;}height:44px;
+ if root.has-translation && !root.panel && root.show-words:Transport{x:3px;icon:"translate";selected:root.translation;fire=>{root.action("translation",0);}}
+ Transport{x:parent.width - 87px;icon:"queue";selected:root.panel;fire=>{root.action("panel",0);}}
+ Transport{x:parent.width - 45px;icon:root.has-lyrics ? "lyrics" : "plus";selected:root.show-words && root.has-lyrics && !root.panel;fire=>{root.toggle-words();}}
+ }
+ if !root.has-lyrics:Btn{opacity:root.expansion;x:root.center-x - self.width/2;y:parent.height*0.844;width:158px;text:"选择本地歌词";icon:"plus";white:true;plain:true;fire=>{root.action("attach",0);}}
+ if root.song-menu:TouchArea{clicked=>{root.song-menu=false;}}
+ if root.show-sheet>0 && !root.sampling:Rectangle{
+   width:root.menu-width*(0.62 + root.show-sheet*0.38);height:root.menu-height*(0.31 + root.show-sheet*0.69);
+   x:root.menu-x;y:root.menu-y + (1 - root.show-sheet)*(root.meta-y - root.menu-y);
+   opacity:min(1,root.show-sheet*1.6);
+   border-radius:32px;background:#303035ce;
+   drop-shadow-color:#00000051;drop-shadow-blur:24px;drop-shadow-offset-y:7px;
+   Rectangle{border-radius:parent.border-radius;clip:true;
+    Image{source:root.frosted;width:100%;height:100%;image-fit:fill;}
+    Frost{width:100%;height:100%;border-radius:parent.border-radius;}
+    TouchArea{}
+    Rectangle{x:0;y:0;opacity:root.show-sheet*root.show-sheet;
+     for label[i] in [root.now-fav ? "取消喜欢" : "喜欢歌曲","选择本地歌词",root.attached ? "恢复自动匹配" : "重新读取歌词",root.crisp ? "恢复背景行虚化" : "让所有歌词清晰",root.still ? "开启动画" : "减少动态效果"]:Rectangle{
+       x:10px;y:11px + i*43px;width:root.menu-width - 20px;height:42px;border-radius:18px;background:entry.has-hover ? #ffffff24 : transparent;
+       Icon{x:16px;name:["heart","lyrics","repeat","grid","settings"][i];ink:white;width:17px;height:17px;}
+       T{x:47px;text:label;color:white;font-size:15px;font-weight:600;}
+       entry:=TouchArea{mouse-cursor:pointer;clicked=>{root.song-menu=false;root.action(["like-now","attach","reload","crisp","motion"][i],0);}}
+     }
+     Rectangle{x:23px;y:232px;width:root.menu-width - 46px;height:1px;background:#ffffff36;}
+     for tag[i] in ["时间","字号"]:Rectangle{
+       x:17px;y:238px + i*47px;width:root.menu-width - 34px;height:42px;
+       T{x:8px;text:tag;font-weight:600;color:white;}
+       Btn{x:58px;width:40px;text:"−";plain:true;white:true;fire=>{root.action(i==0 ? "delay" : "zoom",i==0 ? -100 : -1);}}
+       Btn{x:99px;width:90px;text:i==0 ? root.delay : (100 + root.zoom*8)+"%";plain:true;white:true;fire=>{root.action(i==0 ? "delay" : "zoom",0);}}
+       Btn{x:190px;width:40px;icon:"plus";white:true;fire=>{root.action(i==0 ? "delay" : "zoom",i==0 ? 100 : 1);}}
+     }
+    }
+   }
+ }
+ }
+
+ if root.panel && root.page!=2:TouchArea{clicked=>{root.panel=false;}}
+ queue-card:=Rectangle{
+ property<bool> night:root.page==2;
+ x:root.panel ? root.q-left : root.page==2 ? root.q-left + 50px : root.width + 30px;
+ opacity:root.panel ? 1 : 0;
+ visible:!root.sampling && self.opacity>0.001;
+ animate opacity{duration:root.still ? 0ms : 210ms;easing:ease-out;}
+ y:root.q-top;width:root.q-width;height:root.q-height;
+ animate x{duration:root.still ? 0ms : 320ms;easing:cubic-bezier(0.19,0.86,0.22,1);}
+ background:self.night ? #292735fa : #fafafcfa;border-radius:26px;border-color:self.night ? #ffffff42 : #dddde2;border-width:1px;
  drop-shadow-blur:24px;drop-shadow-color:#00000025;drop-shadow-offset-y:6px;
+ if root.queue-glass.width>0:Rectangle{border-radius:26px;clip:true;
+  Image{source:root.queue-glass;width:100%;height:100%;image-fit:fill;}
+  if queue-card.night:Rectangle{border-radius:26px;border-color:#ffffff30;border-width:1px;background:@linear-gradient(160deg,#ffffff22,#17161c44 45%,#14141a79);}
+  if !queue-card.night:Rectangle{border-radius:26px;border-color:#ffffffb4;border-width:1px;background:@linear-gradient(160deg,#ffffff0a,#f6f8ff46 45%,#ffffff40);}
+ }
  TouchArea{}
- T{x:20px;y:14px;height:36px;text:"播放队列";font-size:20px;font-weight:700;}
- Btn{x:184px;y:16px;text:"管理队列";plain:true;fire=>{root.panel=false;root.named("list","播放队列");}}
- Btn{x:286px;y:16px;icon:"close";fire=>{root.panel=false;}}
- T{x:20px;y:54px;width:295px;height:22px;text:root.upcoming.length==0 ? "播放歌曲后会显示在这里" : "正在播放 · "+root.actual;color:#e92345;}
- ScrollView{x:12px;y:88px;width:312px;height:parent.height - 104px;horizontal-scrollbar-policy:always-off;content-height:root.upcoming.length*44px;
- for name[i] in root.upcoming:Rectangle{x:0;y:i*44px;width:296px;height:43px;border-radius:10px;background:i==root.cursor ? #ff234518 : q.has-hover ? #00000009 : transparent;
- T{x:10px;width:36px;text:i+1;color:#888890;font-size:12px;}
- T{x:45px;width:243px;text:name;font-weight:i==root.cursor ? 700 : 400;}
- q:=TouchArea{mouse-cursor:pointer;clicked=>{root.action("queued",i);}}}
+ T{x:21px;y:14px;height:36px;text:"播放队列";font-size:20px;font-weight:700;color:queue-card.night ? white : #202023;}
+ Btn{x:parent.width - 152px;y:16px;text:"管理队列";plain:true;white:queue-card.night;fire=>{root.panel=false;root.named("list","播放队列");}}
+ Btn{x:parent.width - 50px;y:16px;icon:"close";white:queue-card.night;fire=>{root.panel=false;}}
+ T{x:22px;y:51px;width:295px;height:22px;text:root.queue-count==0 ? "播放歌曲后会显示在这里" : (root.playing ? "正在播放" : "已暂停")+"   ·   "+(root.cursor+1)+" / "+root.queue-count;color:queue-card.night ? #ffffffaa : #727277;font-size:13px;}
+ queue-scroll:=ScrollView{x:12px;y:86px;width:parent.width - 24px;height:parent.height - 104px;horizontal-scrollbar-policy:always-off;content-height:root.queue-count*58px;
+ scrolled=>{root.queue-window();}
+ for entry[i] in root.upcoming:Rectangle{
+ property<int> pos:root.queue-first + i;
+ property<bool> current:self.pos==root.cursor;
+ x:0;y:self.pos*58px;width:root.q-width - 40px;height:55px;border-radius:13px;
+ background:self.current ? (queue-card.night ? #ffffff29 : #ff234516) : q.has-hover ? (queue-card.night ? #ffffff12 : #00000009) : transparent;
+ animate background{duration:140ms;}
+ Art{x:8px;width:39px;height:39px;pic:entry.art;border-radius:6px;}
+ T{x:58px;y:6px;width:parent.width - 87px;height:23px;text:entry.name;font-weight:600;color:queue-card.night ? white : #1e1e20;}
+ T{x:58px;y:28px;width:parent.width - 86px;height:20px;text:entry.sub;font-size:12px;color:queue-card.night ? #ffffffac : #77777b;}
+ if self.current || q.has-hover:Icon{x:parent.width - 28px;width:15px;height:15px;name:parent.current && root.playing && !q.has-hover ? "vol" : "play";ink:queue-card.night ? white : #eb3154;}
+ q:=TouchArea{mouse-cursor:pointer;clicked=>{root.action("queued",parent.pos);}}}
  }
  }
- Rectangle{visible:root.page!=4 && !root.sampling;x:root.dock-x;y:root.dock-y;width:root.dock-w;height:72px;border-radius:36px;background:#f7f7f9;drop-shadow-blur:20px;drop-shadow-color:#00000036;drop-shadow-offset-y:5px;
+ Rectangle{visible:root.page!=4 && root.page!=2 && !root.sampling;x:root.dock-x;y:root.dock-y;width:root.dock-w;height:72px;border-radius:36px;background:#f7f7f9;drop-shadow-blur:20px;drop-shadow-color:#00000036;drop-shadow-offset-y:5px;
  Rectangle{border-radius:36px;clip:true;
  Image{source:root.glass;width:100%;height:100%;image-fit:fill;}
  Rectangle{border-radius:36px;border-color:#ffffffda;border-width:1px;}
@@ -407,7 +649,7 @@ export component Studio inherits Window {
  Btn{x:122px;icon:"next";sz:20px;fire=>{root.action("next",1);}}
  Btn{x:158px;icon:"repeat";muted:root.mode!="单曲循环";plain:root.mode=="单曲循环";fire=>{root.action("repeat",0);}}
  Rectangle{x:201px;y:9px;width:parent.width - 449px;height:54px;border-radius:7px;clip:true;
- Art{x:0;y:0;width:54px;height:54px;pic:root.cover;}
+ Art{x:0;y:0;width:54px;height:54px;pic:root.cover;opacity:root.lift-cover || root.retreat>0.001 ? 0 : 1;}
  T{x:64px;y:4px;height:21px;width:parent.width - 102px;text:root.actual;font-size:13px;font-weight:700;horizontal-alignment:center;}
  T{x:64px;y:24px;height:17px;width:parent.width - 102px;text:root.actual-sub;color:#727277;font-size:11px;horizontal-alignment:center;}
  TouchArea{x:0;y:0;width:parent.width - 32px;height:40px;mouse-cursor:pointer;clicked=>{root.action("listen",0);}}
@@ -431,6 +673,16 @@ if page==4:Rectangle{
  Btn{x:parent.width - 44px;y:10px;icon:"mini";fire=>{root.action("restore",0);}}
  for k[i] in ["prev",root.playing ? "pause" : "play","next"]:Btn{x:128px + i*45px;y:parent.height - 45px;icon:k;fire=>{root.action(i==1 ? "toggle" : "next",i - 1);}}
  Bar{x:parent.width - 140px;y:parent.height - 36px;width:106px;ratio:root.volume;seek(v)=>{root.action("volume",round(v*100));}}
+ }
+ if root.page!=2 && root.retreat>0.001 && !root.sampling:Rectangle{
+  Image{source:root.return-view;width:100%;height:100%;image-fit:fill;opacity:root.retreat;}
+  if root.return-cover.width>0:Art{
+   pic:root.return-cover;
+   x:root.width*root.return-x*root.retreat + (root.dock-x + 228px)*(1 - root.retreat) - self.width/2;
+   y:root.artwork-y*root.retreat + (root.dock-y + 36px)*(1 - root.retreat) - self.height/2;
+   width:root.height*root.return-size*root.retreat + 54px*(1 - root.retreat);height:self.width;
+   border-radius:7px + root.retreat*(root.deck-w*0.026 - 7px);
+  }
  }
  if root.status!="":Rectangle{x:root.side + 15px;y:parent.height - 146px;width:parent.width - root.side - 30px;height:40px;background:#313135;border-radius:7px;
  T{x:12px;width:parent.width - 54px;color:white;text:root.status;}

@@ -3,7 +3,7 @@ use rodio::{OutputStream, Sink, Source};
 use std::{
     sync::{
         Arc,
-        atomic::{AtomicI32, Ordering},
+        atomic::{AtomicI32, AtomicU32, Ordering},
     },
     time::Duration,
 };
@@ -51,12 +51,18 @@ struct Eq<S> {
     filters: [Peak; 10],
     n: usize,
     active: bool,
+    energy: f32,
+    level: Arc<AtomicU32>,
 }
 impl<S: Source<Item = i16>> Iterator for Eq<S> {
     type Item = f32;
     fn next(&mut self) -> Option<f32> {
         let mut x = self.inner.next()? as f32 / 32768.;
         if self.n % 1024 == 0 {
+            // A single relaxed store per block keeps visualization off the audio callback.
+            self.level
+                .store((self.energy / 1024.).sqrt().to_bits(), Ordering::Relaxed);
+            self.energy = 0.;
             for i in 0..10 {
                 let v = self.gains[i].load(Ordering::Relaxed);
                 if self.prev[i] != v {
@@ -72,6 +78,7 @@ impl<S: Source<Item = i16>> Iterator for Eq<S> {
                 x = filter.run(x, c)
             }
         }
+        self.energy += x * x;
         self.n = self.n.wrapping_add(1);
         Some(x.clamp(-1., 1.))
     }
@@ -91,6 +98,7 @@ impl<S: Source<Item = i16>> Source for Eq<S> {
     }
     fn try_seek(&mut self, pos: Duration) -> std::result::Result<(), rodio::source::SeekError> {
         self.inner.try_seek(pos)?;
+        self.energy = 0.;
         self.n = 0;
         self.filters = Default::default();
         self.prev = [0; 10];
@@ -99,6 +107,7 @@ impl<S: Source<Item = i16>> Source for Eq<S> {
 }
 pub struct Audio {
     pub sink: Sink,
+    pub level: Arc<AtomicU32>,
     _stream: OutputStream,
 }
 use rodio::cpal::{
@@ -137,7 +146,10 @@ impl Audio {
         };
         let sink = Sink::try_new(&handle)?;
         sink.set_volume(vol);
+        let level = Arc::new(AtomicU32::new(0));
         let mut src = Eq {
+            level: level.clone(),
+            energy: 0.,
             inner: d,
             gains,
             prev: [0; 10],
@@ -155,6 +167,7 @@ impl Audio {
         }
         Ok(Self {
             sink,
+            level,
             _stream: stream,
         })
     }

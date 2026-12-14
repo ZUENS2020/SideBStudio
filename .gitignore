@@ -5,3 +5,4 @@
 *.log
 *.sqlite*
 /dist
+__pycache__/

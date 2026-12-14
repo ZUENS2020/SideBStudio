@@ -22,6 +22,10 @@ pub struct Track {
     pub album: String,
     pub seconds: f32,
     pub stamp: u64,
+    #[serde(default)]
+    pub embedded: Option<bool>,
+    #[serde(default)]
+    pub sidecar: bool,
 }
 fn number(f: &mut File) -> io::Result<u32> {
     let mut b = [0; 4];
@@ -176,6 +180,7 @@ pub fn decoder(path: &str) -> Result<Box<dyn Source<Item = i16> + Send>> {
 pub fn track(path: &str) -> Track {
     let mut t = Track {
         path: path.into(),
+        embedded: Some(false),
         title: Path::new(path)
             .file_stem()
             .unwrap_or_default()
@@ -202,6 +207,10 @@ pub fn track(path: &str) -> Track {
     } else if let Ok(v) = lofty::read_from_path(path) {
         t.seconds = v.properties().duration().as_secs_f32();
         if let Some(tag) = v.primary_tag().or(v.first_tag()) {
+            t.embedded = Some(
+                tag.get_string(&ItemKey::Lyrics)
+                    .is_some_and(|v| !v.trim().is_empty()),
+            );
             if let Some(s) = tag.title() {
                 t.title = s.into()
             }
@@ -263,7 +272,13 @@ pub fn cover(path: &str) -> Option<image::RgbImage> {
     Some(img.thumbnail(640, 640).to_rgb8())
 }
 pub fn files(root: &str) -> Vec<String> {
-    walkdir::WalkDir::new(root)
+    catalog(root).0
+}
+pub(crate) fn catalog(root: &str) -> (Vec<String>, std::collections::HashSet<String>) {
+    // Discover sidecars in the same pass as the library. Filtering songs never
+    // performs path probes on the UI thread.
+    let mut lyrics = std::collections::HashSet::new();
+    let audio = walkdir::WalkDir::new(root)
         .into_iter()
         .filter_entry(|e| {
             !e.file_name().eq_ignore_ascii_case("resource")
@@ -271,44 +286,52 @@ pub fn files(root: &str) -> Vec<String> {
         })
         .flatten()
         .filter(|e| {
-            e.file_type().is_file()
-                && matches!(
-                    e.path()
-                        .extension()
-                        .unwrap_or_default()
-                        .to_string_lossy()
-                        .to_lowercase()
-                        .as_str(),
-                    "mp3"
-                        | "ncm"
-                        | "ogg"
-                        | "flac"
-                        | "wav"
-                        | "aac"
-                        | "m4a"
-                        | "opus"
-                        | "aiff"
-                        | "wma"
-                        | "ape"
-                        | "wv"
-                        | "alac"
-                        | "mflac"
-                        | "kgm"
-                        | "qmc"
-                        | "mgg"
-                        | "kwm"
-                        | "vpr"
-                        | "tta"
-                        | "mpc"
-                        | "ac3"
-                        | "dts"
-                        | "dsf"
-                        | "dff"
-                        | "aif"
-                )
+            if !e.file_type().is_file() {
+                return false;
+            }
+            let ext = e
+                .path()
+                .extension()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .to_ascii_lowercase();
+            if matches!(ext.as_str(), "ttml" | "lrc" | "yrc") {
+                lyrics.insert(e.path().with_extension("").to_string_lossy().to_lowercase());
+                return false;
+            }
+            matches!(
+                ext.as_str(),
+                "mp3"
+                    | "ncm"
+                    | "ogg"
+                    | "flac"
+                    | "wav"
+                    | "aac"
+                    | "m4a"
+                    | "opus"
+                    | "aiff"
+                    | "wma"
+                    | "ape"
+                    | "wv"
+                    | "alac"
+                    | "mflac"
+                    | "kgm"
+                    | "qmc"
+                    | "mgg"
+                    | "kwm"
+                    | "vpr"
+                    | "tta"
+                    | "mpc"
+                    | "ac3"
+                    | "dts"
+                    | "dsf"
+                    | "dff"
+                    | "aif"
+            )
         })
         .map(|e| e.path().to_string_lossy().into_owned())
-        .collect()
+        .collect();
+    (audio, lyrics)
 }
 pub fn check(path: &str) -> Result<()> {
     let mut d = decoder(path)?;
@@ -321,37 +344,4 @@ pub fn check(path: &str) -> Result<()> {
         return Err("seek EOF".into());
     }
     Ok(())
-}
-pub fn lyrics(path: &str) -> Vec<(f32, String)> {
-    let raw = std::fs::read_to_string(Path::new(path).with_extension("lrc"))
-        .ok()
-        .or_else(|| {
-            let f = lofty::read_from_path(path).ok()?;
-            f.primary_tag()
-                .or(f.first_tag())?
-                .get_string(&lofty::tag::ItemKey::Lyrics)
-                .map(String::from)
-        })
-        .unwrap_or_default();
-    let mut lines = vec![];
-    for line in raw.lines() {
-        let mut rest = line.trim_start_matches('\u{feff}');
-        let mut times = vec![];
-        while let Some((time, text)) = rest.strip_prefix('[').and_then(|x| x.split_once(']')) {
-            rest = text;
-            if let Some((a, b)) = time.split_once(':') {
-                if let (Ok(m), Ok(s)) = (a.parse::<f32>(), b.parse::<f32>()) {
-                    times.push(m * 60. + s)
-                }
-            }
-        }
-        for t in times {
-            lines.push((t, rest.to_owned()))
-        }
-    }
-    if lines.is_empty() && !raw.is_empty() {
-        lines.push((0., raw))
-    }
-    lines.sort_by(|a, b| a.0.total_cmp(&b.0));
-    lines
 }

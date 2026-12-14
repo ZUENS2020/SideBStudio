@@ -43,6 +43,17 @@ fn publish(u: &Studio, a: &mut App, id: usize, pic: slint::Image) {
             }
         }
     }
+    if u.get_panel() {
+        let queue = u.get_upcoming();
+        for i in 0..queue.row_count() {
+            if let Some(mut slot) = queue.row_data(i)
+                && slot.index == id as i32
+            {
+                slot.art = pic.clone();
+                queue.set_row_data(i, slot);
+            }
+        }
+    }
     let rows = u.get_songs();
     for i in 0..rows.row_count() {
         if let Some(mut row) = rows.row_data(i) {
@@ -106,6 +117,62 @@ fn load_art(u: &Studio, a: &mut App, ids: Vec<usize>) {
             }
         }
     });
+}
+/// Keep a moving strip of queue rows, even for six-figure libraries. Artwork
+/// decoding is limited to the viewport and a few items on either side.
+pub fn queue(u: &Studio, a: &mut App, jump: bool) {
+    let q = &a.d.s.queue;
+    let count = q.len();
+    let height = (u.get_queue_height() - 104.).max(1.);
+    let rows = (height / 58.).ceil() as usize;
+    let cursor = a.d.s.cursor.min(count.saturating_sub(1));
+    u.set_cursor(cursor as i32);
+    u.set_queue_count(count as i32);
+    if jump {
+        let offset =
+            (cursor.saturating_sub(1) as f32 * 58.).min((count as f32 * 58. - height).max(0.));
+        u.set_queue_y(-offset)
+    }
+    let top = ((-u.get_queue_y() / 58.) as usize).min(count.saturating_sub(1));
+    let capacity = LIMIT.max(rows + 12);
+    let start = (top / 12 * 12)
+        .saturating_sub(12)
+        .min(count.saturating_sub(capacity));
+    let old = u.get_upcoming();
+    if jump
+        || start as i32 != u.get_queue_first()
+        || old.row_count() != capacity.min(count)
+        || old.row_count() > 0
+            && old
+                .row_data(top - start)
+                .is_none_or(|x| q.get(top).copied() != Some(x.index as usize))
+    {
+        let list = q
+            .iter()
+            .skip(start)
+            .take(capacity)
+            .map(|&id| {
+                let Some(t) = a.d.tracks.get(id) else {
+                    return Tile::default();
+                };
+                Tile {
+                    name: t.title.as_str().into(),
+                    sub: artist(t).into(),
+                    index: id as i32,
+                    art: a.shelf.cache.get(&id).cloned().unwrap_or_default(),
+                }
+            })
+            .collect::<Vec<_>>();
+        u.set_queue_first(start as i32);
+        u.set_upcoming(ModelRc::new(VecModel::from(list)));
+    }
+    let pending = q
+        .iter()
+        .skip(top.saturating_sub(2))
+        .take(rows + 5)
+        .copied()
+        .collect();
+    load_art(u, a, pending)
 }
 fn groups(d: &Deck, pg: i32) -> Vec<Vec<usize>> {
     let mut by_key = HashMap::new();
@@ -252,6 +319,7 @@ pub fn rebuild(u: &Studio, a: &mut App) {
             pending.push(id);
             rows.push(Row {
                 num: (i + 1).to_string().into(),
+                words: d.listed_lyrics(t),
                 art: img(&id),
                 title: t.title.as_str().into(),
                 artist: artist(t).into(),

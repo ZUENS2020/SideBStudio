@@ -1,13 +1,15 @@
 use crate::{deck::*, media::*};
 use std::{collections::HashMap, path::Path};
-pub fn matches(t: &Track, q: &str, plays: u32) -> bool {
+pub fn matches(t: &Track, q: &str, plays: u32, has_lyrics: bool) -> bool {
     q.split('|').any(|group| {
         group.split('&').all(|part| {
             let term = part.trim();
             let (neg, term) = term
                 .strip_prefix('!')
                 .map_or((false, term), |s| (true, s.trim()));
-            let test = if let Some(x) = term.strip_prefix("artist:") {
+            let test = if term == "has:lyrics" || term == "有歌词" {
+                has_lyrics
+            } else if let Some(x) = term.strip_prefix("artist:") {
                 t.artist.to_lowercase().contains(x)
             } else if let Some(x) = term.strip_prefix("album:") {
                 t.album.to_lowercase().contains(x)
@@ -180,8 +182,15 @@ fn smart() {
         seconds: 200.,
         ..Default::default()
     };
-    assert!(matches(&t, "夜 & artist:radio & sec>=180 | plays>=5", 0));
-    assert!(!matches(&t, "!夜 | plays>=2", 1));
+    assert!(matches(
+        &t,
+        "夜 & artist:radio & sec>=180 | plays>=5",
+        0,
+        false
+    ));
+    assert!(!matches(&t, "!夜 | plays>=2", 1, false));
+    assert!(matches(&t, "夜 & has:lyrics", 0, true));
+    assert!(!matches(&t, "!有歌词", 0, true));
 }
 #[test]
 fn playlists() {
