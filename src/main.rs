@@ -323,7 +323,7 @@ fn dispatch(u: &Studio, k: &str, n: i32) {
             }
             "step" => {
                 if !a.d.view.is_empty() {
-                    a.d.focus = (a.d.focus as i32 + n).rem_euclid(a.d.view.len() as i32) as usize
+                    a.d.browse(n)
                 }
             }
             _ => {
@@ -475,13 +475,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     u.on_action(move |k, n| {
         let u = w.unwrap();
         dispatch(&u, &k, n);
-        if k == "step" && !u.get_reduced() {
+        if k == "step" && !u.get_reduced() && u.get_songs().row_count() == 6 {
+            u.set_direction(n);
+            u.set_shift(n as f32);
+            u.set_sweep(0.);
             let now = std::time::Instant::now();
             let h = u.as_weak();
             let weak = Rc::downgrade(&motion);
-            motion.start(TimerMode::Repeated, Duration::from_millis(13), move || {
+            motion.start(TimerMode::Repeated, Duration::from_millis(8), move || {
                 let t = (now.elapsed().as_secs_f32() / 0.22).min(1.);
                 h.unwrap().set_shift(n as f32 * (1. - t).powi(3));
+                h.unwrap().set_sweep(1. - (1. - (t * 1.25).min(1.)).powi(2));
                 if t == 1. {
                     if let Some(timer) = weak.upgrade() {
                         timer.stop()

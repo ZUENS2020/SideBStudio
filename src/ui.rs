@@ -67,6 +67,8 @@ export component Studio inherits Window {
  in-out property<string> target;
  in-out property<string> query;
  in-out property<float> shift;
+ in-out property<float> sweep:1;
+ in-out property<int> direction;
  in-out property<bool> drawer;
  in-out property<bool> confirm-delete;
  in-out property<bool> reduced;
@@ -110,16 +112,17 @@ export component Studio inherits Window {
  property<length> line: (self.height - 62px) / 6;
  property<length> extent:root.page==0 ? self.width * 0.55 : self.width;
  for item[i] in root.songs: Rectangle {
+ property<float> emphasis:item.selected ? root.sweep : i==2 - root.direction ? max(0,1 - root.sweep * 1.65) : 0;
  x:12px;y:(i + root.shift) * stage.line;width:stage.extent - 20px;height:stage.line;
  background:touch.has-hover ? #ff507912 : transparent;
- Label {x:0px;width:16%;text:item.num;font-family:"Arial";font-weight:900;horizontal-alignment:center;font-size:item.selected ? 36px : 22px;}
+ Label {x:0px;width:16%;text:item.num;font-family:"Arial";font-weight:900;horizontal-alignment:center;font-size: (item.idx > 998 ? 16px : 22px) + parent.emphasis * (item.idx > 998 ? 3px : 14px);}
  caption:=Label {x:parent.width * 0.17;y:0;height:100%;width:root.page==1 ? 38% : 80%;text:"";}
- Rectangle {x:caption.x;y:parent.height/2 - 18px;width:item.selected ? min(title.preferred-width + 22px,caption.width) : 0px;height:36px;background:#19151c;
- animate width {duration:root.reduced ? 0ms : 145ms;easing:ease-out;}}
- title:=Label {x:caption.x + 7px;width:caption.width - 14px;text:"//  " + item.title;font-size:item.selected ? 21px : 17px;font-weight:item.selected ? 800 : 500;letter-spacing:item.selected ? 1.6px : 1px;color:item.selected ? #fff9dd : #f74b72;}
+ Rectangle {x:caption.x;y:parent.height/2 - 18px;width:parent.emphasis * min(title.preferred-width + 22px,caption.width);height:36px;background:#19151c;}
+ title:=Label {x:caption.x + 7px;width:caption.width - 14px;text:"//  " + item.title;font-size:17px + parent.emphasis*4px;font-weight:item.selected ? 800 : 500;letter-spacing:item.selected ? 1.6px : 1px;color:parent.emphasis > 0.65 ? #fff9dd : #f74b72;}
+ if root.page==0 && stage.line >= 62px:Label{x:parent.width * 0.17 + 8px;y:parent.height/2 + 17px;width:70%;height:14px;text:item.artist;font-size:10px;color:item.selected ? #9e695e : #b69080;letter-spacing:1px;}
  if root.page==1:Label {x:parent.width * 0.56;width:26%;text:item.artist;color:#827565;}
  if root.page==1:Label {x:parent.width * 0.84;width:15%;text:item.sub;color:#827565;}
- touch:=TouchArea {mouse-cursor:pointer;clicked=>{root.action("play",item.idx);keys.focus();}scroll-event(e)=>{root.action("step",e.delta-y < 0 ? 1 : -1);return accept;}}
+ touch:=TouchArea {mouse-cursor:pointer;moved=>{if root.page==0{root.point(self.mouse-x/self.width - 1,(i+self.mouse-y/self.height)/3 - 1);}}clicked=>{root.action("play",item.idx);keys.focus();}scroll-event(e)=>{root.action("step",e.delta-y < 0 ? 1 : -1);return accept;}}
  }
  if root.songs.length==0:Label{x:30px;y:100px;width:45%;height:40px;text:"没有匹配歌曲   /   在 LIBRARY 添加音乐目录";}
  if root.page==0: Rectangle {
@@ -127,7 +130,7 @@ export component Studio inherits Window {
  Image {x:0;y:parent.height * -0.04;source:root.cover;width:100%;height:92%;image-fit:contain;}
  Label {x:parent.width * 0.05;width:90%;y:parent.height * 0.84;height:27px;text:root.current;font-size:18px;font-weight:800;color:#25202c;horizontal-alignment:center;}
  Label {x:parent.width * 0.05;width:90%;y:parent.height * 0.84 + 28px;height:22px;text:root.artist;color:#958c78;horizontal-alignment:center;}
- TouchArea {mouse-cursor:pointer;moved=>{root.point(self.mouse-x/self.width*2 - 1,self.mouse-y/self.height*2 - 1);}clicked=>{root.drawer=!root.drawer;}}
+ TouchArea {mouse-cursor:pointer;moved=>{root.point(self.mouse-x/self.width,self.mouse-y/self.height*2 - 1);}scroll-event(e)=>{root.action("step",e.delta-y < 0 ? 1 : -1);return accept;}clicked=>{root.drawer=!root.drawer;}}
  }
  KeyButton {x:18px;y:parent.height - 44px;text:root.favorite ? "♥ 已收藏" : "♡ 收藏";fire=>{root.action("fav",0);}}
  KeyButton {x:118px;y:parent.height - 44px;width:110px;text:"+ 播放队列";fire=>{root.action("add",0);}}
