@@ -1,0 +1,6 @@
+/target
+/.cargo-cache
+/reference
+/out
+*.log
+*.sqlite*
