@@ -40,6 +40,12 @@ export component Studio inherits Window {
  in property<[Row]> songs;
  in property<[string]> lists;
  in property<[string]> scripts;
+ in property<[string]> effects;
+ in property<[string]> devices;
+ in property<string> device;
+ in property<string> speed;
+ in property<string> delay;
+ in property<string> chosen;
  in property<[int]> eq;
  in property<image> cover;
  in property<string> current;
@@ -137,7 +143,7 @@ export component Studio inherits Window {
  for op[j] in ["保存筛选","批量加入","重命名","删除歌单","上移","下移","导入","导出"]:KeyButton{
  x:5px + mod(j,2)*100px;y:parent.height - 132px + floor(j/2)*32px;width:100px;text:j==3 && root.confirm-delete ? "确认删除" : op;
  fire=>{if j==3 && !root.confirm-delete{root.confirm-delete=true;}else{root.confirm-delete=false;root.named(["smart","batch","rename","delete","up","down","import","export"][j],root.target);} keys.focus();}}
- 
+
  }
  }
  if root.page==2:Rectangle{x:0;y:64px;width:100%;height:root.height - 170px;clip:true;
@@ -150,7 +156,8 @@ export component Studio inherits Window {
  Label{x:parent.width * 0.51;y:parent.height * 0.3;width:46%;height:54px;text:root.actual;font-size:32px;font-weight:800;color:#fff6d2;}
  Label{x:parent.width * 0.51;y:parent.height * 0.43;width:46%;height:28px;text:root.actual-sub;color:#9bdcc9;}
  Label{x:parent.width * 0.51;y:parent.height * 0.6;width:46%;height:90px;text:root.lyric;wrap:word-wrap;font-size:23px;color:#fff6d2;}
- Label{x:parent.width * 0.51;y:parent.height * 0.82;width:46%;height:42px;text:root.adjacent;color:#aaa1c0;}
+ Label{x:parent.width * 0.51;y:parent.height * 0.82;width:46%;height:42px;text:root.adjacent;color:#aaa1c0;TouchArea{mouse-cursor:pointer;clicked=>{root.action("jump",0);}}}
+ KeyButton{x:parent.width * 0.51;y:0;dark:true;text:"歌词 –";fire=>{root.action("delay",-100);}} KeyButton{x:parent.width * 0.51 + 100px;y:0;text:root.delay;active:true;fire=>{root.action("delay",0);}} KeyButton{x:parent.width * 0.51 + 200px;y:0;text:"歌词 +";dark:true;fire=>{root.action("delay",100);}} KeyButton{x:parent.width - 114px;y:0;text:"全屏";dark:true;fire=>{root.action("full",0);}}
  }
  if root.page==3:Rectangle{x:parent.width * 0.05;y:90px;width:90%;height:root.height - 220px;
  Label{x:0;y:0;height:58px;text:"BACKSTAGE    /    10 BAND EQ";font-size:30px;font-weight:900;letter-spacing:2px;}
@@ -162,9 +169,27 @@ export component Studio inherits Window {
  TouchArea {moved=>{if self.pressed {root.action("eq",i*100+round(24*clamp((self.mouse-y - 41px)/(self.height - 84px),0,1)));}}clicked=>{root.action("eq",i*100+round(24*clamp((self.mouse-y - 41px)/(self.height - 84px),0,1)));}}
  }
  KeyButton{x:0;y:parent.height * 0.87;text:"重置 EQ";active:true;fire=>{root.action("flat",0);}}
+ KeyButton{x:400px;y:parent.height * 0.87;text:"VST3";dark:true;fire=>{root.action("page",7);}}
  KeyButton{x:292px;y:parent.height * 0.87;text:"SCRIPTS";dark:true;fire=>{root.action("page",6);}}
  KeyButton{x:120px;y:parent.height * 0.87;width:160px;text:root.reduced ? "动效  /  减少" : "动效  /  标准";dark:true;fire=>{root.reduced=!root.reduced;}}
- Label{x:parent.width - 360px;y:parent.height * 0.87;width:350px;height:32px;text:"Ctrl + Alt + J / K / L    ·    上一首 / 播放 / 下一首";}
+ KeyButton{x:510px;y:parent.height * 0.87;text:"OUTPUT";dark:true;fire=>{root.action("page",8);}}
+ }
+ if root.page==8:Rectangle{x:parent.width * 0.05;y:80px;width:90%;height:parent.height - 180px;
+ Label{x:0;y:0;height:60px;text:"AUDIO    /    OUTPUT";font-size:30px;font-weight:900;}
+ KeyButton{x:0;y:75px;width:300px;active:root.device=="";text:"系统默认输出";fire=>{root.named("device","");}}
+ Label{x:310px;y:75px;height:32px;text:"下次开始播放时切换";color:#796a66;}
+ ScrollView{x:0;y:123px;width:100%;height:parent.height - 200px;content-height:root.devices.length * 42px;
+ for device[i] in root.devices:KeyButton{x:0;y:i*42px;width:600px;height:38px;active:root.device==device;text:device;fire=>{root.named("device",device);}}}
+ KeyButton{x:0;y:parent.height - 54px;text:"–   减速";fire=>{root.action("speed",-1);}}
+ KeyButton{x:105px;y:parent.height - 54px;active:true;text:root.speed;fire=>{root.action("speed",0);}}
+ KeyButton{x:210px;y:parent.height - 54px;text:"+   加速";fire=>{root.action("speed",1);}}
+ }
+ if root.page==7:Rectangle{x:parent.width * 0.05;y:80px;width:90%;height:parent.height - 180px;
+ Label{x:0;y:0;height:60px;text:"STEREO    /    VST3";font-size:30px;font-weight:900;}
+ Label{x:0;y:62px;height:30px;width:100%;text:"将 x64 VST3 放入程序目录下的 effects。选择单个效果器，从下次开始播放时生效。";color:#66596b;}
+ KeyButton{x:0;y:104px;width:300px;active:root.chosen=="";text:"BYPASS    /    关闭音效";fire=>{root.named("effect","");}}
+ ScrollView{x:0;y:158px;width:100%;height:parent.height - 170px;content-height:root.effects.length * 53px;
+ for effect[i] in root.effects:KeyButton{x:0;y:i*53px;width:360px;height:46px;active:root.chosen==effect;text:effect;fire=>{root.named("effect",effect);}}}
  }
  if root.page==6:Rectangle{x:parent.width * 0.05;y:80px;width:90%;height:parent.height - 180px;
  Label{x:0;y:0;height:60px;text:"OFFLINE   /   SCRIPT RACK";font-size:30px;font-weight:900;}

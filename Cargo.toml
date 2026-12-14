@@ -5,6 +5,7 @@ edition = "2024"
 default-run = "side-b"
 
 [dependencies]
+vst3-host={version="=0.12.0",default-features=false,optional=true}
 notify="8.2"
 slint = { version="=1.19.1", default-features=false, features=["std","backend-winit","renderer-software","compat-1-2"], optional=true }
 gpui = { version="=0.2.2", optional=true }
@@ -37,3 +38,8 @@ required-features=["slint"]
 name="gpui-player"
 path="src/bin/gpui-player.rs"
 required-features=["gpui"]
+
+[[bin]]
+name="side-b-fx"
+path="src/bin/side-b-fx.rs"
+required-features=["vst3-host"]

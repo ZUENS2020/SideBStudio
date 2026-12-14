@@ -13,10 +13,11 @@
 #pragma comment(lib,"advapi32.lib")
 static int fail(const char* step){fprintf(stderr,"%s: %lu\n",step,GetLastError());return 126;}
 int wmain(int argc,wchar_t** argv){
- if(argc!=4)return 126;
+ if(argc!=4&&argc!=5)return 126;
  std::wstring type(argv[1]),id(argv[2]),exe(argv[3]);
  if(id.empty()||id.size()>40||id.find_first_not_of(L"abcdefghijklmnopqrstuvwxyz0123456789-")!=std::wstring::npos)return 126;
- if(type!=L"python"&&type!=L"js")return 126;
+ bool fx=type==L"fx"&&argc==5;
+ if(!fx&&type!=L"python"&&type!=L"js")return 126;
  if(exe.find(L'"')!=std::wstring::npos||exe.size()<4||exe[1]!=L':')return 126;
  std::wstring cmd=L"\""+exe+L"\""+(type==L"python"?L" -I -S -B -X utf8 -":L" --no-warnings -");
  SECURITY_CAPABILITIES caps{};
@@ -24,7 +25,7 @@ int wmain(int argc,wchar_t** argv){
  profile+=L"."+std::to_wstring(GetCurrentProcessId())+L"."+std::to_wstring(GetTickCount64());
  if(FAILED(CreateAppContainerProfile(profile.c_str(),L"Side B",L"Temporary script runner",nullptr,0,&caps.AppContainerSid)))return fail("profile");
  struct Cleanup{std::wstring name;~Cleanup(){DeleteAppContainerProfile(name.c_str());}} clean{profile};
- if(type==L"python"){
+ if(type==L"python"||fx){
  namespace fs=std::filesystem;
  LPWSTR sid=nullptr,folder=nullptr;
  if(!ConvertSidToStringSidW(caps.AppContainerSid,&sid)||FAILED(GetAppContainerFolderPath(sid,&folder)))return fail("private folder");
@@ -32,10 +33,14 @@ int wmain(int argc,wchar_t** argv){
  LocalFree(sid);CoTaskMemFree(folder);
  try {
  fs::create_directories(runtime);auto src=fs::path(exe).parent_path();
+ if(fx){
+ fs::copy_file(exe,runtime/L"side-b-fx.exe");fs::copy_file(argv[4],runtime/L"effect.vst3");
+ exe=(runtime/L"side-b-fx.exe").wstring();cmd=L"\""+exe+L"\"";
+ }else{
  for(auto file:{L"python.exe",L"python314.dll",L"vcruntime140.dll",L"vcruntime140_1.dll",L"python314.zip",L"python314._pth"})
  fs::copy_file(src/file,runtime/file);
  exe=(runtime/L"python.exe").wstring();cmd=L"\""+exe+L"\" -I -S -B -X utf8 -";
- }catch(...){return fail("python runtime");}
+ }}catch(...){return fail("isolated runtime");}
  }
  SIZE_T bytes=0;
  InitializeProcThreadAttributeList(nullptr,2,0,&bytes);
@@ -68,7 +73,12 @@ int wmain(int argc,wchar_t** argv){
  CloseHandle(token);
  ResumeThread(proc.hThread);
  DWORD status=124;
- if(WaitForSingleObject(proc.hProcess,3000)==WAIT_OBJECT_0)GetExitCodeProcess(proc.hProcess,&status);
+ if(fx){
+ while(WaitForSingleObject(proc.hProcess,500)==WAIT_TIMEOUT){DWORD available=0;
+ if(!PeekNamedPipe(handles[0],nullptr,0,nullptr,&available,nullptr)&&GetLastError()==ERROR_BROKEN_PIPE)break;
+ }
+ if(WaitForSingleObject(proc.hProcess,500)==WAIT_OBJECT_0)GetExitCodeProcess(proc.hProcess,&status);
+ }else if(WaitForSingleObject(proc.hProcess,3000)==WAIT_OBJECT_0)GetExitCodeProcess(proc.hProcess,&status);
  CloseHandle(job);CloseHandle(proc.hThread);CloseHandle(proc.hProcess);
  DeleteProcThreadAttributeList(si.lpAttributeList);
  FreeSid(caps.AppContainerSid);
