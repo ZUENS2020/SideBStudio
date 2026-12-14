@@ -2,7 +2,7 @@ from pathlib import Path
 import subprocess, shutil, os, zipfile, hashlib, json, tomllib
 out=Path("out")
 out.mkdir(exist_ok=True)
-dist=Path("dist")
+dist=Path(os.environ.get("SIDEB_DIST","dist"))
 stage=dist/"SideB"
 stage.mkdir(parents=True,exist_ok=True)
 release=Path("target/release")
