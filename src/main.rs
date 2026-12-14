@@ -1,31 +1,25 @@
 #![windows_subsystem = "windows"]
+mod library_ui;
 mod ui;
 use side_b::scripts;
-use side_b::{deck::*, jewel, media};
-use slint::{
-    ComponentHandle, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, Timer, TimerMode, VecModel,
-};
-use std::{cell::RefCell, rc::Rc, sync::atomic::Ordering, time::Duration};
+use side_b::{deck::*, media};
+use slint::{ComponentHandle, Model, ModelRc, SharedPixelBuffer, Timer, TimerMode, VecModel};
+use std::{cell::RefCell, sync::atomic::Ordering, time::Duration};
 use ui::*;
 struct App {
     d: Deck,
-    photo: Option<image::RgbImage>,
-    key: Option<usize>,
-    xy: (f32, f32),
+    shelf: library_ui::Shelf,
     scanning: bool,
     watch: Option<notify::RecommendedWatcher>,
-    generation: std::sync::Arc<std::sync::atomic::AtomicU64>,
     previous: slint::LogicalSize,
 }
-thread_local! {static APP:RefCell<App>=RefCell::new(App{d:Deck::new(),photo:None,key:None,xy:(0.,0.),scanning:false,watch:None,generation:Default::default(),previous:slint::LogicalSize::new(1120.,690.)});}
-fn draw(u: &Studio, a: &App) {
-    let raw = jewel::render(a.photo.as_ref(), a.xy.0, a.xy.1);
-    let buf =
-        SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(raw.as_raw(), jewel::SIZE, jewel::SIZE);
-    u.set_cover(slint::Image::from_rgba8(buf))
-}
+thread_local! {static APP:RefCell<App>=RefCell::new(App{d:Deck::new(),shelf:Default::default(),scanning:false,watch:None,previous:slint::LogicalSize::new(1120.,690.)});}
 fn progress(u: &Studio, d: &Deck) {
-    let end = d.current().map(|i| d.tracks[i].seconds).unwrap_or(0.);
+    let end = d
+        .current()
+        .or(d.preview())
+        .map(|i| d.tracks[i].seconds)
+        .unwrap_or(0.);
     u.set_timing(format!("{}  /  {}", clock(d.s.pos), clock(end)).into());
     u.set_position((d.s.pos / end.max(1.)).min(1.));
     u.set_playing(d.playing());
@@ -35,7 +29,7 @@ fn progress(u: &Studio, d: &Deck) {
     u.set_lyric(
         if n == 0 {
             if d.lines.is_empty() {
-                "纯音乐   /   暂无同名 LRC"
+                "暂无歌词"
             } else {
                 "···"
             }
@@ -48,36 +42,6 @@ fn progress(u: &Studio, d: &Deck) {
 }
 fn sync(u: &Studio, a: &mut App) {
     let d = &a.d;
-    let mut rows = vec![];
-    if !d.view.is_empty() {
-        for j in -2..4i32 {
-            let idx = (d.focus as i32 + j).rem_euclid(d.view.len() as i32) as usize;
-            if d.view.len() < 6
-                && (d.focus as i32 + j < 0 || d.focus as i32 + j >= d.view.len() as i32)
-            {
-                continue;
-            }
-            let t = &d.tracks[d.view[idx]];
-            rows.push(Row {
-                num: format!("{:02}", idx + 1).into(),
-                title: t.title.as_str().into(),
-                artist: t.artist.as_str().into(),
-                sub: format!(
-                    "{}  ·  {}",
-                    clock(t.seconds),
-                    t.path
-                        .rsplit('.')
-                        .next()
-                        .unwrap_or_default()
-                        .to_ascii_uppercase()
-                )
-                .into(),
-                idx: idx as i32,
-                selected: j == 0,
-            })
-        }
-    }
-    u.set_songs(ModelRc::new(VecModel::from(rows)));
     u.set_group(d.kind.as_str().into());
     u.set_count(
         format!(
@@ -112,11 +76,11 @@ fn sync(u: &Studio, a: &mut App) {
     u.set_mode(["列表循环", "单曲循环", "随机播放"][d.s.mode].into());
     u.set_volume(d.s.volume);
     let view = d.preview().map(|i| &d.tracks[i]);
-    let actual = d.current().map(|i| &d.tracks[i]);
+    let actual = d.current().or(d.preview()).map(|i| &d.tracks[i]);
     u.set_actual(
         actual
             .map(|t| t.title.as_str())
-            .unwrap_or("SIDE B    /    READY")
+            .unwrap_or("未在播放")
             .into(),
     );
     u.set_actual_sub(actual.map(label).unwrap_or_default().into());
@@ -128,38 +92,7 @@ fn sync(u: &Studio, a: &mut App) {
             .is_some_and(|l| d.preview().is_some_and(|i| l.contains(&i))),
     );
     progress(u, d);
-    let key = if u.get_page() == 2 {
-        d.current()
-    } else {
-        d.preview()
-    };
-    if a.key != key {
-        a.key = key;
-        let generation = a.generation.clone();
-        let id = generation.fetch_add(1, Ordering::Relaxed) + 1;
-        let path = key.map(|i| d.tracks[i].path.clone());
-        if let Some(path) = path {
-            let w = u.as_weak();
-            std::thread::spawn(move || {
-                std::thread::sleep(Duration::from_millis(24));
-                if generation.load(Ordering::Relaxed) != id {
-                    return;
-                }
-                let pic = media::cover(&path);
-                let _ = w.upgrade_in_event_loop(move |u| {
-                    APP.with_borrow_mut(|a| {
-                        if a.key == key && a.generation.load(Ordering::Relaxed) == id {
-                            a.photo = pic;
-                            draw(&u, a)
-                        }
-                    })
-                });
-            });
-        } else {
-            a.photo = None;
-            draw(u, a)
-        }
-    }
+    library_ui::rebuild(u, a);
 }
 fn watch(u: &Studio, a: &mut App) {
     use notify::{RecursiveMode, Watcher};
@@ -233,6 +166,9 @@ fn rescan(u: &Studio, a: &mut App) {
             APP.with_borrow_mut(|a| {
                 a.scanning = false;
                 a.d.install(data);
+                if u.get_page() == 11 {
+                    a.d.view = a.shelf.detail_ids.clone();
+                }
                 sync(&u, a);
             })
         });
@@ -277,6 +213,12 @@ fn dispatch(u: &Studio, k: &str, n: i32) {
                 }
                 let prev = u.get_page();
                 u.set_page(n);
+                if n == 0 {
+                    a.d.query.clear();
+                    u.set_query("".into());
+                    a.d.select(ALL);
+                    a.shelf.chunk = 0;
+                }
                 if n == 7 {
                     u.set_effects(ModelRc::new(VecModel::from(
                         side_b::fx::catalog()
@@ -295,7 +237,15 @@ fn dispatch(u: &Studio, k: &str, n: i32) {
                 }
                 if n == 4 {
                     a.previous = u.window().size().to_logical(u.window().scale_factor());
-                    u.window().set_size(slint::LogicalSize::new(540., 146.))
+                    let w = u.as_weak();
+                    u.window().set_maximized(false);
+                    Timer::single_shot(Duration::from_millis(30), move || {
+                        if let Some(u) = w.upgrade() {
+                            if u.get_page() == 4 {
+                                u.window().set_size(slint::LogicalSize::new(540., 146.));
+                            }
+                        }
+                    });
                 } else if prev == 4 {
                     u.window().set_size(a.previous)
                 }
@@ -323,21 +273,33 @@ fn dispatch(u: &Studio, k: &str, n: i32) {
             }
             "step" => {
                 if !a.d.view.is_empty() {
-                    a.d.browse(n)
+                    a.d.browse(n);
+                    a.shelf.chunk = a.d.focus / 60
                 }
             }
             _ => {
                 let r = if k == "enter" {
                     a.d.play_view(a.d.focus)
                 } else {
-                    a.d.action(k, n)
+                    library_ui::click(u, a, k, n)
                 };
                 if let Err(e) = r {
                     a.d.error = e.to_string()
                 }
             }
         }
-        sync(u, a)
+        match k {
+            "seek" | "volume" | "mute" | "delay" if a.d.error.is_empty() => {
+                u.set_volume(a.d.s.volume);
+                u.set_delay(format!("{} ms", a.d.s.lyric_offset).into());
+                progress(u, &a.d);
+            }
+            "eq" => {
+                u.get_eq()
+                    .set_row_data(n as usize / 100, a.d.s.eq[n as usize / 100]);
+            }
+            _ => sync(u, a),
+        }
     })
 }
 fn tray(u: &Studio) -> Option<tray_icon::TrayIcon> {
@@ -432,6 +394,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let w = u.as_weak();
         Timer::single_shot(Duration::from_millis(1100), move || {
             let u = w.unwrap();
+            assert!(u.get_albums().row_count() > 1);
+            u.invoke_action("album".into(), 0);
+            assert_eq!(u.get_page(), 11);
+            assert!(u.get_songs().row_count() > 0);
+            u.invoke_action("back".into(), 0);
+            assert_eq!(u.get_page(), 0);
+            u.invoke_action("nav".into(), 1);
+            assert_eq!(u.get_page(), 10);
+            u.invoke_action("nav".into(), 3);
+            assert_eq!(u.get_songs().row_count(), 38);
+            if APP.with_borrow(|a| a.d.s.lists.contains_key("Empty")) {
+                u.invoke_named("list".into(), "Empty".into());
+            } else {
+                u.invoke_named("create".into(), "Empty".into());
+            }
+            assert_eq!(u.get_songs().row_count(), 0);
+            u.invoke_action("nav".into(), 3);
             u.invoke_action("step".into(), 1);
             u.invoke_named("save".into(), "Test list".into());
             u.invoke_named("list".into(), "Test list".into());
@@ -448,6 +427,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             APP.with_borrow_mut(|a| a.d.volume(0.));
             u.invoke_action("enter".into(), 0);
+            let before = APP.with_borrow(|a| a.d.current());
+            assert!(before.is_some());
+            u.invoke_action("nav".into(), 2);
+            u.invoke_action("album".into(), 0);
+            assert_eq!(APP.with_borrow(|a| a.d.current()), before);
             let _ = u.hide();
             let h = u.as_weak();
             Timer::single_shot(Duration::from_millis(2600), move || {
@@ -471,29 +455,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         });
     }
     let w = u.as_weak();
-    let motion = Rc::new(Timer::default());
-    u.on_action(move |k, n| {
-        let u = w.unwrap();
-        dispatch(&u, &k, n);
-        if k == "step" && !u.get_reduced() && u.get_songs().row_count() == 6 {
-            u.set_direction(n);
-            u.set_shift(n as f32);
-            u.set_sweep(0.);
-            let now = std::time::Instant::now();
-            let h = u.as_weak();
-            let weak = Rc::downgrade(&motion);
-            motion.start(TimerMode::Repeated, Duration::from_millis(8), move || {
-                let t = (now.elapsed().as_secs_f32() / 0.22).min(1.);
-                h.unwrap().set_shift(n as f32 * (1. - t).powi(3));
-                h.unwrap().set_sweep(1. - (1. - (t * 1.25).min(1.)).powi(2));
-                if t == 1. {
-                    if let Some(timer) = weak.upgrade() {
-                        timer.stop()
-                    }
-                }
-            });
-        }
-    });
+    u.on_action(move |k, n| dispatch(&w.unwrap(), &k, n));
     let w = u.as_weak();
     u.on_named(move |k, name| {
         APP.with_borrow_mut(|a| {
@@ -523,17 +485,46 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                     a.d.error = e
                                 }
                                 u.set_query(a.d.query.as_str().into());
+                                if !a.d.query.is_empty() {
+                                    u.set_page(1);
+                                    a.d.select(ALL)
+                                }
                                 sync(&u, a)
                             })
                         });
                     });
                 }
+                "create" => {
+                    let name = name.trim();
+                    if name.is_empty()
+                        || LISTS.contains(&name)
+                        || a.d.s.lists.contains_key(name)
+                        || a.d.s.rules.contains_key(name)
+                    {
+                        a.d.error = "请输入未使用的播放列表名称".into()
+                    } else {
+                        a.d.s.lists.insert(name.into(), vec![]);
+                        a.d.save();
+                        u.set_page(1);
+                        u.set_target(name.into());
+                        a.d.query.clear();
+                        u.set_query("".into());
+                        a.d.select(name);
+                    }
+                }
                 "search" => {
+                    a.shelf.chunk = 0;
+                    u.set_page(1);
+                    a.d.select(ALL);
                     a.d.query = name.into();
                     a.d.focus = 0;
                     a.d.refresh()
                 }
                 "list" => {
+                    u.set_page(1);
+                    a.shelf.chunk = 0;
+                    a.d.query.clear();
+                    u.set_query("".into());
                     a.d.select(&name);
                     u.set_target(if LISTS.contains(&name.as_str()) {
                         "".into()
@@ -544,7 +535,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 "remove" => a.d.edit(&name, true),
                 "save" => {
                     if name.trim().is_empty() {
-                        a.d.error = "请先输入歌单名".into()
+                        a.d.error = "请先输入播放列表名称".into()
                     } else {
                         a.d.edit(&name, false)
                     }
@@ -559,17 +550,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             sync(&u, a)
         })
     });
-    let w = u.as_weak();
-    u.on_point(move |x, y| {
-        APP.with_borrow_mut(|a| {
-            if (a.xy.0 - x).abs() + (a.xy.1 - y).abs() > 0.007 {
-                a.xy = (x, y);
-                draw(&w.unwrap(), a)
-            }
-        })
-    });
     APP.with_borrow_mut(|a| {
-        draw(&u, a);
         sync(&u, a);
         if a.d.tracks.is_empty() && !a.d.s.roots.is_empty() {
             rescan(&u, a)
@@ -596,7 +577,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 if let Err(e) = a.d.tick() {
                     a.d.error = e.to_string()
                 }
-                if before != a.d.current() || !a.d.error.is_empty() {
+                if before != a.d.current() || !a.d.playing() {
                     sync(&w.unwrap(), a)
                 } else if w.unwrap().window().is_visible() {
                     progress(&w.unwrap(), &a.d)
@@ -615,25 +596,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     if std::env::args().any(|x| x == "--snapshot") {
         let w = u.as_weak();
-        Timer::single_shot(Duration::from_millis(1800), move || {
+        Timer::single_shot(Duration::from_millis(3000), move || {
             let u = w.unwrap();
-            for i in [0, 1, 2, 3, 5, 6, 7] {
-                if i == 6 {
-                    dispatch(&u, "page", 0);
-                    u.set_drawer(true)
-                } else if i == 7 {
+            for i in [0, 1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14] {
+                if i == 11 {
+                    dispatch(&u, "page", 9);
+                    dispatch(&u, "album", 0);
+                } else if i == 13 {
                     u.set_drawer(false);
-                    u.invoke_point(0.85, -0.6)
+                    dispatch(&u, "page", 0);
+                    u.set_create(true)
+                } else if i == 14 {
+                    u.set_create(false);
+                    dispatch(&u, "page", 4);
+                } else if i == 12 {
+                    u.set_drawer(true)
                 } else {
                     dispatch(&u, "page", i);
-                }
-                if i >= 6 {
-                    APP.with_borrow_mut(|a| {
-                        if let Some(k) = a.key {
-                            a.photo = media::cover(&a.d.tracks[k].path);
-                            draw(&u, a)
-                        }
-                    })
                 }
                 if let Ok(img) = u.window().take_snapshot() {
                     let _ = image::save_buffer(
@@ -645,7 +624,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     );
                 }
             }
-            let _ = slint::quit_event_loop();
+            Timer::single_shot(Duration::from_millis(340), move || {
+                let img = u.window().take_snapshot().unwrap();
+                image::save_buffer(
+                    "out/scene14.png",
+                    img.as_bytes(),
+                    img.width(),
+                    img.height(),
+                    image::ColorType::Rgba8,
+                )
+                .unwrap();
+                let _ = slint::quit_event_loop();
+            });
         })
     }
     let result = slint::run_event_loop_until_quit();

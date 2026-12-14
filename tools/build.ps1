@@ -10,7 +10,7 @@ function Invoke-BuildStep {
 Invoke-BuildStep cargo @('build','--release','--locked','--bin','side-b')
 Invoke-BuildStep cargo @('build','--release','--locked','--no-default-features','--features','gpui','--bin','gpui-player')
 Invoke-BuildStep cargo @('build','--release','--locked','--no-default-features','--features','vst3-host','--bin','side-b-fx')
-Invoke-BuildStep cargo @('test','--release','--locked','--lib')
+Invoke-BuildStep cargo @('test','--release','--locked','--lib','--bin','side-b')
 Invoke-BuildStep .\tools\worker.cmd @()
 Invoke-BuildStep python @('tools/python_runtime.py')
 New-Item -ItemType Directory -Force target/release/scripts | Out-Null

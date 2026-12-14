@@ -1,43 +1,98 @@
 slint::slint! {
 import { ScrollView, AboutSlint } from "std-widgets.slint";
-export struct Row { num:string, title:string, artist:string, sub:string, idx:int, selected:bool }
-component Label inherits Text {
- color:#ff4d75; font-size:14px; font-family:"Microsoft YaHei UI"; vertical-alignment:center; overflow:elide;
+export struct Row { num:string, title:string, artist:string, sub:string, idx:int, selected:bool, art:image, album:string, active:bool, fav:bool }
+export struct Tile { name:string, sub:string, art:image, index:int }
+component T inherits Text {
+ color:#202023; font-size:14px; font-family:"Microsoft YaHei UI";vertical-alignment:center;overflow:elide;
+}
+component Icon inherits Image {
+ in property<string> name;
+ in property<color> ink:#242428;
+ width:18px;height:18px;colorize:ink;image-fit:contain;
+ source:name=="music" ? @image-url("icons/music.svg") :
+ name=="time" ? @image-url("icons/time.svg") :
+ name=="album" ? @image-url("icons/album.svg") :
+ name=="artist" ? @image-url("icons/artist.svg") :
+ name=="heart" ? @image-url("icons/heart.svg") :
+ name=="list" ? @image-url("icons/list.svg") :
+ name=="search" ? @image-url("icons/search.svg") :
+ name=="plus" ? @image-url("icons/plus.svg") :
+ name=="settings" ? @image-url("icons/settings.svg") :
+ name=="queue" ? @image-url("icons/queue.svg") :
+ name=="lyrics" ? @image-url("icons/lyrics.svg") :
+ name=="mini" ? @image-url("icons/mini.svg") :
+ name=="vol" ? @image-url("icons/vol.svg") :
+ name=="shuffle" ? @image-url("icons/shuffle.svg") :
+ name=="repeat" ? @image-url("icons/repeat.svg") :
+ name=="back" ? @image-url("icons/back.svg") :
+ name=="close" ? @image-url("icons/close.svg") :
+ name=="play" ? @image-url("icons/play.svg") :
+ name=="pause" ? @image-url("icons/pause.svg") :
+ name=="prev" ? @image-url("icons/prev.svg") :
+ name=="next" ? @image-url("icons/next.svg") :
+ name=="star" ? @image-url("icons/star.svg") :
+ name=="more" ? @image-url("icons/more.svg") :
+ name=="grid" ? @image-url("icons/grid.svg") : @image-url("icons/music.svg");
+}
+component Btn inherits Rectangle {
+ in property<string> text;
+ in property<string> icon;
+ in property<bool> red;
+ in property<bool> muted;
+ in property<bool> plain;
+ in property<bool> white;
+ in property<length> sz:17px;
+ callback fire();
+ width: text=="" ? 32px : 92px;height:32px;border-radius:7px;
+ background:red ? (hit.has-hover ? #d8193d : #ec264b) : hit.has-hover ? #00000010 : plain || text=="" ? transparent : #efeff1;
+ if icon!="":Icon{x:root.text=="" ? (parent.width - self.width)/2 : 13px;width:root.sz;height:root.sz;name:root.icon;ink:root.red || root.white ? #fff : root.muted ? #89898f : root.plain ? #e52346 : #28282b;}
+ if text!="":T{x:root.icon=="" ? 0px : 21px;width:parent.width - self.x;text:root.text;font-size:13px;font-weight:600;horizontal-alignment:center;color:root.red || root.white ? #fff : root.plain ? #e52346 : #333336;}
+ hit:=TouchArea{mouse-cursor:pointer;clicked=>{root.fire();}}
+}
+component Nav inherits Rectangle {
+ in property<string> title;
+ in property<string> icon;
+ in property<bool> active;
+ callback fire();
+ height:36px;border-radius:7px;background:active ? #e4e4e7 : hit.has-hover ? #ebebed : transparent;
+ Icon{x:13px;name:root.icon;ink:#ea2549;width:18px;height:18px;}
+ T{x:43px;width:parent.width - 50px;text:root.title;font-weight:root.active ? 600 : 400;}
+ hit:=TouchArea{mouse-cursor:pointer;clicked=>{root.fire();}}
 }
 component Field inherits Rectangle {
- height:32px;background:#ebe7c4;
- in property<string> placeholder-text;
+ height:33px;background:#ffffff;border-radius:7px;border-width:1px;border-color:input.has-focus ? #ec3155 : #dedee1;
+ in property<string> hint;
+ in property<bool> search;
  in-out property<string> text <=> input.text;
- callback edited(string);
- callback accepted;
- Text {x:8px;width:parent.width - 16px;vertical-alignment:center;color:#827561;font-size:13px;text:input.text=="" ? root.placeholder-text : "";}
- input:=TextInput {x:8px;width:parent.width - 16px;height:100%;vertical-alignment:center;color:#241f2a;single-line:true;font-size:14px;edited=>{root.edited(self.text);}accepted=>{root.accepted();}}
-}
-component KeyButton inherits Rectangle {
- in property<string> text;
- in property<bool> active;
- in property<bool> dark;
- callback fire();
- width:100px;height:32px;
- background:active ? #191521 : area.has-hover ? #ff5079 : transparent;
- Label {text:root.text;font-weight:700;horizontal-alignment:center;font-size:13px;color:root.active || area.has-hover || root.dark ? #fff9df : #f3466c;}
- area:=TouchArea {mouse-cursor:pointer;clicked=>{root.fire();}}
+ callback edited(string); callback accepted;
+ if search:Icon {x:9px;name:"search";ink:#808086;width:15px;height:15px;}
+ T{x:input.x;width:input.width;color:#929298;font-size:13px;text:input.text=="" ? root.hint : "";}
+ input:=TextInput {x:root.search ? 31px : 10px;width:parent.width - self.x - 23px;height:100%;vertical-alignment:center;color:#241f2a;single-line:true;font-size:14px;edited=>{root.edited(self.text);}accepted=>{root.accepted();}}
+ if text!="":Btn {x:parent.width - 24px;width:22px;icon:"close";sz:14px;muted:true;fire=>{root.text="";root.edited("");}}
 }
 component Bar inherits Rectangle {
  in property<float> ratio;
- in property<color> ink:#ff5079;
+ in property<color> ink:#77777d;
  callback seek(float);
- height:22px;
- Rectangle {height:3px;background:#a79a903d;}
- Rectangle {x:0;height:3px;width:parent.width * root.ratio;background:root.ink;}
- Rectangle {x:parent.width * root.ratio - 4px; width:8px;height:11px;background:root.ink;}
- TouchArea {mouse-cursor:pointer; moved=>{if self.pressed {root.seek(clamp(self.mouse-x / self.width,0,1));}} clicked=>{root.seek(clamp(self.mouse-x / self.width,0,1));}}
+ height:16px;
+ Rectangle {height:4px;border-radius:2px;background:#dcdce0;}
+ Rectangle {x:0;height:4px;border-radius:2px;width:parent.width * root.ratio;background:root.ink;}
+ Rectangle {x:parent.width * root.ratio - 5px;width:10px;height:10px;border-radius:5px;background:white;border-width:1px;border-color:#c9c9cd;}
+ TouchArea{mouse-cursor:pointer;moved=>{if self.pressed {root.seek(clamp(self.mouse-x / self.width,0,1));}}clicked=>{root.seek(clamp(self.mouse-x/self.width,0,1));}}
+}
+component Art inherits Rectangle {
+ in property<image> pic;
+ in property<bool> round;
+ border-radius:round ? self.width/2 : 7px;clip:true;background:#eeeef0;
+ if pic.width==0:Icon {name:"music";width:36%;height:36%;ink:#bcbcc0;}
+ if pic.width>0:Image {source:root.pic;width:100%;height:100%;image-fit:cover;}
+ Rectangle {border-width:1px;border-color:#0000000b;border-radius:parent.border-radius;}
 }
 export component Studio inherits Window {
- title:"SIDE B   /   Local music"; preferred-width:1120px;preferred-height:690px;
- min-width:root.page == 4 ? 520px : 940px; min-height:root.page == 4 ? 142px : 610px;
- background:night ? #221c35 : #f8f7d6;
+ title:"Side B";preferred-width:1180px;preferred-height:758px;
+ min-width:page==4 ? 520px : 930px;min-height:page==4 ? 114px : 610px;background:#fff;
  in property<[Row]> songs;
+ in property<[Tile]> albums;
  in property<[string]> lists;
  in property<[string]> scripts;
  in property<[string]> effects;
@@ -48,6 +103,7 @@ export component Studio inherits Window {
  in property<string> chosen;
  in property<[int]> eq;
  in property<image> cover;
+ in property<image> hero;
  in property<string> current;
  in property<string> artist;
  in property<string> actual;
@@ -63,162 +119,206 @@ export component Studio inherits Window {
  in property<float> volume;
  in property<bool> playing;
  in property<bool> favorite;
+ in property<bool> now-fav;
+ in property<string> heading;
+ in property<string> subtitle;
+ in property<int> chunk;
+ in property<int> chunks;
  in-out property<int> page:0;
  in-out property<string> target;
  in-out property<string> query;
- in-out property<float> shift;
- in-out property<float> sweep:1;
- in-out property<int> direction;
  in-out property<bool> drawer;
+ in-out property<bool> create;
+ in property<string> detail-by;
  in-out property<bool> confirm-delete;
- in-out property<bool> reduced;
- property<bool> night:page == 2 || page == 3;
+ property<length> side:page==4 ? 0px : clamp(self.width*0.19,197px,238px);
+ property<int> columns:max(3,round((self.width - self.side - 42px)/185px));
+ property<length> w:floor((self.width - self.side - 62px - (columns - 1)*20px - 12px)/columns / 1px)*1px;
+ property<bool> grid:page==0 || page==9 || page==10;
+ property<bool> table:page==1 || page==11;
  callback action(string,int);
  callback named(string,string);
- callback point(float,float);
  forward-focus:keys;
- keys:=FocusScope {
- key-pressed(event)=>{
- if event.text == " " {root.action("toggle",0);return accept;}
- if event.text == Key.DownArrow {root.action("step",1);return accept;}
- if event.text == Key.UpArrow {root.action("step",-1);return accept;}
- if event.text == Key.Return {root.action("enter",0);return accept;}
- if event.text == Key.Escape {root.drawer=false;root.action("page",0);return accept;}
- if event.text == Key.RightArrow {root.action("next",1);return accept;}
- if event.text == Key.LeftArrow {root.action("next",-1);return accept;}
- return reject;}
+ keys:=FocusScope {key-pressed(e)=>{
+ if e.text==" "{root.action("toggle",0);return accept;}
+ if e.text==Key.DownArrow{root.action("step",1);return accept;}
+ if e.text==Key.UpArrow{root.action("step",-1);return accept;}
+ if e.text==Key.Return{root.action("enter",0);return accept;}
+ if e.text==Key.Escape{if root.create{root.create=false;}else if root.drawer{root.drawer=false;}else{root.action("back",0);}return accept;}
+ if e.text==Key.RightArrow{root.action("next",1);return accept;}
+ if e.text==Key.LeftArrow{root.action("next",-1);return accept;}
+ return reject;}}
+ if page!=4:Rectangle{x:0;y:0;width:root.side;height:100%;background:#f4f4f6;
+ Rectangle{x:parent.width - 1px;width:1px;background:#dedee0;}
+ Rectangle{x:21px;y:21px;width:29px;height:29px;border-radius:7px;background:@linear-gradient(150deg,#ff5471,#e71b40);Icon{name:"music";ink:white;width:21px;height:21px;}}
+ T{x:59px;y:17px;height:36px;text:"Side B";font-family:"Segoe UI";font-weight:800;font-size:22px;letter-spacing:-0.6px;}
+ Field{x:15px;y:69px;width:parent.width - 30px;search:true;hint:"搜索";text <=> root.query;edited(s)=>{root.named("search",s);}accepted=>{root.action("enter",0);keys.focus();}}
+ ScrollView{x:8px;y:119px;width:parent.width - 16px;height:parent.height - 180px;content-height:365px + max(0,root.lists.length - 6)*37px;horizontal-scrollbar-policy:always-off;
+ T{x:14px;y:3px;height:25px;text:"资料库";font-size:12px;font-weight:700;color:#808086;}
+ for item[i] in ["最近添加","艺人","专辑","歌曲","喜欢的歌曲","最近播放","常听歌曲"]:Nav{
+ x:3px;y:32px + i*37px;width:root.side - 27px;title:item;icon:["time","artist","album","music","heart","list","star"][i];
+ active:i==0 ? root.page==0 : i==1 ? root.page==10 : i==2 ? root.page==9 : root.page==1 && root.group==["","","","全部歌曲","我喜欢的","最近播放","常听歌曲"][i];
+ fire=>{keys.focus();root.action("nav",i);}
  }
- if root.page != 4: Rectangle {
- x:0;y:0;width:100%;height:64px;
- Rectangle {x:0;y:0;width:156px;height:55px;background:#ff5079;
- Text {text:"SIDE B";font-family:"Arial";font-weight:900;font-size:26px;letter-spacing:1px;color:#fff9dc;horizontal-alignment:center;vertical-alignment:center;}}
- for tab[i] in ["SELECT","LIBRARY","ON AIR","SYSTEM"]: KeyButton {x:175px + i * 105px;y:12px;text:tab;dark:root.night;active:root.page==i;fire=>{root.drawer=false;root.action("page",i);keys.focus();}}
- KeyButton {x:parent.width - 320px;y:12px;text:"ABOUT";dark:root.night;fire=>{root.action("page",5);}}
- KeyButton {x:parent.width - 212px;y:12px;text:"↘   MINI";dark:root.night;fire=>{root.action("page",4);}}
- KeyButton {x:parent.width - 112px;y:12px;text:"×   退出";dark:root.night;fire=>{root.action("quit",0);}}
+ Rectangle{x:14px;y:306px;height:1px;width:root.side - 48px;background:#dfdfe2;}
+ T{x:14px;y:319px;height:30px;text:"播放列表";font-size:12px;font-weight:700;color:#808086;}
+ Btn{x:root.side - 60px;y:318px;icon:"plus";plain:true;fire=>{root.create=true;root.target="";root.confirm-delete=false;}}
+ for name[i] in root.lists:Rectangle{x:3px;y:356px + (i - 6)*37px;width:root.side - 27px;height:36px;visible:i>=6;
+ Nav{width:100%;title:name;icon:"list";active:root.page==1 && root.group==name;fire=>{keys.focus();root.named("list",name);}}}
+ if root.lists.length<=6:Btn{x:8px;y:354px;width:148px;text:"新建播放列表";icon:"plus";plain:true;fire=>{root.create=true;root.target="";}}
  }
- if root.page == 0 || root.page == 1: Rectangle {
- x:0;y:64px;width:100%;height:root.height - 159px;clip:true;
- if root.page==0:Text {x:parent.width * 0.54;y:-60px;text:"SONG";color:#1e152719;font-family:"Arial";font-weight:900;font-size:142px;letter-spacing:8px;}
- if root.page==0:Text {x:12px;y:parent.height - 94px;text:"SELECT";color:#1e152714;font-family:"Arial";font-weight:900;font-size:120px;letter-spacing:8px;}
- KeyButton {x:18px;y:3px;width:171px;text:"+    " + root.group;active:root.drawer;fire=>{root.drawer=!root.drawer;keys.focus();}}
- Field {x:202px;y:4px;width:236px;placeholder-text:"搜索歌曲 / 艺术家 / 专辑";text <=> root.query;edited(v)=>{root.named("search",v);}accepted=>{root.action("enter",0);keys.focus();}}
- Label {x:452px;y:3px;height:34px;width:100px;text:root.count;font-weight:700;}
- if root.page==1:KeyButton{x:parent.width - 284px;y:4px;width:138px;text:"+ 添加音乐目录";fire=>{root.action("folder",0);}}
- if root.page==1:KeyButton{x:parent.width - 144px;y:4px;width:116px;text:"重新扫描";fire=>{root.action("scan",0);}}
- stage:=Rectangle{
- x:root.drawer ? 224px : 0px;y:50px;width:parent.width - self.x;height:parent.height - 50px;clip:true;
- animate x {duration:root.reduced ? 0ms : 190ms;easing:ease-out;}
- property<length> line: (self.height - 62px) / 6;
- property<length> extent:root.page==0 ? self.width * 0.55 : self.width;
- for item[i] in root.songs: Rectangle {
- property<float> emphasis:item.selected ? root.sweep : i==2 - root.direction ? max(0,1 - root.sweep * 1.65) : 0;
- x:12px;y:(i + root.shift) * stage.line;width:stage.extent - 20px;height:stage.line;
- background:touch.has-hover ? #ff507912 : transparent;
- Label {x:0px;width:16%;text:item.num;font-family:"Arial";font-weight:900;horizontal-alignment:center;font-size: (item.idx > 998 ? 16px : 22px) + parent.emphasis * (item.idx > 998 ? 3px : 14px);}
- caption:=Label {x:parent.width * 0.17;y:0;height:100%;width:root.page==1 ? 38% : 80%;text:"";}
- Rectangle {x:caption.x;y:parent.height/2 - 18px;width:parent.emphasis * min(title.preferred-width + 22px,caption.width);height:36px;background:#19151c;}
- title:=Label {x:caption.x + 7px;width:caption.width - 14px;text:"//  " + item.title;font-size:17px + parent.emphasis*4px;font-weight:item.selected ? 800 : 500;letter-spacing:item.selected ? 1.6px : 1px;color:parent.emphasis > 0.65 ? #fff9dd : #f74b72;}
- if root.page==0 && stage.line >= 62px:Label{x:parent.width * 0.17 + 8px;y:parent.height/2 + 17px;width:70%;height:14px;text:item.artist;font-size:10px;color:item.selected ? #9e695e : #b69080;letter-spacing:1px;}
- if root.page==1:Label {x:parent.width * 0.56;width:26%;text:item.artist;color:#827565;}
- if root.page==1:Label {x:parent.width * 0.84;width:15%;text:item.sub;color:#827565;}
- touch:=TouchArea {mouse-cursor:pointer;moved=>{if root.page==0{root.point(self.mouse-x/self.width - 1,(i+self.mouse-y/self.height)/3 - 1);}}clicked=>{root.action("play",item.idx);keys.focus();}scroll-event(e)=>{root.action("step",e.delta-y < 0 ? 1 : -1);return accept;}}
+ Rectangle{x:17px;y:parent.height - 58px;height:1px;width:parent.width - 34px;background:#dedee2;}
+ Nav{x:11px;y:parent.height - 47px;width:parent.width - 23px;title:"设置";icon:"settings";active:root.page==3 || (root.page>=5 && root.page<=8);fire=>{root.action("page",3);}}
  }
- if root.songs.length==0:Label{x:30px;y:100px;width:45%;height:40px;text:"没有匹配歌曲   /   在 LIBRARY 添加音乐目录";}
- if root.page==0: Rectangle {
- x:parent.width * 0.55;y:0;width:45%;height:parent.height - 40px;
- Image {x:0;y:parent.height * -0.04;source:root.cover;width:100%;height:92%;image-fit:contain;}
- Label {x:parent.width * 0.05;width:90%;y:parent.height * 0.84;height:27px;text:root.current;font-size:18px;font-weight:800;color:#25202c;horizontal-alignment:center;}
- Label {x:parent.width * 0.05;width:90%;y:parent.height * 0.84 + 28px;height:22px;text:root.artist;color:#958c78;horizontal-alignment:center;}
- TouchArea {mouse-cursor:pointer;moved=>{root.point(self.mouse-x/self.width,self.mouse-y/self.height*2 - 1);}scroll-event(e)=>{root.action("step",e.delta-y < 0 ? 1 : -1);return accept;}clicked=>{root.drawer=!root.drawer;}}
+ if page!=4:Rectangle{x:root.side;y:0;width:parent.width - root.side;height:77px;background:#fdfdfd;
+ Rectangle{y:parent.height - 1px;height:1px;background:#dfdfe3;}
+ Btn{x:12px;icon:"shuffle";muted:root.mode!="随机播放";plain:root.mode=="随机播放";fire=>{root.action("shuffle",0);}}
+ Btn{x:48px;icon:"prev";sz:20px;fire=>{root.action("next",-1);}}
+ Btn{x:85px;icon:root.playing ? "pause" : "play";sz:25px;fire=>{root.action("toggle",0);keys.focus();}}
+ Btn{x:122px;icon:"next";sz:20px;fire=>{root.action("next",1);}}
+ Btn{x:158px;icon:"repeat";muted:root.mode!="单曲循环";plain:root.mode=="单曲循环";fire=>{root.action("repeat",0);}}
+ Rectangle{x:201px;y:11px;width:parent.width - 449px;height:54px;border-radius:7px;background:#f1f1f4;clip:true;
+ Art{x:0;y:0;width:54px;height:54px;pic:root.cover;}
+ T{x:64px;y:4px;height:21px;width:parent.width - 102px;text:root.actual;font-size:13px;font-weight:700;horizontal-alignment:center;}
+ T{x:64px;y:24px;height:17px;width:parent.width - 102px;text:root.actual-sub;color:#727277;font-size:11px;horizontal-alignment:center;}
+ TouchArea{x:0;y:0;width:parent.width - 32px;height:40px;mouse-cursor:pointer;clicked=>{root.action("page",2);}}
+ Btn{x:parent.width - 33px;y:5px;icon:"heart";plain:root.now-fav;muted:!root.now-fav;sz:16px;fire=>{root.action("like-now",0);}}
+ Bar{x:62px;y:38px;width:parent.width - 74px;ratio:root.position;ink:#e62b4d;seek(v)=>{root.action("seek",round(v*1000));}}
  }
- KeyButton {x:18px;y:parent.height - 44px;text:root.favorite ? "♥ 已收藏" : "♡ 收藏";fire=>{root.action("fav",0);}}
- KeyButton {x:118px;y:parent.height - 44px;width:110px;text:"+ 播放队列";fire=>{root.action("add",0);}}
- KeyButton {x:228px;y:parent.height - 44px;text:"+ 歌单";fire=>{root.drawer=true;}}
- if root.page == 1:KeyButton {x:450px;y:parent.height - 44px;text:"下一首播放";fire=>{root.named("insert","");}}
- if root.page == 1:KeyButton {x:340px;y:parent.height - 44px;text:"移出歌单";fire=>{root.named(root.group=="播放队列" ? "unqueue" : "remove",root.group);}}
+ Btn{x:parent.width - 242px;icon:"vol";sz:16px;muted:true;fire=>{root.action("mute",0);}}
+ Bar{x:parent.width - 207px;width:80px;ratio:root.volume;seek(v)=>{root.action("volume",round(v*100));}}
+ Btn{x:parent.width - 114px;icon:"lyrics";plain:root.page==2;fire=>{root.action("page",2);}}
+ Btn{x:parent.width - 79px;icon:"queue";plain:root.group=="播放队列"&&root.page==1;fire=>{root.named("list","播放队列");}}
+ Btn{x:parent.width - 44px;icon:"mini";fire=>{root.action("page",4);}}
  }
- if root.drawer:Rectangle {x:10px;y:50px;width:211px;height:parent.height - 55px;background:#f2edc8;
- ScrollView {x:6px;y:4px;width:198px;height:parent.height - 211px;content-height:root.lists.length * 36px;
- for k[i] in root.lists:KeyButton{x:0;y:i*36px;width:172px;text:k;active:root.group==k;fire=>{root.confirm-delete=false;root.named("list",k);keys.focus();}}}
- Field{x:10px;y:parent.height - 202px;width:187px;placeholder-text:"新建或输入已有歌单名";text <=> root.target;}
- KeyButton{x:5px;y:parent.height - 167px;width:195px;text:"+ 将选中歌曲加入歌单";fire=>{root.named("save",root.target);keys.focus();}}
- for op[j] in ["保存筛选","批量加入","重命名","删除歌单","上移","下移","导入","导出"]:KeyButton{
- x:5px + mod(j,2)*100px;y:parent.height - 132px + floor(j/2)*32px;width:100px;text:j==3 && root.confirm-delete ? "确认删除" : op;
- fire=>{if j==3 && !root.confirm-delete{root.confirm-delete=true;}else{root.confirm-delete=false;root.named(["smart","batch","rename","delete","up","down","import","export"][j],root.target);} keys.focus();}}
+ if page!=4:Rectangle{x:root.side + 31px;y:95px;width:parent.width - root.side - 62px;height:parent.height - 104px;
+ if root.grid || root.table:Rectangle{
+ property<length> offset:root.page==11 ? 106px : 0px;
+ if root.page==11:Art{x:0;y:1px;width:163px;height:163px;pic:root.hero;}
+ if root.page==11:T{x:185px;y:58px;height:24px;width:parent.width - 200px;color:#ec264b;font-size:17px;text:root.detail-by;}
+ if root.page==11:Btn{x:parent.width - 94px;y:4px;icon:"back";text:"返回";plain:true;fire=>{root.action("back",0);}}
+ T{x:root.page==11 ? 185px : 0px;y:root.page==11 ? 11px : 0px;height:46px;width:parent.width - 286px;text:root.heading;font-size:28px;font-weight:800;letter-spacing:-0.7px;}
+ T{x:root.page==11 ? 186px : 1px;y:root.page==11 ? 87px : 46px;height:21px;width:parent.width - 280px;text:root.subtitle;font-size:13px;color:#85858c;}
+ Btn{x:root.page==11 ? 185px : parent.width - 250px;y:root.page==11 ? 129px : 13px;width:101px;text:"播放全部";icon:"play";sz:13px;red:true;fire=>{root.action("all",0);}}
+ Btn{x:root.page==11 ? 295px : parent.width - 140px;y:root.page==11 ? 129px : 13px;width:101px;text:"随机播放";icon:"shuffle";sz:15px;fire=>{root.action("random",0);}}
+ Btn{x:root.page==11 ? 403px : parent.width - 32px;y:root.page==11 ? 129px : 13px;icon:"more";plain:true;fire=>{root.drawer=true;root.confirm-delete=false;}}
+ Rectangle{x:0;y:80px + parent.offset;width:100%;height:1px;background:#e7e7ea;}
+ if root.chunks>1:Rectangle{x:0;y:parent.height - 36px;height:34px;width:100%;
+ Btn{x:parent.width/2 - 160px;text:"上一页";plain:true;fire=>{root.action("chunk",-1);}}
+ T{x:parent.width/2 - 59px;width:118px;text:(root.chunk+1)+"  /  "+root.chunks;horizontal-alignment:center;}
+ Btn{x:parent.width/2 + 68px;text:"下一页";plain:true;fire=>{root.action("chunk",1);}}}
+ if root.grid:Rectangle{x:0;y:101px;width:parent.width;height:parent.height - (root.chunks>1 ? 142px : 101px);
+ gridview:=ScrollView{x:0;y:0;height:100%;width:100%;horizontal-scrollbar-policy:always-off;content-height:ceil(root.albums.length/root.columns)*(root.w + 73px);
+ for a[i] in root.albums:Rectangle{
+ x:mod(i,root.columns)*(root.w + 20px);y:floor(i/root.columns)*(root.w + 73px);
+ width:root.w;height:self.width + 64px;
+ Art{x:0;y:0;width:parent.width;height:parent.width;pic:a.art;round:root.page==10;}
+ T{x:1px;y:parent.width + 7px;width:parent.width - 2px;height:20px;text:a.name;font-weight:600;font-size:14px;horizontal-alignment:root.page==10 ? center : left;}
+ T{x:1px;y:parent.width + 28px;width:parent.width - 2px;height:18px;text:a.sub;color:#848489;font-size:13px;horizontal-alignment:root.page==10 ? center : left;}
+ card:=TouchArea{mouse-cursor:pointer;clicked=>{keys.focus();root.action("album",i);}}
+ if card.has-hover || playhit.has-hover:Rectangle{x:0;y:0;width:parent.width;height:parent.width;border-radius:root.page==10 ? self.width/2 : 7px;background:#0000002b;}
+ playhit:=TouchArea{x:parent.width - 50px;y:parent.width - 50px;width:42px;height:42px;mouse-cursor:pointer;
+ if playhit.has-hover || card.has-hover:Rectangle{width:36px;height:36px;border-radius:18px;background:#fffffff0;Icon{name:"play";ink:#ec264b;}}
+ clicked=>{root.action("tile-play",i);}}
+ }
+ }
+ }
 
+ if root.table:Rectangle{x:0;y:82px + parent.offset;width:100%;height:parent.height - parent.offset - (root.chunks>1 ? 120px : 82px);
+ for k[i] in ["歌曲","艺人","专辑","时长"]:T{x:[56px,parent.width * 0.39,parent.width * 0.60,parent.width - 115px][i];y:0;height:36px;width:110px;font-size:12px;font-weight:600;color:#737378;text:k;}
+ ScrollView{x:0;y:38px;height:parent.height - 38px;width:100%;content-height:root.songs.length*53px;horizontal-scrollbar-policy:always-off;
+ for song[i] in root.songs:Rectangle{x:0;y:i*53px;width:root.width - root.side - 76px;height:53px;border-radius:6px;background:song.selected ? #fce6ea : hit.has-hover ? #f0f0f3 : mod(i,2)==0 ? #f8f8fa : #fff;
+ Art{x:8px;width:36px;height:36px;pic:song.art;}
+ T{x:56px;width:parent.width * 0.39 - 66px;text:song.title;color:song.active ? #e12349 : #222225;font-weight:600;font-size:13px;}
+ T{x:parent.width * 0.39;width:parent.width * 0.2;text:song.artist;color:#68686d;font-size:13px;}
+ T{x:parent.width * 0.6;width:parent.width * 0.4 - 122px;text:song.album;color:#68686d;font-size:13px;}
+ T{x:parent.width - 105px;width:48px;text:song.sub;color:#737378;font-size:12px;}
+ hit:=TouchArea{mouse-cursor:pointer;clicked=>{keys.focus();root.action("play",song.idx);}}
+ Btn{x:parent.width - 64px;icon:"heart";sz:15px;plain:song.fav;muted:!song.fav;fire=>{root.action("like",song.idx);}}
+ Btn{x:parent.width - 32px;icon:"more";plain:true;fire=>{root.action("focus",song.idx);root.drawer=true;root.confirm-delete=false;}}
  }
  }
- if root.page==2:Rectangle{x:0;y:64px;width:100%;height:root.height - 170px;clip:true;
- for n[i] in 8:Rectangle{x:0;y:i*10px + parent.height * 0.62;height:1px;width:100%;background:#fb527526;}
- Path{x:0;y:parent.height * 0.35;width:100%;height:parent.height * 0.62;fill:#352a50;commands:"M 0 140 L 65 140 L 65 85 L 98 85 L 98 117 L 160 117 L 160 10 L 185 10 L 185 105 L 264 105 L 264 93 L 325 93 L 325 145 L 430 145 L 430 98 L 472 98 L 472 48 L 505 48 L 505 171 L 595 171 L 595 90 L 620 90 L 620 150 L 730 150 L 730 109 L 765 109 L 765 84 L 802 84 L 802 140 L 870 140 L 870 5 L 934 5 L 934 85 L 1000 85 L 1000 260 L 0 260 Z";}
- for ix[i] in 21:Rectangle{x:i*parent.width / 21;y:parent.height * 0.78;height:3px;width:12px;background:mod(i,3)==1 ? #fa4e73 : #947e9a;}
- Text{x:parent.width * 0.03;y:0;text:"ON AIR";font-size:144px;font-weight:900;color:#ffffff0c;}
- Image{x:parent.width * 0.02;y:0;width:46%;height:98%;source:root.cover;image-fit:contain;}
- Label{x:parent.width * 0.51;y:parent.height * 0.18;width:46%;height:30px;text:"●   LIVE     /     SIDE B";letter-spacing:4px;}
- Label{x:parent.width * 0.51;y:parent.height * 0.3;width:46%;height:54px;text:root.actual;font-size:32px;font-weight:800;color:#fff6d2;}
- Label{x:parent.width * 0.51;y:parent.height * 0.43;width:46%;height:28px;text:root.actual-sub;color:#9bdcc9;}
- Label{x:parent.width * 0.51;y:parent.height * 0.6;width:46%;height:90px;text:root.lyric;wrap:word-wrap;font-size:23px;color:#fff6d2;}
- Label{x:parent.width * 0.51;y:parent.height * 0.82;width:46%;height:42px;text:root.adjacent;color:#aaa1c0;TouchArea{mouse-cursor:pointer;clicked=>{root.action("jump",0);}}}
- KeyButton{x:parent.width * 0.51;y:0;dark:true;text:"歌词 –";fire=>{root.action("delay",-100);}} KeyButton{x:parent.width * 0.51 + 100px;y:0;text:root.delay;active:true;fire=>{root.action("delay",0);}} KeyButton{x:parent.width * 0.51 + 200px;y:0;text:"歌词 +";dark:true;fire=>{root.action("delay",100);}} KeyButton{x:parent.width - 114px;y:0;text:"全屏";dark:true;fire=>{root.action("full",0);}}
  }
- if root.page==3:Rectangle{x:parent.width * 0.05;y:90px;width:90%;height:root.height - 220px;
- Label{x:0;y:0;height:58px;text:"BACKSTAGE    /    10 BAND EQ";font-size:30px;font-weight:900;letter-spacing:2px;}
- for value[i] in root.eq: Rectangle{x:i * parent.width * 0.1;y:parent.height * 0.19;height:62%;width:9%;background:#342d4a;
- Label{y:0;height:33px;text:value+" dB";horizontal-alignment:center;color:#fffad6;}
- Rectangle {y:41px;width:3px;height:parent.height - 84px;background:#161220;}
- Rectangle {y:36px + (parent.height - 84px)*(12 - value)/24;height:10px;width:60%;background:#ff547c;}
- Label {y:parent.height - 38px;height:30px;text:["31","62","125","250","500","1k","2k","4k","8k","16k"][i];horizontal-alignment:center;color:#9bdcc9;}
- TouchArea {moved=>{if self.pressed {root.action("eq",i*100+round(24*clamp((self.mouse-y - 41px)/(self.height - 84px),0,1)));}}clicked=>{root.action("eq",i*100+round(24*clamp((self.mouse-y - 41px)/(self.height - 84px),0,1)));}}
+ if root.songs.length==0 && root.albums.length==0:Rectangle{x:0;y:108px;width:100%;height:parent.height - 110px;background:white;
+ Icon{y:parent.height/2 - 96px;width:52px;height:52px;ink:#bbbcc1;name:"music";}
+ T{y:parent.height/2 - 30px;height:28px;text:root.query!="" ? "没有符合条件的歌曲" : "这里还没有音乐";horizontal-alignment:center;font-size:18px;font-weight:700;}
+ Btn{y:parent.height/2 + 16px;text:"添加音乐文件夹";width:150px;red:true;fire=>{root.action("folder",0);}}
  }
- KeyButton{x:0;y:parent.height * 0.87;text:"重置 EQ";active:true;fire=>{root.action("flat",0);}}
- KeyButton{x:400px;y:parent.height * 0.87;text:"VST3";dark:true;fire=>{root.action("page",7);}}
- KeyButton{x:292px;y:parent.height * 0.87;text:"SCRIPTS";dark:true;fire=>{root.action("page",6);}}
- KeyButton{x:120px;y:parent.height * 0.87;width:160px;text:root.reduced ? "动效  /  减少" : "动效  /  标准";dark:true;fire=>{root.reduced=!root.reduced;}}
- KeyButton{x:510px;y:parent.height * 0.87;text:"OUTPUT";dark:true;fire=>{root.action("page",8);}}
  }
- if root.page==8:Rectangle{x:parent.width * 0.05;y:80px;width:90%;height:parent.height - 180px;
- Label{x:0;y:0;height:60px;text:"AUDIO    /    OUTPUT";font-size:30px;font-weight:900;}
- KeyButton{x:0;y:75px;width:300px;active:root.device=="";text:"系统默认输出";fire=>{root.named("device","");}}
- Label{x:310px;y:75px;height:32px;text:"下次开始播放时切换";color:#796a66;}
- ScrollView{x:0;y:123px;width:100%;height:parent.height - 200px;content-height:root.devices.length * 42px;
- for device[i] in root.devices:KeyButton{x:0;y:i*42px;width:600px;height:38px;active:root.device==device;text:device;fire=>{root.named("device",device);}}}
- KeyButton{x:0;y:parent.height - 54px;text:"–   减速";fire=>{root.action("speed",-1);}}
- KeyButton{x:105px;y:parent.height - 54px;active:true;text:root.speed;fire=>{root.action("speed",0);}}
- KeyButton{x:210px;y:parent.height - 54px;text:"+   加速";fire=>{root.action("speed",1);}}
+ if root.page==2:Rectangle{
+ T{x:0;y:0;height:50px;text:"正在播放";font-weight:800;font-size:27px;}
+ Btn{x:parent.width - 92px;y:9px;text:"全屏";fire=>{root.action("full",0);}}
+ Art{x:0;y:parent.height/2 - self.width/2 - 36px;width:min(parent.height - 213px,parent.width * 0.46);height:self.width;pic:root.cover;}
+ T{x:0;y:parent.height/2 + min(parent.height - 213px,parent.width * 0.46)/2 - 22px;width:parent.width * 0.46;height:32px;text:root.actual;font-size:21px;font-weight:700;}
+ T{x:0;y:parent.height/2 + min(parent.height - 213px,parent.width * 0.46)/2 + 12px;width:parent.width * 0.46;height:23px;text:root.actual-sub;color:#e22246;}
+ T{x:0;y:parent.height - 72px;width:parent.width * 0.46;height:21px;text:root.timing;color:#828288;font-size:12px;}
+ T{x:parent.width * 0.53;y:parent.height * 0.24;width:45%;height:162px;text:root.lyric;wrap:word-wrap;font-size:root.lyric=="暂无歌词" ? 18px : 24px;color:root.lyric=="暂无歌词" ? #909097 : #202023;font-weight:700;}
+ T{x:parent.width * 0.53;y:parent.height * 0.24 + 170px;width:45%;height:88px;text:root.adjacent;color:#96969b;font-size:19px;wrap:word-wrap;TouchArea{mouse-cursor:pointer;clicked=>{root.action("jump",0);}}}
+ for s[i] in ["歌词提前",root.delay,"歌词延后"]:Btn{x:parent.width * 0.53 + i*100px;y:parent.height - 82px;text:s;fire=>{root.action("delay",100 - i*100);}}
  }
- if root.page==7:Rectangle{x:parent.width * 0.05;y:80px;width:90%;height:parent.height - 180px;
- Label{x:0;y:0;height:60px;text:"STEREO    /    VST3";font-size:30px;font-weight:900;}
- Label{x:0;y:62px;height:30px;width:100%;text:"将 x64 VST3 放入程序目录下的 effects。选择单个效果器，从下次开始播放时生效。";color:#66596b;}
- KeyButton{x:0;y:104px;width:300px;active:root.chosen=="";text:"BYPASS    /    关闭音效";fire=>{root.named("effect","");}}
- ScrollView{x:0;y:158px;width:100%;height:parent.height - 170px;content-height:root.effects.length * 53px;
- for effect[i] in root.effects:KeyButton{x:0;y:i*53px;width:360px;height:46px;active:root.chosen==effect;text:effect;fire=>{root.named("effect",effect);}}}
+ if root.page==3 || (root.page>=5 && root.page<=8):Rectangle{
+ T{x:0;y:0;height:48px;text:"设置";font-size:28px;font-weight:800;}
+ for k[i] in ["均衡器","音频输出","脚本","VST3","关于"]:Btn{x:i*106px;y:62px;text:k;red:[3,8,6,7,5][i]==root.page;fire=>{root.action("page",[3,8,6,7,5][i]);}}
+ Rectangle{x:0;y:110px;height:1px;background:#e1e1e4;}
+ if root.page==3:Rectangle{x:0;y:128px;width:100%;height:parent.height - 150px;
+ T{x:0;y:0;height:36px;text:"十段均衡器";font-size:17px;font-weight:700;}
+ Btn{x:parent.width - 108px;y:0;text:"恢复默认";plain:true;fire=>{root.action("flat",0);}}
+ for v[i] in root.eq:Rectangle{x:i*parent.width/10;y:54px;width:parent.width/10;height:parent.height - 74px;
+ T{height:26px;y:0;text:v+" dB";font-size:12px;color:#78787f;horizontal-alignment:center;}
+ Rectangle{y:38px;width:5px;height:parent.height - 82px;background:#e5e5e7;border-radius:3px;}
+ Rectangle{y:38px + (parent.height - 82px)*(12 - v)/24;width:5px;height:(parent.height - 82px)*(12 + v)/24;background:#ef3151;border-radius:3px;}
+ Rectangle{y:29px + (parent.height - 82px)*(12 - v)/24;width:19px;height:19px;border-radius:10px;background:white;border-width:1px;border-color:#cacacf;}
+ T{y:parent.height - 30px;height:23px;text:["31","62","125","250","500","1k","2k","4k","8k","16k"][i];horizontal-alignment:center;}
+ TouchArea{moved=>{if self.pressed{root.action("eq",i*100+round(24*clamp((self.mouse-y - 38px)/(self.height - 82px),0,1)));}}clicked=>{root.action("eq",i*100+round(24*clamp((self.mouse-y - 38px)/(self.height - 82px),0,1)));}}
+ }}
+ if root.page==5:Rectangle{x:0;y:136px;width:100%;height:parent.height - 140px;
+ T{x:0;y:0;height:36px;text:"Side B   0.2.0";font-size:22px;font-weight:700;}
+ T{x:0;y:45px;width:100%;height:98px;text:"本地资料库 · Windows 64 位\nCtrl + Alt + J / K / L    上一首、播放暂停、下一首\n搜索支持 artist:、album:、ext:、plays>=、sec>=，用 & 和 | 组合条件。";}
+ Btn{x:0;y:163px;width:136px;text:"添加音乐文件夹";fire=>{root.action("folder",0);}}
+ Btn{x:148px;y:163px;text:"重新扫描";fire=>{root.action("scan",0);}}
+ Btn{x:250px;y:163px;text:"退出";fire=>{root.action("quit",0);}}
+ AboutSlint{x:0;y:220px;width:300px;height:110px;}
  }
- if root.page==6:Rectangle{x:parent.width * 0.05;y:80px;width:90%;height:parent.height - 180px;
- Label{x:0;y:0;height:60px;text:"OFFLINE   /   SCRIPT RACK";font-size:30px;font-weight:900;}
- Label{x:0;y:62px;height:30px;width:100%;text:"单击运行一次。脚本接收预览曲目信息和 EQ，可修改搜索条件及均衡器。默认禁网。";color:#66596b;}
- ScrollView{x:0;y:106px;width:100%;height:parent.height - 120px;content-height:root.scripts.length * 53px;
- for script[i] in root.scripts:KeyButton{x:0;y:i*53px;width:360px;height:46px;active:true;text:script+"     /    RUN";fire=>{root.named("script",script);}}}
+ if root.page>=6:Rectangle{x:0;y:129px;width:100%;height:parent.height - 145px;
+ T{x:0;y:0;width:100%;height:52px;wrap:word-wrap;text:root.page==6 ? "单击运行隔离脚本。仅提供所选歌曲信息及均衡器参数，默认禁网。" : root.page==7 ? "使用 effects 文件夹中的立体声 VST3 效果器。下次播放生效。" : "选择下次播放使用的输出设备。点击速度值恢复原速。";}
+ if root.page!=6:Btn{x:0;y:59px;width:180px;text:root.page==8 ? "系统默认输出" : "关闭效果器";red:root.page==8 ? root.device=="" : root.chosen=="";fire=>{root.named(root.page==8 ? "device" : "effect","");}}
+ property<[string]> items:root.page==6 ? root.scripts : root.page==7 ? root.effects : root.devices;
+ ScrollView{x:0;y:103px;height:parent.height - 161px;width:100%;content-height:parent.items.length * 44px;
+ for v[i] in parent.items:Btn{x:0;y:i*44px;width:560px;text:v;red:root.page==8 ? root.device==v : root.chosen==v;fire=>{root.named(root.page==8 ? "device" : root.page==6 ? "script" : "effect",v);}}}
+ if root.page==8:HorizontalLayout{x:0;y:parent.height - 44px;height:32px;width:316px;spacing:8px;for v[i] in ["减速",root.speed,"加速"]:Btn{text:v;fire=>{root.action("speed",i - 1);}}}
  }
- if root.page==5:Rectangle{x:80px;y:95px;width:parent.width - 160px;height:parent.height - 210px;background:#20192f;
- Label{x:44px;y:24px;width:60%;height:58px;font-size:32px;font-weight:900;text:"SIDE B     /     0.1.0";}
- Label{x:44px;y:100px;width:90%;height:200px;color:#fff9dc;text:"本地播放器    //    WINDOWS  x64\n\n滚轮预览，单击播放。Ctrl + Alt + J / K / L 控制上首、播放、下首。\n\n搜索支持 artist:、album:、ext:、plays>=、sec>=。用 & 和 | 连接条件。\n\n点击左上角歌单按钮，输入名称并保存筛选，创建智能歌单。";}
- AboutSlint{x:parent.width - 320px;y:parent.height - 130px;width:300px;height:115px;}
  }
- if root.page==4:KeyButton{x:8px;y:4px;text:"↖   展开";fire=>{root.action("page",0);}}
- if root.page==4:Label{x:120px;y:4px;width:parent.width - 128px;height:32px;text:root.actual;font-weight:700;}
- Rectangle {x:0;y:parent.height - 88px;width:100%;height:88px;background:#ff5079;
- if root.page!=4:Path {x:parent.width - 130px;y:-74px;width:130px;height:75px;fill:#ff5079;commands:"M 0 74 L 130 0 L 130 75 Z";}
- if root.page!=4:Text {x:parent.width - 70px;y:-31px;text:"RADIO";color:#321933;font-weight:900;letter-spacing:1px;}
- Bar{x:15px;y:0;width:parent.width - 30px;ratio:root.position;ink:#fff9da;seek(v)=>{root.action("seek",round(v*1000));}}
- if root.page!=4:Label{x:20px;y:23px;width:parent.width - 525px;height:26px;text:root.status!="" ? root.status : "RADIO    //    "+root.actual;color:#fff9df;font-size:17px;font-weight:800;}
- if root.page!=4:Label{x:20px;y:50px;width:parent.width - 525px;height:24px;text:root.timing+"      "+root.actual-sub;color:#fff7de;font-size:12px;}
- KeyButton{x:parent.width - 505px;y:30px;width:66px;text:"PREV";dark:true;fire=>{root.action("next",-1);}}
- KeyButton{x:parent.width - 440px;y:30px;width:80px;text:root.playing ? "PAUSE" : "PLAY";active:true;fire=>{root.action("toggle",0);keys.focus();}}
- KeyButton{x:parent.width - 360px;y:30px;width:66px;text:"NEXT";dark:true;fire=>{root.action("next",1);}}
- KeyButton{x:parent.width - 296px;y:30px;width:95px;text:root.mode;dark:true;fire=>{root.action("mode",0);}}
- Label{x:parent.width - 188px;y:30px;width:56px;height:32px;text:"VOL "+round(root.volume*100);color:#fff9dc;font-size:11px;}
- Bar{x:parent.width - 126px;y:35px;width:104px;ratio:root.volume;ink:#fff9dc;seek(v)=>{root.action("volume",round(v*100));}}
  }
+ if page==4:Rectangle{
+ Art{x:16px;width:98px;height:98px;pic:root.cover;}
+ T{x:130px;y:12px;height:25px;width:parent.width - 178px;text:root.actual;font-size:16px;font-weight:700;}
+ T{x:130px;y:39px;height:21px;width:parent.width - 179px;text:root.actual-sub;color:#858589;}
+ Bar{x:130px;y:64px;width:parent.width - 158px;ratio:root.position;seek(v)=>{root.action("seek",round(v*1000));}}
+ Btn{x:parent.width - 44px;y:10px;icon:"mini";fire=>{root.action("page",0);}}
+ for k[i] in ["prev",root.playing ? "pause" : "play","next"]:Btn{x:128px + i*45px;y:parent.height - 45px;icon:k;fire=>{root.action(i==1 ? "toggle" : "next",i - 1);}}
+ Bar{x:parent.width - 140px;y:parent.height - 36px;width:106px;ratio:root.volume;seek(v)=>{root.action("volume",round(v*100));}}
+ }
+ if root.status!="":Rectangle{x:root.side + 15px;y:parent.height - 45px;width:parent.width - root.side - 30px;height:40px;background:#313135;border-radius:7px;
+ T{x:12px;width:parent.width - 54px;color:white;text:root.status;}
+ Btn{x:parent.width - 38px;icon:"close";white:true;fire=>{root.action("clear",0);}}}
+ if root.create:Rectangle{background:#00000035;TouchArea{clicked=>{root.create=false;}}
+ Rectangle{width:408px;height:190px;background:white;border-radius:14px;TouchArea{}
+ T{x:24px;y:19px;width:330px;height:32px;font-size:19px;font-weight:700;text:"新建播放列表";}
+ Field{x:24px;y:70px;width:360px;hint:"播放列表名称";text <=> root.target;accepted=>{root.named("create",root.target);root.create=false;keys.focus();}}
+ Btn{x:192px;y:133px;text:"取消";fire=>{root.create=false;}}
+ Btn{x:292px;y:133px;text:"创建";red:true;fire=>{root.named("create",root.target);root.create=false;keys.focus();}}
+ }}
+ if root.drawer:Rectangle{background:#00000035;TouchArea{clicked=>{root.drawer=false;}}
+ Rectangle{width:440px;height:472px;background:white;border-radius:14px;TouchArea{}
+ T{x:25px;y:19px;height:34px;text:"播放列表";font-size:21px;font-weight:700;}
+ Btn{x:390px;y:19px;icon:"close";fire=>{root.drawer=false;}}
+ T{x:25px;y:65px;width:388px;height:22px;text:"当前选择   "+root.current;color:#77777c;}
+ Field{x:25px;y:103px;width:390px;hint:"输入新建或已有的播放列表名称";text <=> root.target;}
+ for k[i] in ["加入所选歌曲","批量加入","保存筛选","重命名","上移","下移","移出列表",root.confirm-delete ? "确定删除" : "删除列表","下一首播放","加入待播","导入","导出"]:Btn{
+ x:25px + mod(i,2)*200px;y:158px + floor(i/2)*44px;width:190px;text:k;red:i==0 || (root.confirm-delete&&i==7);
+ fire=>{if i==7&&!root.confirm-delete{root.confirm-delete=true;}else{root.confirm-delete=false;if i==9{root.action("add",0);}else{root.named(["save","batch","smart","rename","up","down",root.group=="播放队列" ? "unqueue" : "remove","delete","insert","","import","export"][i],i==6 ? root.group : root.target);}root.drawer=false;keys.focus();}}}
+ Btn{x:25px;y:427px;width:185px;text:"添加音乐文件夹";plain:true;fire=>{root.drawer=false;root.action("folder",0);}}
+ Btn{x:228px;y:427px;width:180px;text:"重新扫描";plain:true;fire=>{root.drawer=false;root.action("scan",0);}}
+ }}
 }
 }

@@ -1,0 +1,411 @@
+use super::*;
+use std::collections::{HashMap, HashSet};
+const LIMIT: usize = 60;
+#[derive(Default)]
+pub struct Shelf {
+    pub chunk: usize,
+    pub back: i32,
+    pub detail: String,
+    pub source: Vec<Vec<usize>>,
+    cache: HashMap<usize, slint::Image>,
+    waiting: HashSet<usize>,
+    pub last_vol: f32,
+    pub detail_ids: Vec<usize>,
+}
+fn artist(t: &media::Track) -> &str {
+    if t.artist.trim().is_empty() {
+        "未知艺人"
+    } else {
+        &t.artist
+    }
+}
+fn lead(t: &media::Track) -> &str {
+    artist(t).split(" / ").next().unwrap_or("未知艺人")
+}
+fn album(t: &media::Track) -> &str {
+    if t.album.trim().is_empty() {
+        &t.title
+    } else {
+        &t.album
+    }
+}
+fn publish(u: &Studio, a: &mut App, id: usize, pic: slint::Image) {
+    if u.get_page() == 11 && a.d.view.first() == Some(&id) {
+        u.set_hero(pic.clone())
+    }
+    let items = u.get_albums();
+    for i in 0..items.row_count() {
+        if let Some(mut tile) = items.row_data(i) {
+            if tile.index == id as i32 {
+                tile.art = pic.clone();
+                items.set_row_data(i, tile)
+            }
+        }
+    }
+    let rows = u.get_songs();
+    for i in 0..rows.row_count() {
+        if let Some(mut row) = rows.row_data(i) {
+            if a.d.view.get(row.idx as usize) == Some(&id) {
+                row.art = pic.clone();
+                rows.set_row_data(i, row)
+            }
+        }
+    }
+    if a.d.current().or(a.d.preview()) == Some(id) {
+        u.set_cover(pic.clone())
+    }
+    if a.shelf.cache.len() > 80 {
+        a.shelf.cache.retain(|k, _| {
+            a.shelf.source.iter().any(|v| v.first() == Some(k)) || Some(*k) == a.d.current()
+        })
+    }
+    a.shelf.cache.insert(id, pic);
+    a.shelf.waiting.remove(&id);
+}
+fn load_art(u: &Studio, a: &mut App, ids: Vec<usize>) {
+    let jobs = ids
+        .into_iter()
+        .filter(|id| !a.shelf.cache.contains_key(id) && a.shelf.waiting.insert(*id))
+        .filter_map(|id| Some((id, a.d.tracks.get(id)?.path.clone())))
+        .collect::<Vec<_>>();
+    if jobs.is_empty() {
+        return;
+    }
+    let weak = u.as_weak();
+    std::thread::spawn(move || {
+        for (id, path) in jobs {
+            let pix = media::cover(&path).map(|p| {
+                let size = p.width().min(p.height());
+                let square = image::imageops::crop_imm(
+                    &p,
+                    (p.width() - size) / 2,
+                    (p.height() - size) / 2,
+                    size,
+                    size,
+                );
+                let rgb = image::imageops::thumbnail(&*square, 304, 304);
+                SharedPixelBuffer::<slint::Rgb8Pixel>::clone_from_slice(rgb.as_raw(), 304, 304)
+            });
+            if weak
+                .upgrade_in_event_loop(move |u| {
+                    APP.with_borrow_mut(|a| {
+                        publish(
+                            &u,
+                            a,
+                            id,
+                            pix.map(slint::Image::from_rgb8).unwrap_or_default(),
+                        )
+                    })
+                })
+                .is_err()
+            {
+                break;
+            }
+        }
+    });
+}
+fn groups(d: &Deck, pg: i32) -> Vec<Vec<usize>> {
+    let mut by_key = HashMap::new();
+    let mut result: Vec<Vec<usize>> = vec![];
+    for &id in &d.view {
+        let t = &d.tracks[id];
+        let key = if pg == 10 {
+            (artist(t), "")
+        } else {
+            (album(t), lead(t))
+        };
+        let at = *by_key.entry(key).or_insert_with(|| {
+            result.push(vec![]);
+            result.len() - 1
+        });
+        result[at].push(id)
+    }
+    if pg == 0 {
+        result.sort_by_cached_key(|group| {
+            std::cmp::Reverse(
+                group
+                    .iter()
+                    .map(|&id| d.tracks[id].stamp)
+                    .max()
+                    .unwrap_or(0),
+            )
+        })
+    } else {
+        result.sort_by_cached_key(|g| {
+            let t = &d.tracks[g[0]];
+            if pg == 10 { artist(t) } else { album(t) }.to_lowercase()
+        })
+    }
+    result
+}
+pub fn rebuild(u: &Studio, a: &mut App) {
+    let pg = u.get_page();
+    let d = &a.d;
+    let shelf = &mut a.shelf;
+    let img = |i: &usize| shelf.cache.get(i).cloned().unwrap_or_default();
+    let actual = d.current().or(d.preview());
+    let mut pending: Vec<_> = actual.into_iter().collect();
+    u.set_cover(actual.as_ref().map(img).unwrap_or_default());
+    u.set_now_fav(actual.is_some_and(|id| d.s.lists.get(FAV).is_some_and(|g| g.contains(&id))));
+    let mut rows = vec![];
+    let mut tiles = vec![];
+    shelf.source.clear();
+    let mut length = d.view.len();
+    let title = match pg {
+        0 => "最近添加",
+        9 => "专辑",
+        10 => "艺人",
+        11 => shelf.detail.as_str(),
+        _ => {
+            if !d.query.is_empty() {
+                "搜索结果"
+            } else if d.kind == ALL {
+                "歌曲"
+            } else if d.kind == "播放队列" {
+                "待播清单"
+            } else if d.kind == FAV {
+                "喜欢的歌曲"
+            } else {
+                &d.kind
+            }
+        }
+    };
+    u.set_heading(title.into());
+    if pg == 11 {
+        if let Some(i) = d.view.first() {
+            u.set_hero(img(i));
+            u.set_detail_by(
+                if shelf.back == 10 {
+                    "艺人"
+                } else if d.view.len() > 1 {
+                    lead(&d.tracks[*i])
+                } else {
+                    artist(&d.tracks[*i])
+                }
+                .into(),
+            )
+        }
+    }
+    if matches!(pg, 0 | 9 | 10) {
+        let groups = groups(d, pg);
+        length = groups.len();
+        shelf.chunk = shelf.chunk.min(length.saturating_sub(1) / LIMIT);
+        for group in groups.into_iter().skip(shelf.chunk * LIMIT).take(LIMIT) {
+            let id = group[0];
+            let t = &d.tracks[id];
+            pending.push(id);
+            tiles.push(Tile {
+                name: if pg == 10 { artist(t) } else { album(t) }.into(),
+                sub: if pg == 10 {
+                    format!("{} 首歌曲", group.len())
+                } else if group.len() > 1 {
+                    lead(t).to_string()
+                } else {
+                    artist(t).to_string()
+                }
+                .into(),
+                art: img(&id),
+                index: id as i32,
+            });
+            shelf.source.push(group);
+        }
+    } else if matches!(pg, 1 | 11) {
+        shelf.chunk = shelf.chunk.min(length.saturating_sub(1) / LIMIT);
+        for (i, &id) in d
+            .view
+            .iter()
+            .enumerate()
+            .skip(shelf.chunk * LIMIT)
+            .take(LIMIT)
+        {
+            let t = &d.tracks[id];
+            pending.push(id);
+            rows.push(Row {
+                num: (i + 1).to_string().into(),
+                art: img(&id),
+                title: t.title.as_str().into(),
+                artist: artist(t).into(),
+                album: album(t).into(),
+                idx: i as i32,
+                selected: i == d.focus,
+                active: d.current() == Some(id),
+                fav: d.s.lists.get(FAV).is_some_and(|l| l.contains(&id)),
+                sub: clock(t.seconds).into(),
+            })
+        }
+    }
+    u.set_subtitle(
+        match pg {
+            0 | 9 => format!("{} 张专辑  ·  {} 首歌曲", length, d.view.len()),
+            10 => format!("{length} 位艺人"),
+            _ => format!(
+                "{length} 首歌曲  ·  {} 分钟",
+                (d.view.iter().map(|i| d.tracks[*i].seconds).sum::<f32>() / 60.).round()
+            ),
+        }
+        .into(),
+    );
+    u.set_chunks(length.div_ceil(LIMIT) as i32);
+    u.set_chunk(shelf.chunk as i32);
+    u.set_songs(ModelRc::new(VecModel::from(rows)));
+    u.set_albums(ModelRc::new(VecModel::from(tiles)));
+    load_art(u, a, pending);
+}
+pub fn navigate(u: &Studio, a: &mut App, n: i32) {
+    a.shelf.chunk = 0;
+    u.set_query("".into());
+    u.set_target("".into());
+    a.d.query.clear();
+    a.d.select(
+        [ALL, ALL, ALL, ALL, FAV, "最近播放", "常听歌曲"]
+            .get(n as usize)
+            .unwrap_or(&ALL),
+    );
+    u.set_page(match n {
+        0 => 0,
+        1 => 10,
+        2 => 9,
+        _ => 1,
+    });
+    u.window().set_fullscreen(false);
+}
+pub fn click(u: &Studio, a: &mut App, k: &str, n: i32) -> media::Result<()> {
+    let d = &mut a.d;
+    let i = n as usize;
+    match k {
+        "nav" => navigate(u, a, n),
+        "back" => {
+            if u.get_page() == 11 {
+                let back = a.shelf.back;
+                navigate(
+                    u,
+                    a,
+                    if back == 10 {
+                        1
+                    } else if back == 9 {
+                        2
+                    } else {
+                        0
+                    },
+                )
+            } else {
+                navigate(u, a, 0)
+            }
+        }
+        "chunk" => a.shelf.chunk = a.shelf.chunk.saturating_add_signed(n as isize),
+        "album" | "tile-play" => {
+            if let Some(v) = a.shelf.source.get(i).cloned() {
+                if k == "tile-play" {
+                    let old = std::mem::replace(&mut d.view, v);
+                    let previous = d.focus;
+                    let res = d.play_view(0);
+                    d.view = old;
+                    d.focus = previous;
+                    res?;
+                } else {
+                    a.shelf.detail = u.get_albums().row_data(i).unwrap().name.into();
+                    a.shelf.back = u.get_page();
+                    a.shelf.chunk = 0;
+                    d.view = v.clone();
+                    a.shelf.detail_ids = v;
+                    d.focus = 0;
+                    u.set_page(11);
+                }
+            }
+        }
+        "like" | "like-now" => {
+            let selected = if k == "like" {
+                d.view.get(i).copied()
+            } else {
+                d.current().or(d.preview())
+            };
+            if let Some(id) = selected {
+                let fav = d.s.lists.entry(FAV.into()).or_default();
+                if fav.contains(&id) {
+                    fav.retain(|v| *v != id)
+                } else {
+                    fav.push(id)
+                }
+                if d.kind == FAV {
+                    d.refresh()
+                }
+                d.save()
+            }
+        }
+        "focus" => {
+            if i < d.view.len() {
+                d.focus = i
+            }
+        }
+        "all" | "random" => {
+            d.s.mode = if k == "all" { 0 } else { 2 };
+            if !d.view.is_empty() {
+                if matches!(u.get_page(), 0 | 9 | 10) {
+                    let items = groups(d, u.get_page()).into_iter().flatten().collect();
+                    let old = std::mem::replace(&mut d.view, items);
+                    let res = d.play_view(if k == "all" {
+                        0
+                    } else {
+                        rand::random_range(0..d.view.len())
+                    });
+                    d.view = old;
+                    d.focus = d
+                        .current()
+                        .and_then(|id| d.view.iter().position(|p| *p == id))
+                        .unwrap_or(0);
+                    res?
+                } else {
+                    d.play_view(if k == "all" {
+                        0
+                    } else {
+                        rand::random_range(0..d.view.len())
+                    })?
+                }
+            }
+        }
+        "shuffle" | "repeat" => {
+            let mode = if k == "shuffle" { 2 } else { 1 };
+            d.s.mode = if d.s.mode == mode { 0 } else { mode };
+            d.bag.clear();
+            d.back.clear();
+            d.save()
+        }
+        "mute" => {
+            if d.s.volume > 0. {
+                a.shelf.last_vol = d.s.volume;
+                d.volume(0.)
+            } else {
+                d.volume(a.shelf.last_vol.max(0.2))
+            }
+        }
+        "toggle" if d.current().is_none() => d.play_view(d.focus)?,
+        _ => d.action(k, n)?,
+    }
+    Ok(())
+}
+#[test]
+fn grouping() {
+    let mut d = Deck::load(rusqlite::Connection::open_in_memory().unwrap());
+    d.install(vec![
+        media::Track {
+            artist: "A".into(),
+            album: "One".into(),
+            ..Default::default()
+        },
+        media::Track {
+            artist: "A".into(),
+            album: "One".into(),
+            ..Default::default()
+        },
+        media::Track {
+            artist: "A".into(),
+            album: "Two".into(),
+            stamp: 20,
+            ..Default::default()
+        },
+    ]);
+    assert_eq!(groups(&d, 0), vec![vec![2], vec![0, 1]]);
+    assert_eq!(groups(&d, 10).len(), 1);
+    d.tracks[0].artist = "A / C".into();
+    assert_eq!(groups(&d, 9).len(), 2);
+}
