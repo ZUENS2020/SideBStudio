@@ -5,6 +5,7 @@ edition = "2024"
 default-run = "side-b"
 
 [dependencies]
+notify="8.2"
 slint = { version="=1.19.1", default-features=false, features=["std","backend-winit","renderer-software","compat-1-2"], optional=true }
 gpui = { version="=0.2.2", optional=true }
 symphonia={version="0.5.5",features=["all"]}

@@ -1,5 +1,5 @@
 slint::slint! {
-import { ScrollView } from "std-widgets.slint";
+import { ScrollView, AboutSlint } from "std-widgets.slint";
 export struct Row { num:string, title:string, artist:string, sub:string, idx:int, selected:bool }
 component Label inherits Text {
  color:#ff4d75; font-size:14px; font-family:"Microsoft YaHei UI"; vertical-alignment:center; overflow:elide;
@@ -39,6 +39,7 @@ export component Studio inherits Window {
  background:night ? #221c35 : #f8f7d6;
  in property<[Row]> songs;
  in property<[string]> lists;
+ in property<[string]> scripts;
  in property<[int]> eq;
  in property<image> cover;
  in property<string> current;
@@ -84,6 +85,7 @@ export component Studio inherits Window {
  Rectangle {x:0;y:0;width:156px;height:55px;background:#ff5079;
  Text {text:"SIDE B";font-family:"Arial";font-weight:900;font-size:26px;letter-spacing:1px;color:#fff9dc;horizontal-alignment:center;vertical-alignment:center;}}
  for tab[i] in ["SELECT","LIBRARY","ON AIR","SYSTEM"]: KeyButton {x:175px + i * 105px;y:12px;text:tab;dark:root.night;active:root.page==i;fire=>{root.drawer=false;root.action("page",i);keys.focus();}}
+ KeyButton {x:parent.width - 320px;y:12px;text:"ABOUT";dark:root.night;fire=>{root.action("page",5);}}
  KeyButton {x:parent.width - 212px;y:12px;text:"↘   MINI";dark:root.night;fire=>{root.action("page",4);}}
  KeyButton {x:parent.width - 112px;y:12px;text:"×   退出";dark:root.night;fire=>{root.action("quit",0);}}
  }
@@ -140,6 +142,8 @@ export component Studio inherits Window {
  }
  if root.page==2:Rectangle{x:0;y:64px;width:100%;height:root.height - 170px;clip:true;
  for n[i] in 8:Rectangle{x:0;y:i*10px + parent.height * 0.62;height:1px;width:100%;background:#fb527526;}
+ Path{x:0;y:parent.height * 0.35;width:100%;height:parent.height * 0.62;fill:#352a50;commands:"M 0 140 L 65 140 L 65 85 L 98 85 L 98 117 L 160 117 L 160 10 L 185 10 L 185 105 L 264 105 L 264 93 L 325 93 L 325 145 L 430 145 L 430 98 L 472 98 L 472 48 L 505 48 L 505 171 L 595 171 L 595 90 L 620 90 L 620 150 L 730 150 L 730 109 L 765 109 L 765 84 L 802 84 L 802 140 L 870 140 L 870 5 L 934 5 L 934 85 L 1000 85 L 1000 260 L 0 260 Z";}
+ for ix[i] in 21:Rectangle{x:i*parent.width / 21;y:parent.height * 0.78;height:3px;width:12px;background:mod(i,3)==1 ? #fa4e73 : #947e9a;}
  Text{x:parent.width * 0.03;y:0;text:"ON AIR";font-size:144px;font-weight:900;color:#ffffff0c;}
  Image{x:parent.width * 0.02;y:0;width:46%;height:98%;source:root.cover;image-fit:contain;}
  Label{x:parent.width * 0.51;y:parent.height * 0.18;width:46%;height:30px;text:"●   LIVE     /     SIDE B";letter-spacing:4px;}
@@ -158,8 +162,20 @@ export component Studio inherits Window {
  TouchArea {moved=>{if self.pressed {root.action("eq",i*100+round(24*clamp((self.mouse-y - 41px)/(self.height - 84px),0,1)));}}clicked=>{root.action("eq",i*100+round(24*clamp((self.mouse-y - 41px)/(self.height - 84px),0,1)));}}
  }
  KeyButton{x:0;y:parent.height * 0.87;text:"重置 EQ";active:true;fire=>{root.action("flat",0);}}
+ KeyButton{x:292px;y:parent.height * 0.87;text:"SCRIPTS";dark:true;fire=>{root.action("page",6);}}
  KeyButton{x:120px;y:parent.height * 0.87;width:160px;text:root.reduced ? "动效  /  减少" : "动效  /  标准";dark:true;fire=>{root.reduced=!root.reduced;}}
- Label{x:parent.width * 0.55;y:parent.height * 0.87;width:45%;height:32px;text:"SIDE B   /   Made with Slint";horizontal-alignment:right;}
+ Label{x:parent.width - 360px;y:parent.height * 0.87;width:350px;height:32px;text:"Ctrl + Alt + J / K / L    ·    上一首 / 播放 / 下一首";}
+ }
+ if root.page==6:Rectangle{x:parent.width * 0.05;y:80px;width:90%;height:parent.height - 180px;
+ Label{x:0;y:0;height:60px;text:"OFFLINE   /   SCRIPT RACK";font-size:30px;font-weight:900;}
+ Label{x:0;y:62px;height:30px;width:100%;text:"单击运行一次。脚本接收预览曲目信息和 EQ，可修改搜索条件及均衡器。默认禁网。";color:#66596b;}
+ ScrollView{x:0;y:106px;width:100%;height:parent.height - 120px;content-height:root.scripts.length * 53px;
+ for script[i] in root.scripts:KeyButton{x:0;y:i*53px;width:360px;height:46px;active:true;text:script+"     /    RUN";fire=>{root.named("script",script);}}}
+ }
+ if root.page==5:Rectangle{x:80px;y:95px;width:parent.width - 160px;height:parent.height - 210px;background:#20192f;
+ Label{x:44px;y:24px;width:60%;height:58px;font-size:32px;font-weight:900;text:"SIDE B     /     0.1.0";}
+ Label{x:44px;y:100px;width:90%;height:200px;color:#fff9dc;text:"本地播放器    //    WINDOWS  x64\n\n滚轮预览，单击播放。Ctrl + Alt + J / K / L 控制上首、播放、下首。\n\n搜索支持 artist:、album:、ext:、plays>=、sec>=。用 & 和 | 连接条件。\n\n点击左上角歌单按钮，输入名称并保存筛选，创建智能歌单。";}
+ AboutSlint{x:parent.width - 320px;y:parent.height - 130px;width:300px;height:115px;}
  }
  if root.page==4:KeyButton{x:8px;y:4px;text:"↖   展开";fire=>{root.action("page",0);}}
  if root.page==4:Label{x:120px;y:4px;width:parent.width - 128px;height:32px;text:root.actual;font-weight:700;}

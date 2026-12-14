@@ -8,7 +8,7 @@ pub struct Session{pub volume:f32,pub mode:usize,pub pos:f32,pub queue:Vec<usize
 pub struct Deck{
  pub tracks:Vec<Track>,pub s:Session,pub view:Vec<usize>,pub focus:usize,pub kind:String,pub query:String,pub audio:Option<Audio>,pub gains:Gains,pub error:String,pub offset:f32,pub db:Connection,pub lines:Vec<(f32,String)>,pub bag:Vec<usize>,pub back:Vec<usize>
 }
-pub fn home()->PathBuf{let dir=std::env::var_os("SIDEB_HOME").map(PathBuf::from).unwrap_or_else(||PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_default()).join("SideBStudio"));std::fs::create_dir_all(&dir).unwrap();dir}
+pub fn home()->PathBuf{let dir=std::env::var_os("SIDEB_HOME").map(PathBuf::from).or_else(||{let p=std::env::current_exe().ok()?.parent()?.to_path_buf();p.join("portable.flag").exists().then(||p.join("Data"))}).unwrap_or_else(||PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_default()).join("SideBStudio"));std::fs::create_dir_all(&dir).unwrap();dir}
 pub const ALL:&str="全部歌曲";
 pub const FAV:&str="我喜欢的";
 pub const LISTS:[&str;6]=[ALL,FAV,"播放队列","最近播放","常听歌曲","最近添加"];
@@ -30,7 +30,7 @@ impl Deck{
  let mut tracks:Vec<Track>=serde_json::from_str(&read("tracks")).unwrap_or_default();
  let mut s:Session=serde_json::from_str(&read("session")).unwrap_or_else(|_|Session{volume:0.35,..Default::default()});
  if s.roots.is_empty()&&std::path::Path::new("E:/CloudMusic").is_dir(){s.roots.push("E:/CloudMusic".into())}
- if std::env::args().any(|a|a=="--demo"){tracks=(0..10000).map(|i|Track{title:format!("Summer Radio  {i:05}"),artist:"SIDE B".into(),..Default::default()}).collect();s=Session::default()}
+ if std::env::args().any(|a|a=="--demo"){let count=if std::env::args().any(|x|x=="--large"){100000}else{10000};tracks=(0..count).map(|i|Track{title:format!("Summer Radio  {i:05}"),artist:"SIDE B".into(),..Default::default()}).collect();s=Session::default()}
  let gains=Gains::default();for (a,b) in gains.iter().zip(s.eq){a.store(b,Ordering::Relaxed)}
  let mut d=Self{tracks,s,view:vec![],focus:0,kind:ALL.into(),query:String::new(),audio:None,gains,error:String::new(),offset:0.,db,lines:vec![],bag:vec![],back:vec![]};
  d.refresh();if let Some(i)=d.current(){d.focus=i;d.lines=lyrics(&d.tracks[i].path)}d
@@ -79,7 +79,7 @@ impl Deck{
  pub fn seek(&mut self,ratio:f32)->Result<()>{if let Some(i)=self.current(){let pos=ratio.clamp(0.,0.999)*self.tracks[i].seconds;if let Some(a)=&self.audio{a.sink.try_seek(Duration::from_secs_f32(pos))?;self.offset=0.}self.s.pos=pos;}Ok(())}
  pub fn volume(&mut self,v:f32){self.s.volume=v.clamp(0.,1.);if let Some(a)=&self.audio{a.sink.set_volume(self.s.volume)}}
  pub fn action(&mut self,cmd:&str,n:i32)->Result<()>{
- match cmd{"step"=>self.browse(n),"play"=>self.play_view(n as usize)?,"toggle"=>self.toggle()?,"next"=>self.skip(n)?,"mode"=>{self.s.mode=(self.s.mode+1)%3;self.save()},"fav"=>{let rm=self.s.lists.get(FAV).is_some_and(|l|self.preview().is_some_and(|i|l.contains(&i)));self.edit(FAV,rm)},"add"=>if let Some(i)=self.preview(){self.s.queue.push(i);self.bag.clear();self.save()},"volume"=>self.volume(n as f32/100.),"seek"=>self.seek(n as f32/1000.)?,_=>{}}
+ match cmd{"step"=>self.browse(n),"play"=>self.play_view(n as usize)?,"toggle"=>self.toggle()?,"next"=>self.skip(n)?,"mode"=>{self.s.mode=(self.s.mode+1)%3;self.save()},"fav"=>{let rm=self.s.lists.get(FAV).is_some_and(|l|self.preview().is_some_and(|i|l.contains(&i)));self.edit(FAV,rm)},"add"=>if let Some(i)=self.preview(){self.s.queue.push(i);self.bag.clear();if self.kind=="播放队列"{self.refresh()}self.save()},"volume"=>self.volume(n as f32/100.),"seek"=>self.seek(n as f32/1000.)?,_=>{}}
  Ok(())
  }
 }

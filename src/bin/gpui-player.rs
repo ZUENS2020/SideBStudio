@@ -39,6 +39,7 @@ impl Render for Player{
  .child(div().child(d.error.clone()).child(div().flex().items_center().justify_between().child(format!("RADIO    //   {now}     {}",clock(d.s.pos))).child(div().flex().bg(pink).text_color(cream).child(self.button("PREV","next",-1,cx)).child(self.button(if d.playing(){"PAUSE"}else{"PLAY"},"toggle",0,cx)).child(self.button("NEXT","next",1,cx)))))
  }}
 fn main(){
+ if std::env::var_os("SIDEB_HOME").is_none(){let base=home().join("gpui");std::fs::create_dir_all(&base).unwrap();unsafe{std::env::set_var("SIDEB_HOME",base)}}
  Application::new().run(|cx|{
  cx.on_window_closed(|cx|cx.quit()).detach();
  let bounds=Bounds::centered(None,size(px(1120.),px(690.)),cx);
