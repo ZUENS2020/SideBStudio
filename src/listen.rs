@@ -1,0 +1,560 @@
+//! The now-playing view owns no player. Its clock is read directly from Deck.
+mod field;
+#[path = "listen/type.rs"]
+mod lettering;
+mod painter;
+use crate::{APP, Studio};
+use lettering::{Canvas, Ink, Metrics, Style, Typesetter};
+use side_b::deck::Deck;
+use slint::{ComponentHandle, Image, Rgba8Pixel, SharedPixelBuffer, Timer};
+use std::{
+    cell::RefCell,
+    collections::HashMap,
+    sync::atomic::Ordering,
+    time::{Duration, Instant},
+};
+
+#[derive(Default, Clone, Copy)]
+struct RowMotion {
+    y: f32,
+    v: f32,
+    light: f32,
+    hover: f32,
+}
+impl RowMotion {
+    fn slide(&mut self, target: f32, hz: f32, dt: f32) {
+        // Analytical damped spring, stable across missed frames or short lines.
+        let t = dt.min(0.1);
+        let a = self.y - target;
+        let damp = hz * 0.90;
+        let f = hz * 0.43589;
+        let b = (self.v + damp * a) / f;
+        let (s, c) = (f * t).sin_cos();
+        let e = (-damp * t).exp();
+        self.y = target + e * (a * c + b * s);
+        self.v = e * (self.v * c - (damp * b + f * a) * s);
+        if (self.y - target).abs() < 0.12 && self.v.abs() < 1.0 {
+            self.y = target;
+            self.v = 0.;
+        }
+    }
+}
+fn fade(value: &mut f32, on: bool, dt: f32, snap: bool) -> bool {
+    let target = if on { 1. } else { 0. };
+    let old = *value;
+    *value += (target - *value) * (1. - (-dt * 16.).exp());
+    if snap || (target - *value).abs() < 0.008 {
+        *value = target
+    }
+    old != *value
+}
+#[derive(Default)]
+struct Reader {
+    fonts: Option<Typesetter>,
+    layout: Vec<Metrics>,
+    motion: Vec<RowMotion>,
+    cache: HashMap<usize, Ink>,
+    plates: HashMap<usize, (painter::PaintKey, SharedPixelBuffer<Rgba8Pixel>)>,
+    width: usize,
+    height: usize,
+    fs: f32,
+    bilingual: bool,
+    rev: u64,
+    scale: f32,
+    hover: Option<f32>,
+    manual: f32,
+    hold: f32,
+    clarity: f32,
+    last: Option<usize>,
+    redraw: bool,
+}
+impl Reader {
+    fn event(&mut self, key: &str, value: f32) -> Option<usize> {
+        let y = value * self.scale;
+        match key {
+            "leave" => self.hover = None,
+            "move" => self.hover = Some(y),
+            "scroll" => {
+                if self.hold <= 0. {
+                    self.manual = self
+                        .last
+                        .and_then(|i| self.layout.get(i))
+                        .map_or(0., |m| m.center)
+                }
+                let (Some(first), Some(last)) = (self.layout.first(), self.layout.last()) else {
+                    return None;
+                };
+                let edge = (self.height as f32 * 0.25).max(self.fs);
+                let lo = first.center - (first.height / 2. - edge).max(0.);
+                let hi = last.center + (last.height / 2. - edge).max(0.);
+                self.manual = (self.manual - y).clamp(lo, hi.max(lo));
+                self.hold = 3.;
+            }
+            "click" => {
+                for (idx, (row, m)) in self.motion.iter().zip(&self.layout).enumerate() {
+                    if m.main > 0. && (y - row.y).abs() < m.height / 2. + self.fs * 0.35 {
+                        self.hold = 0.;
+                        self.redraw = true;
+                        return Some(idx);
+                    }
+                }
+            }
+            "reset" => {
+                self.hold = 0.;
+                self.hover = None;
+            }
+            _ => {}
+        }
+        self.redraw = true;
+        None
+    }
+}
+
+#[derive(Default)]
+struct View {
+    reader: painter::Pipe,
+    field: field::Field,
+    last: Option<Instant>,
+    smooth: f32,
+    was_playing: bool,
+    pic: Option<Image>,
+    art_path: Option<String>,
+    last_time: f32,
+}
+thread_local! {
+ static VIEW:RefCell<View>=RefCell::new(View::default());
+}
+fn stamp(time: f32) -> slint::SharedString {
+    let t = time as usize;
+    format!("{}:{:02}", t / 60, t % 60).into()
+}
+pub fn time_labels(u: &Studio, d: &Deck, time: f32, duration: f32) {
+    let previous = u.get_duration_s();
+    let old = u.get_position() * previous;
+    u.set_duration_s(duration);
+    if time as u32 != old as u32 || u.get_elapsed().is_empty() {
+        u.set_elapsed(stamp(time));
+    }
+    if previous != duration
+        || (duration - time) as i32 != (duration - old) as i32
+        || u.get_rest().is_empty()
+    {
+        u.set_rest(format!("−{}", stamp((duration - time).max(0.))).into());
+    }
+    u.set_position((time / duration.max(1.)).clamp(0., 1.));
+    u.set_playing(d.playing());
+}
+// Only retain a large image for the track on screen. Late worker results are
+// ignored when the queue moves on or the listener has returned to the library.
+fn artwork(u: &Studio, path: Option<&str>) {
+    let new = VIEW.with_borrow_mut(|v| {
+        if v.art_path.as_deref() == path {
+            return false;
+        }
+        let initial = v.art_path.is_none();
+        if initial || u.get_still() {
+            u.set_large_art(u.get_cover())
+        }
+        v.art_path = path.map(str::to_owned);
+        true
+    });
+    if !new {
+        return;
+    }
+    let Some(path) = path else {
+        u.set_large_art(Image::default());
+        return;
+    };
+    let path = path.to_owned();
+    let weak = u.as_weak();
+    std::thread::spawn(move || {
+        let pixels = side_b::media::cover(&path).map(|art| {
+            let size = art.width().min(art.height());
+            let square = image::imageops::crop_imm(
+                &art,
+                (art.width() - size) / 2,
+                (art.height() - size) / 2,
+                size,
+                size,
+            )
+            .to_image();
+            SharedPixelBuffer::<slint::Rgb8Pixel>::clone_from_slice(square.as_raw(), size, size)
+        });
+        let _ = weak.upgrade_in_event_loop(move |u| {
+            if u.get_page() != 2 || !VIEW.with_borrow(|v| v.art_path.as_ref() == Some(&path)) {
+                return;
+            }
+            let next = pixels.map(Image::from_rgb8).unwrap_or_default();
+            let last = u.get_large_art();
+            if !u.get_still() && last.size().width > 0 && next.size().width > 0 {
+                u.set_outgoing(last);
+                u.set_changing(true);
+                let weak = u.as_weak();
+                Timer::single_shot(Duration::from_millis(17), move || {
+                    if let Some(u) = weak.upgrade() {
+                        u.set_changing(false)
+                    }
+                });
+                let weak = u.as_weak();
+                Timer::single_shot(Duration::from_millis(490), move || {
+                    if let Some(u) = weak.upgrade() {
+                        if u.get_dissolve() >= 0.99 {
+                            u.set_outgoing(Image::default())
+                        }
+                    }
+                });
+            }
+            u.set_large_art(next);
+        });
+    });
+}
+/// The deck revision is a request token. Completion for a previous selection
+/// cannot replace a freshly matched sheet, even after A → B → A.
+pub fn read_sheet(u: &Studio, d: &mut Deck, id: Option<usize>) {
+    let token = side_b::lyrics::invalidate();
+    d.revision = d.revision.wrapping_add(1);
+    d.sheet = Default::default();
+    d.lyric_note.clear();
+    d.lyric_online = false;
+    u.set_matching(false);
+    u.set_sheet_note("".into());
+    d.lyric_id = id;
+    let Some(t) = id.and_then(|i| d.tracks.get(i)) else {
+        return;
+    };
+    if !u.get_can_read() {
+        return;
+    }
+    u.set_verses(slint::ModelRc::default());
+    let rev = d.revision;
+    let track = t.clone();
+    let manual = d.s.lyric_files.get(&t.path).cloned();
+    let directory = d.s.lyric_directory.clone();
+    let online =
+        (!t.offline && d.current() == id && (d.playing() || u.get_page() == 2)).then_some(token);
+    d.lyric_online = online.is_some();
+    d.lyric_note = "正在匹配时间轴…".into();
+    u.set_matching(true);
+    let w = u.as_weak();
+    std::thread::spawn(move || {
+        let (sheet, note) = side_b::lyrics::resolve(&track, manual.as_ref(), &directory, online);
+        let _ = w.upgrade_in_event_loop(move |u| {
+            APP.with_borrow_mut(|a| {
+                let d = &mut a.d;
+                if d.revision != rev || d.lyric_id != id || d.current().or(d.preview()) != id {
+                    return;
+                }
+                d.lyric_note = note;
+                u.set_matching(false);
+                u.set_sheet_note(d.lyric_note.as_str().into());
+                if !sheet.cues.is_empty()
+                    && let Some(i) = id
+                {
+                    d.tracks[i].sidecar = true;
+                    d.refresh_lyric_filter();
+                }
+                d.sheet = sheet;
+                d.revision = d.revision.wrapping_add(1);
+                crate::hooks::notify(&u, d, None);
+                if u.get_page() == 2 {
+                    sync(&u, d);
+                    reset(&u);
+                }
+            })
+        });
+    });
+}
+pub fn sync(u: &Studio, d: &mut Deck) {
+    let id = d.current().or(d.preview());
+    if u.get_can_read()
+        && (u.get_page() == 2 || d.playing())
+        && (d.lyric_id != id
+            || !d.lyric_online
+                && d.current().is_some()
+                && d.sheet.cues.is_empty()
+                && !u.get_matching())
+    {
+        read_sheet(u, d, id);
+    }
+    if u.get_page() != 2 {
+        if VIEW.with_borrow(|v| v.last.is_some()) {
+            let weak = u.as_weak();
+            // The same live layers animate back to the dock. Release large
+            // buffers only when the reverse animation has settled.
+            Timer::single_shot(Duration::from_millis(2600), move || {
+                if let Some(u) = weak
+                    .upgrade()
+                    .filter(|u| u.get_page() != 2 && u.get_expansion() < 0.001)
+                {
+                    VIEW.with_borrow_mut(|v| *v = View::default());
+                    u.set_verses(slint::ModelRc::default());
+                    u.set_field(Image::default());
+                    u.set_large_art(Image::default());
+                    u.set_outgoing(Image::default());
+                }
+            });
+        }
+        return;
+    }
+    u.set_sheet_note(d.lyric_note.as_str().into());
+    let track = id.and_then(|i| d.tracks.get(i));
+    artwork(u, track.map(|t| t.path.as_str()));
+    u.set_performer(
+        track
+            .map(side_b::deck::performer)
+            .unwrap_or_default()
+            .into(),
+    );
+    u.set_has_lyrics(!d.sheet.cues.is_empty());
+    u.set_has_translation(d.sheet.bilingual());
+    u.set_translation(!d.s.hide_translation);
+    u.set_crisp(d.s.clear_lyrics);
+    u.set_zoom(d.s.lyric_zoom);
+    u.set_attached(track.is_some_and(|t| d.s.lyric_files.contains_key(&t.path)));
+    VIEW.with_borrow_mut(|v| v.reader.redraw = true);
+    if VIEW.with_borrow(|v| v.last.is_none()) && u.window().is_visible() {
+        frame(u, d);
+    }
+    request(u);
+}
+pub fn reset(u: &Studio) {
+    VIEW.with_borrow_mut(|v| {
+        v.reader.redraw = true;
+        v.reader.event("reset", 0.);
+    });
+    request(u)
+}
+pub fn request(u: &Studio) {
+    if u.get_page() == 2 && u.window().is_visible() {
+        u.window().request_redraw()
+    }
+}
+// Use Slint's per-monitor frame throttle. Draws from animations and audio
+// share this callback, never two unrelated 16/42 ms timers.
+pub fn connect(u: &Studio, validating: bool) {
+    use slint::winit_030::{EventResult, WinitWindowAccessor, winit::event::WindowEvent};
+    let weak = u.as_weak();
+    #[cfg(windows)]
+    let mut pacer = crate::cadence::Pacer::new(weak.clone());
+    let mut display = Instant::now()
+        .checked_sub(Duration::from_secs(3))
+        .unwrap_or_else(Instant::now);
+    u.window().on_winit_window_event(move |window, event| {
+        if let Some(u) = weak.upgrade() {
+            if matches!(
+                event,
+                WindowEvent::Moved(_) | WindowEvent::ScaleFactorChanged { .. }
+            ) || display.elapsed() > Duration::from_secs(2)
+            {
+                display = Instant::now();
+                let monitor = window.with_winit_window(|w| w.current_monitor()).flatten();
+                let hz = monitor
+                    .as_ref()
+                    .and_then(|m| m.refresh_rate_millihertz())
+                    .unwrap_or(0);
+                #[cfg(windows)]
+                {
+                    use slint::winit_030::winit::platform::windows::MonitorHandleExtWindows;
+                    let target = monitor.map_or(0, |m| m.hmonitor() as usize);
+                    #[cfg(feature = "view-tests")]
+                    let target = if validating && std::env::var_os("SIDEB_QA_TIMER").is_some() {
+                        0
+                    } else {
+                        target
+                    };
+                    pacer.update(hz, target);
+                }
+                if hz > 0 {
+                    u.set_display_hz((hz as f32 / 1000.).round() as i32);
+                }
+            }
+            if matches!(event, WindowEvent::RedrawRequested) {
+                let start = Instant::now();
+                #[cfg(windows)]
+                if pacer.too_early(start) && !window.is_minimized() {
+                    return EventResult::PreventDefault;
+                }
+                let mut again = false;
+                if u.get_page() == 2 && window.is_visible() && !window.is_minimized() {
+                    APP.with_borrow(|a| {
+                        let active = frame(&u, &a.d);
+                        let reading = u.get_has_lyrics()
+                            && u.get_show_words()
+                            && !u.get_panel()
+                            && !a.d.sheet.plain;
+                        again = active
+                            || a.d.playing() && !u.get_still() && (u.get_flow() > -2 || reading);
+                    });
+                    #[cfg(feature = "view-tests")]
+                    if validating {
+                        crate::validation::record(start.elapsed());
+                    }
+                }
+                #[cfg(windows)]
+                if pacer.arm(
+                    start,
+                    (again || window.has_active_animations())
+                        && window.is_visible()
+                        && !window.is_minimized(),
+                ) {
+                    again = false;
+                }
+                if again || validating {
+                    let weak = weak.clone();
+                    // Request the next vsync after Slint clears its pending
+                    // redraw bit. Wait for user input when the scene is still.
+                    Timer::single_shot(Duration::ZERO, move || {
+                        #[cfg(feature = "view-tests")]
+                        if validating {
+                            crate::validation::draw(start.elapsed());
+                        }
+                        let _ = start;
+                        if again && let Some(u) = weak.upgrade() {
+                            request(&u)
+                        }
+                    });
+                }
+            }
+        }
+        EventResult::Propagate
+    });
+}
+pub fn frame(u: &Studio, d: &Deck) -> bool {
+    if u.get_page() != 2 {
+        return false;
+    }
+    VIEW.with_borrow_mut(|v| {
+        let now = Instant::now();
+        let dt = v
+            .last
+            .map_or(0., |prev| (now - prev).as_secs_f32().min(0.12));
+        let first = v.last.is_none();
+        v.last = Some(now);
+        // Device position advances in audio blocks. Interpolate within a
+        // block and gently phase-lock to the sink; seeks always snap.
+        let raw = d.playback_time();
+        let predict = v.smooth + dt * d.speed();
+        let p = if !first
+            && d.playing()
+            && v.was_playing
+            && !u.get_still()
+            && (raw - predict).abs() < 0.08
+        {
+            let correction = (raw - predict) * (1. - (-dt * 9.).exp());
+            (predict + correction).clamp(v.smooth, (raw + 0.033).max(v.smooth))
+        } else {
+            raw
+        };
+        v.was_playing = d.playing();
+        v.smooth = p;
+        if !d.playing() && p != v.last_time {
+            v.reader.redraw = true;
+        }
+        let duration = d
+            .current()
+            .or(d.preview())
+            .map(|i| d.tracks[i].seconds)
+            .unwrap_or_default();
+        if (p - v.last_time).abs() > 2.0 && !first {
+            v.reader.event("reset", 0.);
+        }
+        v.last_time = p;
+        time_labels(u, d, p, duration);
+        let pic = u.get_cover();
+        let changed = !u.get_cover_pending() && v.pic.as_ref() != Some(&pic);
+        let still = u.get_still();
+        if changed {
+            v.field.change(&pic, first || still);
+            v.pic = Some(pic);
+        }
+        let playing = d.playing() && !still && u.get_flow() > -2;
+        v.field.rate = match u.get_flow() {
+            -1 => 0.52,
+            1 => 1.72,
+            _ => 1.,
+        };
+        if first || changed || v.field.moving() || playing {
+            let level = d
+                .audio
+                .as_ref()
+                .map(|a| f32::from_bits(a.level.load(Ordering::Relaxed)))
+                .unwrap_or_default();
+            #[cfg(feature = "view-tests")]
+            let begin = Instant::now();
+            u.set_field(v.field.render(dt, level, playing, still));
+            #[cfg(feature = "view-tests")]
+            crate::validation::layer("flow", begin.elapsed());
+        }
+        let captions = u.get_has_lyrics() && u.get_show_words() && !u.get_panel();
+        let busy = if captions {
+            v.reader.paint(u, d, p + d.s.lyric_offset as f32 / 1000.)
+        } else {
+            v.reader.redraw = true;
+            false
+        };
+        busy || v.field.moving()
+    })
+}
+pub fn bind(u: &Studio) {
+    let weak = u.as_weak();
+    u.on_reader(move |key, y| {
+        if let Some(u) = weak.upgrade() {
+            VIEW.with_borrow_mut(|v| v.reader.event(&key, y));
+            request(&u);
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn springs_preserve_order_and_converge_after_a_stall() {
+        let mut front = RowMotion {
+            y: 200.,
+            ..Default::default()
+        };
+        let mut next = RowMotion {
+            y: 300.,
+            ..Default::default()
+        };
+        for dt in [0.016, 0.017, 0.180]
+            .into_iter()
+            .chain(std::iter::repeat_n(0.016, 160))
+        {
+            front.slide(100., 17.8, dt);
+            next.slide(200., 16.1, dt);
+            assert!(next.y - front.y > 98. && front.y >= 99.);
+        }
+        assert_eq!((front.y, front.v, next.y, next.v), (100., 0., 200., 0.));
+    }
+    #[test]
+    fn scroll_changes_the_reading_anchor_only_click_requests_seek() {
+        let mut r = Reader {
+            scale: 1.5,
+            fs: 40.,
+            last: Some(1),
+            ..Default::default()
+        };
+        for center in [80., 170., 260.] {
+            r.layout.push(Metrics {
+                height: 50.,
+                main: 50.,
+                center,
+            });
+            r.motion.push(RowMotion {
+                y: center,
+                ..Default::default()
+            });
+        }
+        assert!(r.event("scroll", -600.).is_none());
+        assert_eq!(r.manual, 260.);
+        assert_eq!(r.last, Some(1));
+        assert!(r.event("scroll", 600.).is_none());
+        assert_eq!(r.manual, 80.);
+        assert!(r.hold > 0.);
+        assert!(r.event("click", 0.).is_none());
+        assert_eq!(r.event("click", 170.), Some(2));
+        assert_eq!(r.hold, 0.);
+    }
+}

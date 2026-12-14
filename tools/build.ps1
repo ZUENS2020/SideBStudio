@@ -14,7 +14,7 @@ $extra = @()
 if ($WithoutSandbox) {
     $extra = @('--without-sandbox')
 } else {
-    Invoke-BuildStep cargo @('build','--release','--locked','-p','side-b-studio','--features','vst3-host','--bin','side-b-fx')
+    Invoke-BuildStep cargo @('build','--release','--locked','-p','side-b','--features','vst3-host','--bin','side-b-fx')
     Invoke-BuildStep .\tools\worker.cmd @()
     Invoke-BuildStep python @('tools/python_runtime.py')
 }

@@ -1,9 +1,93 @@
-//! Isolated native-window probes, excluded from release builds.
+//! Optional real-window probes. Only compiled with --features view-tests.
+//! Caller supplies a temporary SIDEB_HOME with a muted, local queue.
 use super::*;
-use slint::Model;
-use std::time::Instant;
-
-fn shot(u: &Window, name: &str) {
+use std::{io::Write, process::Stdio, rc::Rc, time::Instant};
+thread_local! {static COST:RefCell<Vec<(Instant,Duration)>>=const{RefCell::new(Vec::new())};}
+pub fn record(cost: Duration) {
+    COST.with_borrow_mut(|v| v.push((Instant::now(), cost)))
+}
+thread_local! {
+    static CLOCK:Instant = Instant::now();
+    static DRAWS:RefCell<Vec<(u64, &'static str, u64)>> = const { RefCell::new(Vec::new()) };
+}
+fn mark(label: &'static str, cost: Duration) {
+    CLOCK.with(|c| {
+        DRAWS.with_borrow_mut(|v| {
+            v.push((
+                c.elapsed().as_micros() as u64,
+                label,
+                cost.as_micros() as u64,
+            ))
+        })
+    })
+}
+pub fn draw(cost: Duration) {
+    mark("draw", cost)
+}
+thread_local! { static LAYERS:RefCell<Vec<(u64,&'static str,u64)>>=const{RefCell::new(Vec::new())}; }
+pub fn layer(name: &'static str, cost: Duration) {
+    CLOCK.with(|c| {
+        LAYERS.with_borrow_mut(|v| {
+            v.push((
+                c.elapsed().as_micros() as u64,
+                name,
+                cost.as_micros() as u64,
+            ))
+        })
+    });
+}
+thread_local! { static TILES:RefCell<Vec<(u64,usize)>>=const{RefCell::new(Vec::new())}; }
+// This code is entirely absent from ordinary builds. With a desktop
+// benchmark running, tag just one source texel instead of an extra layer.
+#[cfg(windows)]
+pub fn pixel(p: &mut SharedPixelBuffer<slint::Rgb8Pixel>) {
+    static METER: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if !*METER.get_or_init(|| {
+        std::env::var_os("SIDEB_DESKTOP_METER").is_some()
+            && std::env::args().any(|a| a == "--view-test")
+    }) {
+        return;
+    }
+    TILES.with_borrow_mut(|v| {
+        let i = v.len();
+        let code = |x| 64 + ((x & 15) * 8) as u8;
+        p.make_mut_slice()[0] = slint::Rgb8Pixel {
+            r: code(i),
+            g: code(i >> 4),
+            b: code(i >> 8),
+        };
+        CLOCK.with(|c| v.push((c.elapsed().as_micros() as u64, i)));
+    })
+}
+fn report() {
+    TILES.with_borrow(|v| {
+        if !v.is_empty() {
+            let mut f = std::fs::File::create(home().join("tiles.csv")).unwrap();
+            for (t, k) in v {
+                writeln!(f, "{t},{k}").unwrap();
+            }
+        }
+    });
+    LAYERS.with_borrow(|v| {
+        let mut f = std::fs::File::create(home().join("layers.csv")).unwrap();
+        for (t, k, c) in v {
+            writeln!(f, "{t},{k},{c}").unwrap();
+        }
+    });
+    DRAWS.with_borrow(|v| {
+        let mut f = std::fs::File::create(home().join("draws.csv")).unwrap();
+        for (t, k, c) in v {
+            writeln!(f, "{t},{k},{c}").unwrap();
+        }
+    });
+    COST.with_borrow(|v| {
+        let mut f = std::fs::File::create(home().join("frames.csv")).unwrap();
+        for (t, cost) in v {
+            writeln!(f, "{},{}", (*t - v[0].0).as_micros(), cost.as_micros()).unwrap()
+        }
+    })
+}
+fn shot(u: &Studio, name: &str) {
     let s = u.window().take_snapshot().unwrap();
     image::save_buffer(
         home().join(format!("{name}.png")),
@@ -14,298 +98,763 @@ fn shot(u: &Window, name: &str) {
     )
     .unwrap();
 }
-fn later(u: &Window, ms: u64, f: impl FnOnce(&Window) + 'static) {
-    let weak = u.as_weak();
+fn after(u: &Studio, ms: u64, f: impl FnOnce(&Studio) + 'static) {
+    let w = u.as_weak();
     Timer::single_shot(Duration::from_millis(ms), move || {
-        if let Some(u) = weak.upgrade() {
+        if let Some(u) = w.upgrade() {
             f(&u)
         }
-    });
+    })
 }
-fn finish() {
-    fs::write(home().join("success"), "ok").unwrap();
-    slint::quit_event_loop().unwrap();
-}
-fn ready(u: &Window, f: impl FnOnce(&Window) + 'static) {
-    fn wait(u: &Window, start: Instant, f: Box<dyn FnOnce(&Window)>) {
-        assert!(start.elapsed().as_secs() < 45, "scan/install timed out");
-        if u.get_scanning() || u.get_installing() || APP.with_borrow(|a| a.child.is_some()) {
-            later(u, 120, move |u| wait(u, start, f));
-        } else {
-            later(u, 220, move |u| f(u));
-        }
-    }
-    wait(u, Instant::now(), Box::new(f));
-}
-fn cycle(u: &Window, mut ids: Vec<String>) {
-    if let Some(id) = ids.pop() {
-        u.invoke_manage("on".into(), id.into());
-        ready(u, move |u| cycle(u, ids));
-    } else {
-        let active = plugins::current();
-        for addon in active.iter() {
-            assert!(addon.active(), "{}: {}", addon.info.id, addon.problem);
-        }
-        assert!(active.len() >= 6);
-        shot(u, "plugins");
-        if active.iter().any(|p| p.info.id == "domain-example") {
-            u.invoke_manage("domains".into(), "domain-example".into());
-            assert_eq!(u.get_domains().row_count(), 1);
-            assert!(!u.get_domains().row_data(0).unwrap().granted);
-            later(u, 200, |u| {
-                shot(u, "access");
-                u.invoke_manage("grant".into(), "example.org".into());
-                ready(u, |u| {
-                    assert!(u.get_domains().row_data(0).unwrap().granted);
-                    u.invoke_manage("revoke".into(), "example.org".into());
-                    ready(u, |u| {
-                        assert!(!u.get_domains().row_data(0).unwrap().granted);
-                        u.set_inspector("".into());
-                        exercise_playback(u);
-                    });
-                });
-            });
-        } else {
-            exercise_playback(u);
-        }
-    }
-}
-
-fn exercise_playback(u: &Window) {
-    u.set_manager(false);
-    assert!(u.get_count() > 0);
-    assert!(!u.get_alternative().is_empty());
-    later(u, 720, |u| {
-        shot(u, "library");
-        let start = Instant::now();
-        u.invoke_adjust("volume".into(), 0.);
-        u.invoke_act("select".into(), 0);
-        assert!(u.get_playing(), "{}", u.get_status());
-        fs::write(
-            home().join("start-ms"),
-            start.elapsed().as_millis().to_string(),
-        )
-        .unwrap();
-        later(u, 750, |u| {
-            let before = u.get_current();
-            assert!(u.get_pos() > 0.);
-            u.set_query("xxxx-no-results".into());
-            u.invoke_find(u.get_query());
-            assert_eq!(u.get_songs().row_count(), 0);
-            assert_eq!(u.get_current(), before);
-            u.set_query("".into());
-            u.invoke_find("".into());
-            u.invoke_adjust("seek".into(), 0.4);
-            u.invoke_manage("off".into(), "translation".into());
-            ready(u, |u| {
-                assert_eq!(u.get_current(), 0);
-                assert!(u.get_playing());
-                assert!(u.get_pos() >= 0.38, "seek {}", u.get_pos());
-                u.invoke_act("play".into(), 0);
-                assert!(!u.get_playing());
-                u.invoke_act("step".into(), 1);
-                assert!(u.get_playing());
-                u.invoke_act("play".into(), 0);
-                let ncm = APP.with_borrow(|a| {
-                    a.player
-                        .tracks
-                        .iter()
-                        .filter(|t| media::extension(t.path.as_ref()) == "ncm")
-                        .count()
-                });
-                fs::write(home().join("extended-count"), u.get_count().to_string()).unwrap();
-                u.invoke_manage("off".into(), "ncm".into());
-                ready(u, move |u| {
-                    assert!(!APP.with_borrow(|a| {
-                        a.player
-                            .tracks
-                            .iter()
-                            .any(|t| media::extension(t.path.as_ref()) == "ncm")
-                    }));
-                    let difference = ncm as i32;
-                    fs::write(home().join("ncm-count"), difference.to_string()).unwrap();
-                    if let Ok(n) = std::env::var("SIDEB_NCM_COUNT") {
-                        assert_eq!(difference, n.parse::<i32>().unwrap());
-                    }
-                    u.invoke_manage("remove".into(), "ncm".into());
-                    ready(u, move |_u| {
-                        assert!(plugins::current().iter().all(|p| p.info.id != "ncm"));
-                        finish();
-                    });
-                });
-            });
-        });
-    });
-}
-
-pub fn start(u: &Window) {
-    if std::env::var_os("SIDEB_HOME").is_none() || !std::env::args().any(|x| x == "--view-test") {
+#[cfg(windows)]
+mod recorder;
+const MOVIE_FRAMES: u64 = 510;
+fn movie(u: &Studio) {
+    #[cfg(windows)]
+    if std::env::var_os("SIDEB_GPU_PREVIEW").is_some() {
+        recorder::start(u);
         return;
     }
-    let log = home().join("view-error.txt");
-    std::panic::set_hook(Box::new(move |info| {
-        let _ = fs::write(&log, info.to_string());
-        std::process::exit(101);
-    }));
-    let mode = std::env::var("SIDEB_PROBE").unwrap_or_default();
-    let param = |name: &str, default| {
-        std::env::var(name)
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(default)
-    };
-    u.window().set_size(slint::PhysicalSize::new(
-        param("SIDEB_W", 1000),
-        param("SIDEB_H", 656),
-    ));
-    if mode == "startup" {
-        later(u, 1, |u| {
-            // Wait for a complete snapshot, not merely a constructed window.
-            let _ = u.window().take_snapshot().unwrap();
-            fs::write(home().join("first"), "ok").unwrap();
-            fn wait_for_index(u: &Window) {
-                if u.get_scanning() {
-                    later(u, 10, wait_for_index);
-                    return;
-                }
-                let _ = u.window().take_snapshot().unwrap();
-                fs::write(home().join("loaded"), u.get_count().to_string()).unwrap();
-                later(u, 3700, |_| finish());
+    let size = u.window().size();
+    let (send, receive) = std::sync::mpsc::sync_channel::<SharedPixelBuffer<slint::Rgba8Pixel>>(8);
+    let worker = std::thread::spawn(move || {
+        let mut ff = side_b::platform::command("ffmpeg")
+            .args([
+                "-y",
+                "-loglevel",
+                "error",
+                "-f",
+                "rawvideo",
+                "-pix_fmt",
+                "rgba",
+                "-s",
+                &format!("{}x{}", size.width, size.height),
+                "-r",
+                "30",
+                "-i",
+                "-",
+                "-an",
+                "-c:v",
+                "libx264",
+                "-preset",
+                "veryfast",
+                "-crf",
+                "16",
+                "-pix_fmt",
+                "yuv420p",
+                "-movflags",
+                "+faststart",
+            ])
+            .arg(home().join("film.mp4"))
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let input = ff.stdin.as_mut().unwrap();
+        for frame in receive.iter().take(MOVIE_FRAMES as usize) {
+            input.write_all(frame.as_bytes()).unwrap();
+        }
+        assert!(ff.wait().unwrap().success());
+    });
+    let worker = Rc::new(RefCell::new(Some(worker)));
+    for frame in 0..MOVIE_FRAMES {
+        let tx = send.clone();
+        let job = worker.clone();
+        after(u, 1100 + frame * 1000 / 30, move |u| {
+            movie_action(u, frame);
+            let s = u.window().take_snapshot().unwrap();
+            tx.send(s).unwrap();
+            if frame + 1 == MOVIE_FRAMES {
+                job.borrow_mut().take().unwrap().join().unwrap();
+                report();
+                let _ = slint::quit_event_loop();
             }
-            wait_for_index(u);
+        });
+    }
+}
+fn movie_action(u: &Studio, frame: u64) {
+    match frame {
+        0 => dispatch(u, "listen", 0),
+        20 => dispatch(u, "toggle", 0),
+        166 => {
+            u.invoke_reader("move".into(), 470.);
+            u.invoke_reader("scroll".into(), -210.)
+        }
+        202 => u.invoke_reader("reset".into(), 0.),
+        237 => u.set_song_menu(true),
+        270 => u.set_song_menu(false),
+        282 => u.set_show_words(false),
+        316 => u.set_show_words(true),
+        350 | 417 => dispatch(u, "panel", 0),
+        448 => dispatch(u, "toggle", 0),
+        483 => dispatch(u, "listen", 0),
+        _ => {}
+    }
+}
+fn complete() {
+    std::fs::write(home().join("success"), "ok").unwrap();
+    let _ = slint::quit_event_loop();
+}
+fn until(
+    u: &Studio,
+    n: usize,
+    condition: impl Fn(&Studio) -> bool + 'static,
+    done: impl FnOnce(&Studio) + 'static,
+) {
+    if condition(u) {
+        done(u);
+        return;
+    }
+    assert!(n > 0, "condition timed out: {}", u.get_status());
+    after(u, 50, move |u| until(u, n - 1, condition, done))
+}
+fn indexed(u: &Studio) -> bool {
+    !u.get_installing() && APP.with_borrow(|a| !a.scanning)
+}
+fn load_root(u: &Studio, observe: bool) {
+    APP.with_borrow_mut(|a| {
+        a.d.s.roots = vec![std::env::var("SIDEB_TEST_LIBRARY").unwrap()];
+        if observe {
+            watch(u, a);
+        }
+        rescan(u, a);
+    })
+}
+fn install_next(u: &Studio, modules: &'static [&'static str]) {
+    if let Some((&id, rest)) = modules.split_first() {
+        u.invoke_manage("get".into(), id.into(), "".into());
+        until(u, 150, indexed, move |u| {
+            assert!(
+                plugins::current()
+                    .iter()
+                    .any(|p| p.info.id == id && p.active()),
+                "{id}: {}",
+                u.get_status()
+            );
+            install_next(u, rest)
         });
         return;
     }
-    if let Ok(path) = std::env::var("SIDEB_TEST_LIBRARY") {
-        APP.with_borrow_mut(|a| a.player.volume(0.));
-        u.invoke_prompt_path();
-        assert!(u.get_entering());
-        u.invoke_submit_path("not-an-absolute-path".into());
-        assert!(u.get_entering());
-        u.invoke_act("dismiss".into(), 0);
-        u.invoke_submit_path(path.into());
-        assert!(!u.get_entering());
-    }
-    ready(u, move |u| match mode.as_str() {
-        "empty" => {
-            assert_eq!(u.get_count(), 0);
-            assert!(plugins::current().is_empty());
-            shot(u, "empty");
-            u.invoke_prompt_path();
-            later(u, 100, |u| {
-                shot(u, "path");
-                finish();
-            });
-        }
-        "install" => {
-            assert!(plugins::current().is_empty());
-            let count = u.get_count();
-            fs::write(home().join("basic-count"), count.to_string()).unwrap();
-            shot(u, "basic");
-            let packages = fs::read_dir(platform::app_dir().join("Plugins"))
-                .unwrap()
-                .flatten()
-                .map(|e| e.path())
-                .filter(|p| p.extension().is_some_and(|x| x == "sbp"))
-                .collect();
-            u.set_manager(true);
-            manage(u, "install".into(), "".into(), Some(packages));
-            ready(u, move |u| {
-                assert_eq!(count, u.get_count());
-                assert!(plugins::current().iter().all(|p| !p.enabled));
-                assert!(!plugins::current().is_empty(), "{}", u.get_status());
-                shot(u, "installed");
-                let mut list = plugins::current()
+    assert!(u.get_can_read() && u.get_widgets_side().row_count() == 1);
+    u.invoke_manage("access".into(), "lrclib".into(), "".into());
+    assert_eq!(u.get_domains().row_count(), 1);
+    assert!(!u.get_domains().row_data(0).unwrap().allowed);
+    after(u, 400, |u| {
+        shot(u, "permissions");
+        u.set_inspector("".into());
+        shot(u, "installed");
+        load_root(u, false);
+        until(u, 500, indexed, |u| {
+            dispatch(u, "nav", 3);
+            let expected: usize = std::env::var("SIDEB_NCM_COUNT").unwrap().parse().unwrap();
+            let pos = APP.with_borrow(|a| {
+                assert_eq!(
+                    a.d.view
+                        .iter()
+                        .filter(|&&i| a.d.tracks[i].path.to_lowercase().ends_with(".ncm"))
+                        .count(),
+                    expected
+                );
+                a.d.view
                     .iter()
-                    .map(|p| p.info.id.clone())
-                    .collect::<Vec<_>>();
-                list.sort_by_key(|id| match id.as_str() {
-                    "studio" => 3,
-                    "lyrics" => 2,
-                    "ncm" => 0,
-                    _ => 1,
-                });
-                cycle(u, list);
+                    .position(|&i| {
+                        if expected == 0 {
+                            a.d.tracks[i].path.ends_with("Test 夜行.wav")
+                        } else {
+                            a.d.tracks[i].title.to_lowercase().contains("your reality")
+                        }
+                    })
+                    .unwrap_or(0)
             });
-        }
-        "large" => {
-            let start = Instant::now();
-            let tracks = (0..100000)
-                .map(|i| media::Track {
-                    path: format!("/tmp/{i}"),
-                    title: format!("Track {i:05}"),
-                    artist: "夜間ラジオ".into(),
-                    seconds: 200.,
-                    ..Default::default()
-                })
-                .collect();
-            APP.with_borrow_mut(|a| {
-                a.player.change_root("Station".into());
-                a.player.install(tracks);
-                a.rows(u);
-                a.display(u);
-            });
-            let install = start.elapsed().as_millis();
-            assert_eq!(u.get_songs().row_count(), 100000);
-            later(u, 620, move |u| {
-                shot(u, "large");
-                let start = Instant::now();
-                u.set_query("99999".into());
-                u.invoke_find(u.get_query());
-                assert_eq!(u.get_songs().row_count(), 1);
-                fs::write(
-                    home().join("large-ms"),
-                    format!("{install},{}", start.elapsed().as_millis()),
+            assert!(u.get_songs().row_count() > 0);
+            after(u, 520, move |u| {
+                shot(u, "library");
+                dispatch(u, "play", pos as i32);
+                dispatch(u, "listen", 0);
+                until(
+                    u,
+                    200,
+                    |u| u.get_playing() && !u.get_matching(),
+                    move |u| {
+                        APP.with_borrow(|a| {
+                            assert_eq!(a.d.s.volume, 0.);
+                            if expected == 0 {
+                                assert!(a.d.sheet.bilingual() && !a.d.sheet.plain);
+                                assert_eq!(a.d.sheet.cues.len(), 2);
+                            }
+                        });
+                        u.invoke_widget("player".into(), "".into());
+                        until(
+                            u,
+                            120,
+                            |u| u.get_widget_rows().row_count() > 0,
+                            |u| {
+                                assert!(u.get_playing() && u.get_widget_actions().row_count() > 0);
+                                after(u, 460, |u| {
+                                    shot(u, "inspector");
+                                    u.set_widget_key("".into());
+                                    dispatch(u, "toggle", 0);
+                                    dispatch(u, "listen", 0);
+                                    u.invoke_widget("settings".into(), "".into());
+                                    until(
+                                        u,
+                                        100,
+                                        |u| u.get_widget_rows().row_count() == 3,
+                                        |u| {
+                                            u.invoke_choose_widget(0);
+                                            assert_eq!(u.get_page(), 1);
+                                            u.invoke_manage(
+                                                "off".into(),
+                                                "track-inspector".into(),
+                                                "".into(),
+                                            );
+                                            until(u, 100, indexed, |u| {
+                                                assert_eq!(u.get_widgets_side().row_count(), 0);
+                                                assert!(
+                                                    !u.get_widgets_player()
+                                                        && !u.get_widgets_track()
+                                                        && !u.get_widgets_settings()
+                                                );
+                                                assert!(u.get_songs().row_count() > 0);
+                                                complete()
+                                            })
+                                        },
+                                    )
+                                })
+                            },
+                        )
+                    },
                 )
-                .unwrap();
-                later(u, 380, |u| {
-                    shot(u, "filter");
-                    finish();
+            })
+        })
+    });
+}
+fn library(u: &Studio, mode: &str) -> bool {
+    match mode {
+        "startup" => {
+            u.window().take_snapshot().unwrap();
+            std::fs::write(home().join("first"), "ok").unwrap();
+            until(u, 600, indexed, |u| {
+                u.window().take_snapshot().unwrap();
+                let n = APP.with_borrow(|a| a.d.view.len());
+                std::fs::write(home().join("loaded"), n.to_string()).unwrap();
+                until(
+                    u,
+                    600,
+                    |_| APP.with_borrow(|a| a.shelf.art_ready()),
+                    |u| {
+                        std::fs::write(home().join("settled"), "1").unwrap();
+                        after(u, 2400, |_| complete())
+                    },
+                );
+            })
+        }
+        "empty" => {
+            assert!(plugins::current().is_empty() && !u.get_can_read());
+            after(u, 450, |u| {
+                shot(u, "empty");
+                dispatch(u, "page", 15);
+                until(u, 150, indexed, |u| {
+                    assert!(u.get_addons().row_count() >= 7);
+                    after(u, 420, |u| {
+                        shot(u, "plugins");
+                        assert!(plugins::current().is_empty());
+                        complete()
+                    })
                 })
             })
         }
-        "handoff" => {
-            assert!(u.get_count() > 0 && !u.get_alternative().is_empty());
-            u.invoke_adjust("volume".into(), 0.);
-            u.invoke_act("select".into(), 0);
-            assert!(u.get_playing());
-            u.invoke_adjust("seek".into(), 0.25);
-            later(u, 400, |u| {
-                u.invoke_act("open".into(), 0);
-                assert!(APP.with_borrow(|a| a.child.is_some()));
-                ready(u, |u| {
-                    assert!(u.get_playing(), "{}", u.get_status());
-                    assert!(u.get_pos() >= 0.25);
-                    assert!(home().join("frontend-result").exists());
-                    shot(u, "returned");
-                    finish();
-                });
+        "large" => {
+            let n = 100_000;
+            APP.with_borrow_mut(|a| {
+                a.d.tracks = (0..n)
+                    .map(|i| media::Track {
+                        path: format!("test-{i}.wav"),
+                        title: format!("歌曲 {i:06}"),
+                        artist: "实验".into(),
+                        album: "离线曲库".into(),
+                        ..Default::default()
+                    })
+                    .collect();
+                a.d.refresh();
             });
+            dispatch(u, "nav", 3);
+            assert_eq!(u.get_songs().row_count(), 60);
+            dispatch(u, "chunk", 1666);
+            assert_eq!(u.get_songs().row_count(), 40);
+            after(u, 380, |u| {
+                shot(u, "tail");
+                u.set_query("099999".into());
+                u.invoke_named("search".into(), "099999".into());
+                assert_eq!(u.get_songs().row_count(), 1);
+                complete()
+            })
         }
         "watch" => {
-            fs::write(home().join("ready"), u.get_count().to_string()).unwrap();
-            let start = u.get_count();
-            later(u, 3000, move |u| {
-                assert_eq!(u.get_count(), start + 1);
-                fs::write(home().join("added"), b"ok").unwrap();
-                later(u, 3000, move |u| {
-                    assert_eq!(u.get_count(), start);
-                    finish();
-                })
+            load_root(u, true);
+            until(u, 200, indexed, |u| {
+                let count = APP.with_borrow(|a| a.d.view.len());
+                assert!(count >= 6);
+                std::fs::write(home().join("ready"), "ok").unwrap();
+                until(
+                    u,
+                    130,
+                    move |u| indexed(u) && APP.with_borrow(|a| a.d.view.len() == count + 1),
+                    move |u| {
+                        std::fs::write(home().join("added"), "ok").unwrap();
+                        until(
+                            u,
+                            130,
+                            move |u| {
+                                indexed(u)
+                                    && APP.with_borrow(|a| {
+                                        a.d.view.len() == count
+                                            && a.d.tracks.iter().any(|t| {
+                                                t.offline && t.path.ends_with("自动刷新.wav")
+                                            })
+                                    })
+                            },
+                            |_| complete(),
+                        )
+                    },
+                )
+            })
+        }
+        "install" => {
+            dispatch(u, "page", 15);
+            until(u, 200, indexed, |u| {
+                install_next(
+                    u,
+                    &[
+                        "lyrics",
+                        "translation",
+                        "cloudmusic",
+                        "ncm",
+                        "javascript",
+                        "lrclib",
+                        "track-inspector",
+                    ],
+                )
             });
         }
-        "live" => {
-            fs::write(home().join("ready"), "ok").unwrap();
+        _ => return false,
+    }
+    true
+}
+
+pub fn start(u: &Studio) {
+    if std::env::var("SIDEB_PROBE").as_deref() == Ok("startup") {
+        after(u, 1, |u| {
+            library(u, "startup");
+        });
+        return;
+    }
+    // Arm after the event loop establishes its time base. GPU creation can
+    // otherwise consume several pre-scheduled test steps before the first draw.
+    after(u, 1, |u| after(u, 80, scenario));
+}
+fn scenario(u: &Studio) {
+    // No console in the Windows GUI build. Report failures to this probe's
+    // isolated home instead of waiting for a native panic dialog.
+    let log = home().join("view-error.txt");
+    std::panic::set_hook(Box::new(move |info| {
+        let _ = std::fs::write(&log, info.to_string());
+        std::process::exit(101);
+    }));
+    let mode = std::env::var("SIDEB_PROBE").unwrap_or_default();
+    mark("begin", Duration::ZERO);
+    after(u, 540, |u| {
+        std::fs::write(home().join("refresh.csv"), u.get_display_hz().to_string()).unwrap();
+        let size = u.window().size();
+        std::fs::write(
+            home().join("viewport.csv"),
+            format!("{},{}", size.width, size.height),
+        )
+        .unwrap();
+    });
+    let w = std::env::var("SIDEB_W")
+        .ok()
+        .and_then(|x| x.parse().ok())
+        .unwrap_or(1280u32);
+    let h = std::env::var("SIDEB_H")
+        .ok()
+        .and_then(|x| x.parse().ok())
+        .unwrap_or(960u32);
+    assert!((930..=5120).contains(&w) && (610..=2880).contains(&h));
+    APP.with_borrow_mut(|a| a.d.volume(0.));
+    u.window().set_size(slint::PhysicalSize::new(w, h));
+    #[cfg(windows)]
+    if std::env::var_os("SIDEB_DESKTOP_METER").is_some() {
+        use slint::winit_030::{WinitWindowAccessor, winit::window::WindowLevel};
+        u.window().set_position(slint::PhysicalPosition::new(0, 0));
+        // No other window may obscure the pixel used to verify composition.
+        // Set the level only on our short-lived, instrumented child.
+        u.window()
+            .with_winit_window(|w| w.set_window_level(WindowLevel::AlwaysOnTop));
+    }
+    if library(u, &mode) {
+        return;
+    }
+    APP.with_borrow(|a| assert!(a.d.current().is_some()));
+    std::fs::write(home().join("testing"), "1").unwrap();
+    if std::env::var_os("SIDEB_TEST_FULLSCREEN").is_some() {
+        u.window().set_fullscreen(true);
+    }
+    if mode == "modes" {
+        fn image(u: &Studio) -> Vec<u8> {
+            u.get_field().to_rgb8().unwrap().as_bytes().to_vec()
         }
-        _ => {
-            later(u, 730, |u| {
-                shot(u, "library");
-                u.set_manager(true);
-                later(u, 330, |u| {
-                    shot(u, "plugins");
-                    finish();
+        after(u, 180, |u| dispatch(u, "listen", 0));
+        after(u, 750, |u| dispatch(u, "toggle", 0));
+        after(u, 1580, |u| {
+            assert_eq!(u.get_flow(), 0);
+            assert!(u.get_playing());
+            dispatch(u, "flow", -2);
+            after(u, 1410, |u| {
+                let a = image(u);
+                let t = APP.with_borrow(|v| v.d.playback_time());
+                assert_eq!(u.get_flow(), -2);
+                after(u, 410, move |u| {
+                    assert!(a == image(u), "static background changed");
+                    APP.with_borrow(|v| assert!(v.d.playback_time() > t + 0.15));
+                    dispatch(u, "flow", -1);
+                    after(u, 615, move |u| {
+                        assert_eq!(u.get_flow(), -1);
+                        let b = image(u);
+                        assert!(a != b, "gentle background did not resume");
+                        dispatch(u, "flow", 1);
+                        after(u, 610, move |u| {
+                            assert_eq!(u.get_flow(), 1);
+                            assert!(b != image(u), "lively background did not move");
+                            dispatch(u, "toggle", 0);
+                            after(u, 1400, |u| {
+                                let c = image(u);
+                                after(u, 330, move |u| {
+                                    assert!(!u.get_playing());
+                                    assert!(c == image(u), "background did not settle on pause");
+                                    assert_eq!(Deck::new().s.flow, 1);
+                                    report();
+                                    let _ = slint::quit_event_loop();
+                                })
+                            })
+                        })
+                    })
                 })
             });
+        });
+        return;
+    }
+    if mode == "flow" {
+        after(u, 230, |u| dispatch(u, "listen", 0));
+        after(u, 960, |u| dispatch(u, "toggle", 0));
+        for (ms, name) in [
+            (1300, "entry"),
+            (3560, "drift"),
+            (5820, "flow"),
+            (7900, "glide"),
+        ] {
+            after(u, ms, move |u| {
+                assert!(u.get_playing() && u.get_field().size().width > 0);
+                shot(u, name)
+            })
         }
-    })
+        after(u, 8360, |u| dispatch(u, "toggle", 0));
+        after(u, 9600, |u| {
+            shot(u, "still");
+            report();
+            let _ = slint::quit_event_loop();
+        });
+        return;
+    }
+    if mode == "smooth" {
+        // No captures during timing. Record completed renderer callbacks and dispatch costs separately.
+        for (ms, key, n, label) in [
+            (650, "nav", 3, "songs"),
+            (1250, "nav", 2, "albums"),
+            (1870, "nav", 3, "songs2"),
+            (2500, "scroll", 1, "scroll"),
+            (3990, "listen", 0, "open"),
+            (4680, "toggle", 0, "play"),
+            (5880, "panel", 0, "queue"),
+            (6660, "panel", 0, "dismiss"),
+            (7360, "menu", 1, "menu"),
+            (8120, "menu", 0, "close_menu"),
+            (8760, "listen", 0, "return"),
+            (9420, "listen", 0, "reopen"),
+            (10100, "listen", 0, "back"),
+        ] {
+            after(u, ms, move |u| {
+                mark(label, Duration::ZERO);
+                let now = Instant::now();
+                match key {
+                    "scroll" => u.set_probe_scroll(1.),
+                    "menu" => {
+                        u.set_song_menu(n > 0);
+                    }
+                    _ => dispatch(u, key, n),
+                }
+                mark("handler", now.elapsed());
+            });
+        }
+        after(u, 10980, |u| {
+            assert!(u.get_playing());
+            assert_eq!(u.get_page(), 1);
+            report();
+            let _ = slint::quit_event_loop();
+        });
+        return;
+    }
+    if mode == "search" {
+        after(u, 150, |u| dispatch(u, "scan", 0));
+        fn search_ready(u: &Studio, left: usize) {
+            if APP.with_borrow(|a| a.scanning) {
+                assert!(left > 0, "library scan timed out");
+                after(u, 100, move |u| search_ready(u, left - 1));
+                return;
+            }
+            dispatch(u, "nav", 8);
+            after(u, 480, |u| {
+                assert_eq!(u.get_page(), 13);
+                shot(u, "search");
+                u.set_query("has:lyrics".into());
+                u.invoke_named("search".into(), "has:lyrics".into());
+            });
+            after(u, 1020, |u| {
+                assert!(u.get_songs().row_count() > 0 && u.get_songs().row_data(0).unwrap().words);
+                APP.with_borrow(|a| assert!(a.d.view.contains(&a.d.current().unwrap())));
+                shot(u, "indexed");
+                dispatch(u, "listen", 0);
+            });
+            after(u, 1960, |u| {
+                assert!(u.get_has_lyrics());
+                shot(u, "local");
+                dispatch(u, "listen", 0);
+            });
+            after(u, 2650, |u| {
+                assert_eq!(u.get_page(), 1);
+                dispatch(u, "panel", 0);
+            });
+            after(u, 3210, |u| {
+                assert!(u.get_panel() && u.get_upcoming().row_count() > 0);
+                shot(u, "queue");
+                report();
+                let _ = slint::quit_event_loop();
+            });
+        }
+        after(u, 450, |u| search_ready(u, 180));
+        return;
+    }
+    if mode == "film" {
+        after(u, 500, movie);
+        return;
+    }
+    after(u, 720, |u| dispatch(u, "listen", 0));
+    after(u, 1300, |u| dispatch(u, "toggle", 0));
+    if mode == "ink" {
+        for (ms, name) in [
+            (1580, "start"),
+            (2460, "middle"),
+            (3480, "end"),
+            (4530, "wind"),
+            (5220, "street"),
+            (6100, "breeze"),
+        ] {
+            after(u, ms, move |u| {
+                assert!(u.get_has_lyrics() && u.get_playing());
+                shot(u, name);
+            });
+        }
+        after(u, 6600, |_| {
+            report();
+            let _ = slint::quit_event_loop();
+        });
+        return;
+    }
+    if mode == "voices" {
+        after(u, 2200, |u| {
+            assert!(u.get_has_translation());
+            APP.with_borrow(|a| {
+                let t = a.d.playback_time();
+                assert_eq!(
+                    a.d.sheet
+                        .cues
+                        .iter()
+                        .filter(|c| c.start <= t && t < c.end)
+                        .count(),
+                    2
+                );
+            });
+            shot(u, "duet");
+            dispatch(u, "toggle", 0);
+            dispatch(u, "translation", 0);
+        });
+        after(u, 2640, |u| {
+            assert!(!u.get_translation());
+            shot(u, "solo");
+            dispatch(u, "seek", 61);
+        });
+        after(u, 3480, |u| {
+            APP.with_borrow(|a| {
+                assert!(a.d.sheet.cues[a.d.sheet.active(a.d.playback_time())].dots);
+            });
+            shot(u, "interlude");
+            dispatch(u, "seek", 0);
+        });
+        after(u, 4120, |u| {
+            shot(u, "intro");
+            report();
+            let _ = slint::quit_event_loop();
+        });
+        return;
+    }
+    if mode == "stress" {
+        // A real track remains in the middle of a large queue. Scrolling must not
+        // expand the entire Slint model, write files, change tracks or seek.
+        after(u, 1900, |u| {
+            APP.with_borrow_mut(|a| {
+                let id = a.d.current().unwrap();
+                a.d.s.queue = (0..100_000).map(|k| k % a.d.tracks.len()).collect();
+                a.d.s.cursor = 48_536;
+                a.d.s.queue[a.d.s.cursor] = id;
+            });
+            dispatch(u, "panel", 0);
+        });
+        after(u, 2460, |u| {
+            assert!(u.get_queue_y() < -2_000_000.);
+            assert!(
+                u.get_queue_first() <= 48_536
+                    && u.get_queue_first() + u.get_upcoming().row_count() as i32 > 48_536
+            );
+            assert!(u.get_upcoming().row_count() <= 80);
+            shot(u, "current");
+            u.set_queue_y(-58. * 99_733.);
+            u.invoke_queue_window();
+        });
+        after(u, 2980, |u| {
+            assert!(
+                u.get_queue_first() <= 99_733
+                    && u.get_queue_first() + u.get_upcoming().row_count() as i32 > 99_733,
+                "offset {}, first {}, count {}, panel {}",
+                u.get_queue_y(),
+                u.get_queue_first(),
+                u.get_upcoming().row_count(),
+                u.get_panel()
+            );
+            assert_eq!(u.get_cursor(), 48_536);
+            assert!(u.get_playing());
+            shot(u, "tail");
+            u.set_queue_y(0.);
+            u.invoke_queue_window();
+        });
+        after(u, 3420, |u| {
+            assert_eq!(u.get_queue_first(), 0);
+            assert_eq!(u.get_cursor(), 48_536);
+            dispatch(u, "panel", 0);
+            dispatch(u, "toggle", 0);
+            let original = APP.with_borrow(|a| a.d.playback_time());
+            u.invoke_reader("scroll".into(), -184.);
+            APP.with_borrow(|a| assert_eq!(original, a.d.playback_time()));
+            dispatch(u, "delay", 100);
+            dispatch(u, "verse", 3);
+            APP.with_borrow(|a| {
+                assert!((a.d.playback_time() - a.d.sheet.cues[3].start + 0.1).abs() < 0.01);
+                assert!(!a.d.playing());
+            });
+            dispatch(u, "zoom", 1);
+            dispatch(u, "translation", 0);
+            dispatch(u, "crisp", 0);
+            dispatch(u, "motion", 0);
+        });
+        after(u, 4030, |u| {
+            assert_eq!(u.get_zoom(), 1);
+            assert!(u.get_crisp() && u.get_still() && !u.get_translation());
+            shot(u, "accessibility");
+            let loaded = Deck::new();
+            assert!(loaded.s.clear_lyrics && loaded.s.still && loaded.s.hide_translation);
+            assert_eq!(loaded.s.lyric_zoom, 1);
+            assert_eq!(loaded.s.lyric_offset, 100);
+            report();
+            let _ = slint::quit_event_loop();
+        });
+        return;
+    }
+    if mode == "perf" {
+        let extra = if std::env::var_os("SIDEB_QA_LONG").is_some() {
+            8800
+        } else {
+            0
+        };
+        after(u, 7100 + extra, |u| {
+            assert!(u.get_playing());
+            dispatch(u, "toggle", 0);
+        });
+        after(u, 9500 + extra, |_| {
+            report();
+            let _ = slint::quit_event_loop();
+        });
+        return;
+    }
+    after(u, 2200, |u| {
+        assert!(u.get_playing() && u.get_has_lyrics());
+        assert!(u.get_verses().row_count() > 0);
+        shot(u, "active");
+    });
+    after(u, 2690, |u| {
+        u.set_song_menu(true);
+    });
+    after(u, 3070, |u| {
+        shot(u, "menu");
+        u.set_song_menu(false);
+    });
+    after(u, 3530, |u| {
+        u.invoke_reader("scroll".into(), -210.);
+        u.invoke_reader("move".into(), 371.);
+    });
+    after(u, 3970, |u| {
+        shot(u, "reading");
+        u.invoke_reader("leave".into(), 0.);
+    });
+    after(u, 4400, |u| {
+        dispatch(u, "toggle", 0);
+        dispatch(u, "seek", 52);
+        dispatch(u, "panel", 0);
+    });
+    after(u, 4880, |u| {
+        assert!(u.get_panel() && u.get_upcoming().row_count() > 0);
+        shot(u, "queue");
+        dispatch(u, "panel", 0);
+    });
+    after(u, 5320, |u| {
+        assert!(!u.get_playing());
+        shot(u, "paused");
+        u.set_show_words(false);
+    });
+    after(u, 5940, |u| {
+        shot(u, "single");
+        u.set_show_words(true);
+        dispatch(u, "toggle", 0);
+    });
+    after(u, 6330, |u| {
+        dispatch(u, "next", 1);
+    });
+    after(u, 7530, |u| {
+        shot(u, "changed");
+        dispatch(u, "listen", 0);
+        assert_eq!(u.get_page(), 12);
+    });
+    after(u, 8170, |u| {
+        assert!(u.get_playing());
+        fn after_return(u: &Studio, attempts: usize) {
+            if u.get_expansion() >= 0.001 && attempts > 0 {
+                after(u, 35, move |u| after_return(u, attempts - 1));
+                return;
+            }
+            assert!(
+                u.get_expansion() < 0.001,
+                "return transition did not settle"
+            );
+            report();
+            let _ = slint::quit_event_loop();
+        }
+        after_return(u, 24);
+    });
 }

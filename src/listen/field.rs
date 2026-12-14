@@ -1,0 +1,335 @@
+//! Live, low-frequency diffusion of the current artwork. Pre-filter once per
+//! album, then advect its colours through a smooth, moving coordinate field.
+use slint::{Image, Rgb8Pixel, SharedPixelBuffer};
+
+type Color = [f32; 3];
+type Palette = [Color; 6];
+const GREY: Palette = [
+    [70., 70., 72.],
+    [72., 72., 74.],
+    [55., 55., 58.],
+    [57., 57., 60.],
+    [48., 48., 51.],
+    [38., 38., 40.],
+];
+fn mix(a: Color, b: Color, t: f32) -> Color {
+    std::array::from_fn(|i| a[i] + (b[i] - a[i]) * t)
+}
+fn dist(a: Color, b: Color) -> f32 {
+    (a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)
+}
+fn luma(c: Color) -> f32 {
+    0.27 * c[0] + 0.58 * c[1] + 0.15 * c[2]
+}
+fn sample(pic: &Image) -> Palette {
+    let Some(p) = pic.to_rgb8() else { return GREY };
+    let mut bins = [[0f32; 4]; 512];
+    for rgb in p.as_slice().iter().step_by(3) {
+        let i = (rgb.r >> 5) as usize * 64 + (rgb.g >> 5) as usize * 8 + (rgb.b >> 5) as usize;
+        let b = &mut bins[i];
+        b[0] += rgb.r as f32;
+        b[1] += rgb.g as f32;
+        b[2] += rgb.b as f32;
+        b[3] += 1.;
+    }
+    let mut picked: Palette = [[0.; 3]; 6];
+    for n in 0..6 {
+        let mut best = -1.;
+        let mut color = [0.; 3];
+        for &[r, g, b, w] in &bins {
+            if w < 2. {
+                continue;
+            }
+            let c = [r / w, g / w, b / w];
+            let y = luma(c);
+            let sat = dist(c, [y; 3]).sqrt();
+            let different = picked[..n]
+                .iter()
+                .map(|&o| dist(c, o))
+                .fold(65000., f32::min)
+                .sqrt();
+            // Preserve small, contrasting regions of an otherwise monochrome cover.
+            let score = w.powf(0.27) * (0.36 + (sat / 105.).min(1.15)) * different;
+            if score > best {
+                best = score;
+                color = c
+            }
+        }
+        picked[n] = color;
+    }
+    picked.sort_by(|a, b| luma(*b).total_cmp(&luma(*a)));
+    let tones = picked.map(|c| {
+        let y = luma(c);
+        let contrast = 0.90 + 0.30 * (1. - y / 255.);
+        let brightness = 19. + y * 0.47;
+        c.map(|a| (brightness + (a - y) * contrast * 0.91).clamp(7., 225.))
+    });
+    [
+        mix(tones[0], tones[1], 0.4),
+        tones[2],
+        tones[3],
+        tones[1],
+        tones[5],
+        mix(tones[4], [19., 19., 22.], 0.63),
+    ]
+}
+
+const GRID: usize = 12;
+#[derive(Clone)]
+struct Wash {
+    palette: Palette,
+    blurred: [Color; GRID * GRID],
+}
+impl Wash {
+    fn empty() -> Self {
+        Self {
+            palette: [
+                [145., 68., 100.],
+                [81., 64., 139.],
+                [62., 97., 135.],
+                [106., 57., 93.],
+                [55., 38., 68.],
+                [18., 18., 33.],
+            ],
+            blurred: [[54., 45., 74.]; GRID * GRID],
+        }
+    }
+    fn from_album(pic: &Image) -> Self {
+        let Some(rgb) = pic.to_rgb8().filter(|p| p.width() > 0 && p.height() > 0) else {
+            return Self::empty();
+        };
+        let Some(art) =
+            image::RgbImage::from_raw(rgb.width(), rgb.height(), rgb.as_bytes().to_vec())
+        else {
+            return Self::empty();
+        };
+        let filtered = image::imageops::blur(
+            &image::imageops::thumbnail(&art, GRID as u32, GRID as u32),
+            1.18,
+        );
+        let mut blurred = [[0.; 3]; GRID * GRID];
+        let mean =
+            filtered.as_raw().iter().map(|x| *x as f32).sum::<f32>() / (GRID * GRID * 3) as f32;
+        for (out, pixel) in blurred.iter_mut().zip(filtered.pixels()) {
+            let c = pixel.0.map(|v| v as f32);
+            let y = luma(c);
+            *out = c.map(|v| (74. + (y - mean) * 0.92 + (v - y) * 1.35).clamp(6., 217.))
+        }
+        Self {
+            palette: sample(pic),
+            blurred,
+        }
+    }
+    fn blend(&self, other: &Self, t: f32) -> Self {
+        let palette = std::array::from_fn(|i| mix(self.palette[i], other.palette[i], t));
+        let blurred = std::array::from_fn(|i| mix(self.blurred[i], other.blurred[i], t));
+        Self { palette, blurred }
+    }
+    fn lookup(&self, u: f32, v: f32) -> Color {
+        // Reflect around the edges, never wrap a seam through the frame.
+        let point = |v: f32| (1. - (v - 1.).abs().min(1.)) * (GRID - 1) as f32;
+        let x = point(u);
+        let y = point(v);
+        let i = (x as usize).min(GRID - 2);
+        let j = (y as usize).min(GRID - 2);
+        let k = j * GRID + i;
+        let a = x - i as f32;
+        let row = |n: usize| mix(self.blurred[n], self.blurred[n + 1], a);
+        mix(row(k), row(k + GRID), y - j as f32)
+    }
+}
+pub struct Field {
+    from: Wash,
+    to: Wash,
+    fade: f32,
+    phase: f32,
+    envelope: f32,
+    speed: f32,
+    pub rate: f32,
+}
+impl Default for Field {
+    fn default() -> Self {
+        Self {
+            from: Wash::empty(),
+            to: Wash::empty(),
+            fade: 1.,
+            phase: 1.4,
+            envelope: 0.,
+            speed: 0.,
+            rate: 1.,
+        }
+    }
+}
+impl Field {
+    fn colors(&self) -> Wash {
+        if self.fade >= 1. {
+            return self.to.clone();
+        }
+        let t = self.fade * self.fade * (3. - 2. * self.fade);
+        self.from.blend(&self.to, t)
+    }
+    pub fn change(&mut self, pic: &Image, snap: bool) {
+        self.from = self.colors();
+        self.to = Wash::from_album(pic);
+        self.fade = if snap { 1. } else { 0. };
+    }
+    pub fn moving(&self) -> bool {
+        self.fade < 1. || self.speed > 0.001
+    }
+    fn advance(&mut self, dt: f32, rms: f32, playing: bool, still: bool) {
+        if still {
+            self.fade = 1.;
+            self.speed = 0.;
+            self.envelope = 0.;
+            return;
+        }
+        self.fade = (self.fade + dt * 0.87).min(1.);
+        let power = if playing {
+            (rms * 3.8).clamp(0., 1.)
+        } else {
+            0.
+        };
+        self.envelope += (power - self.envelope)
+            * (1. - (-dt * if power > self.envelope { 4.3 } else { 2.6 }).exp());
+        self.speed = (self.speed + if playing { dt * 2.8 } else { -dt * 1.32 }).clamp(0., 1.);
+        self.phase += dt * self.rate * self.speed * (0.45 + self.envelope * 0.14);
+        // All phase multipliers have at most two decimal places. Wrap on a
+        // shared period to retain sub-frame precision over long sessions.
+        let cycle = std::f32::consts::TAU * 100.;
+        if self.phase >= cycle {
+            self.phase -= cycle;
+        }
+    }
+    pub fn render(&mut self, dt: f32, rms: f32, playing: bool, still: bool) -> Image {
+        self.advance(dt, rms, playing, still);
+        let p = self.phase;
+        let wash = self.colors();
+        let points = [
+            (
+                0.22 + 0.29 * (p * 0.83).sin(),
+                0.14 + 0.24 * (p * 0.71).cos(),
+                8.1,
+            ),
+            (
+                0.76 + 0.25 * (p * 0.69).cos(),
+                0.31 + 0.29 * (p * 0.82).sin(),
+                9.6,
+            ),
+            (
+                0.46 + 0.40 * (p * 0.58 + 1.92).sin(),
+                0.40 + 0.25 * (p * 0.57).cos(),
+                11.4,
+            ),
+            (0.69 + 0.31 * (p * 0.86).sin(), 0.81 + 0.20 * p.cos(), 8.9),
+            (0.10 + 0.15 * p.cos(), 0.68 + 0.24 * (p * 1.1).sin(), 7.5),
+            (
+                0.54 + 0.36 * (p * 0.65).cos(),
+                0.52 + 0.41 * (p * 0.58).cos(),
+                7.4,
+            ),
+        ];
+        // Wide moving folds under an independent, slowly revolving copy of
+        // the pre-blurred artwork. Linear sampling at composition resolution.
+        const W: usize = 104;
+        const H: usize = 72;
+        let mut pixels = SharedPixelBuffer::<Rgb8Pixel>::new(W as u32, H as u32);
+        let (sin, cos) = (0.36 * p).sin_cos();
+        let amp = 0.118 + self.envelope * 0.026;
+        for (n, px) in pixels.make_mut_slice().iter_mut().enumerate() {
+            let u = (n % W) as f32 / (W - 1) as f32;
+            let v = (n / W) as f32 / (H - 1) as f32;
+            let a = u + amp * (5.6 * v + p * 0.87 + u * 2.3).sin();
+            let b = v + amp * (5.3 * a - p * 1.08 - v * 2.6).cos();
+            let x = a + 0.060 * (8.1 * b - p * 0.87).sin();
+            let y = b + 0.059 * (7.9 * x + p * 1.04).sin();
+            let mut c = [0.; 3];
+            let mut sum = 0.;
+            for (&(ax, ay, k), color) in points.iter().zip(wash.palette) {
+                let r = 1. + k * ((x - ax).powi(2) * 1.34 + (y - ay).powi(2));
+                let f = 1. / (r * r * r);
+                sum += f;
+                for i in 0..3 {
+                    c[i] += f * color[i]
+                }
+            }
+            let blurred = wash.lookup(
+                1. + 0.76 * ((x - 0.5) * cos - (y - 0.5) * sin) + 0.17 * (0.4 * p).sin(),
+                1. + 0.76 * ((y - 0.5) * cos + (x - 0.5) * sin) + 0.18 * (0.39 * p).cos(),
+            );
+            let color = mix(c.map(|val| val / sum), blurred, 0.31);
+            // A second slow fold carries light across near-monochrome artwork,
+            // independent of the brighter pools. Soft roll-off keeps text legible.
+            let wave = (4.1 * y + 3.4 * x - p * 0.74).sin() * (3.5 * x - 2.8 * y + p * 0.61).cos();
+            let shade = 1.04 - 0.30 * v * v - 0.115 * u + 0.065 * self.envelope + 0.245 * wave;
+            let energy = luma(color).max(1.) * shade;
+            let soft = if energy > 85. {
+                85. + 26. * (1. - 26. / (energy - 59.))
+            } else {
+                energy
+            };
+            let gain = shade * soft / energy;
+            let [r, g, b] = color.map(|x| (x * gain + 2.).round() as u8);
+            *px = Rgb8Pixel { r, g, b };
+        }
+        #[cfg(all(windows, feature = "view-tests"))]
+        if playing {
+            crate::validation::pixel(&mut pixels);
+        }
+        Image::from_rgb8(pixels)
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn flat_cover_retains_motion_and_reduced_motion_is_stable() {
+        let album = Image::from_rgb8(SharedPixelBuffer::<Rgb8Pixel>::clone_from_slice(
+            &[128u8; 48 * 48 * 3],
+            48,
+            48,
+        ));
+        let mut f = Field::default();
+        f.change(&album, true);
+        let left = f.render(0., 0., true, false).to_rgb8().unwrap();
+        for _ in 0..500 {
+            f.advance(0.005, 0., true, false)
+        }
+        let right = f.render(0., 0., true, false).to_rgb8().unwrap();
+        let sum = left
+            .as_bytes()
+            .iter()
+            .zip(right.as_bytes())
+            .map(|(a, b)| a.abs_diff(*b) as usize)
+            .sum::<usize>();
+        assert!(sum > 3 * left.as_bytes().len());
+        let still = f.render(0.1, 0., false, true).to_rgb8().unwrap();
+        assert_eq!(
+            still.as_bytes(),
+            f.render(1., 1., true, true).to_rgb8().unwrap().as_bytes()
+        );
+    }
+    #[test]
+    fn playback_flows_and_pause_settles() {
+        let mut f = Field::default();
+        let before = f.render(0., 0., false, false).to_rgb8().unwrap();
+        for _ in 0..180 {
+            f.advance(1. / 60., 0.07, true, false);
+        }
+        let now = f.render(0., 0., true, false).to_rgb8().unwrap();
+        let delta = before
+            .as_bytes()
+            .iter()
+            .zip(now.as_bytes())
+            .map(|(a, b)| a.abs_diff(*b) as usize)
+            .sum::<usize>();
+        assert!(delta > now.as_bytes().len() * 6);
+        for _ in 0..120 {
+            f.advance(1. / 60., 0., false, false)
+        }
+        assert!(!f.moving());
+        let phase = f.phase;
+        f.advance(1., 0.3, false, false);
+        f.advance(1., 0.3, true, true);
+        assert_eq!(f.phase, phase);
+    }
+}

@@ -1,4 +1,5 @@
 //! Shared by optional workers only. The desktop host and Studio never link this library.
+pub mod locate;
 pub use lyric_api::{Cue, Sheet, Word};
 use std::path::{Path, PathBuf};
 

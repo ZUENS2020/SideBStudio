@@ -8,7 +8,7 @@ with open(out/"bench.csv","w",newline="") as f:
     w=csv.writer(f)
     w.writerow(["exe","run","event_loop_ms","private_ws_MiB","private_commit_MiB","cpu_pct"])
     for run in range(7):
-        for name in (["gpui-player","side-b-studio"] if run%2 else ["side-b-studio","gpui-player"]):
+        for name in (["gpui-player","side-b"] if run%2 else ["side-b","gpui-player"]):
             ready.unlink(missing_ok=True)
             start=time.perf_counter()
             p=subprocess.Popen([f"target/release/{name}.exe","--bench","--demo"],env=dict(os.environ,SIDEB_HOME=str(out.absolute())),creationflags=subprocess.CREATE_NO_WINDOW)
@@ -26,6 +26,6 @@ with open(out/"bench.csv","w",newline="") as f:
                 w.writerow(row);f.flush();rows.append(row)
             finally:
                 if p.poll() is None:p.terminate()
-for name in ["gpui-player","side-b-studio"]:
+for name in ["gpui-player","side-b"]:
     a=[r for r in rows if r[0]==name and r[1]]
     print(name,"median",*[statistics.median(x) for x in list(zip(*a))[2:]],"P95",sorted(x[2] for x in a)[math.ceil(len(a)*.95)-1])

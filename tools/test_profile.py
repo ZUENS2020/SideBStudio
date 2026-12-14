@@ -7,7 +7,7 @@ import zipfile
 from pathlib import Path
 
 
-def provision(home, stage=None, ids=("studio", "lyrics", "translation", "ncm")):
+def provision(home, stage=None, ids=("lyrics", "translation", "ncm")):
     stage = Path(stage or os.environ.get("SIDEB_STAGE", "out/dev")).resolve()
     catalog = stage / "sideb.catalog.json"
     pins = set(json.loads(catalog.read_bytes()))

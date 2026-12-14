@@ -11,7 +11,6 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parents[1]
 NATIVE = {
-    "studio": "side-b-studio",
     "ncm": "sideb-ncm",
     "converter": "sideb-converter",
     "lyrics": "sideb-lyrics",
@@ -101,7 +100,7 @@ def packages(release, root, target, sandbox=True):
     sys.path.insert(0, str(HERE / "sdk"))
     from pack import package
 
-    for project in ("sidecar", "artist", "lined"):
+    for project in ("sidecar", "artist", "lined", "lrclib", "track-inspector"):
         folder = HERE / "sdk" / project
         meta = json.loads((folder / "plugin.json").read_text(encoding="utf-8"))
         files.append(package(folder, out / (meta["id"] + ".sbp")))

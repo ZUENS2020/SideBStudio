@@ -101,6 +101,30 @@ def run(args, data):
     from pack import package
 
     package(HERE / "sdk/domain-example", stage_dir / "Plugins/domain-example.sbp")
+    fixture_provider = data / "synthetic-provider"
+    fixture_provider.mkdir()
+    # Verify grants and caching end-to-end without an HTTP request.
+    (fixture_provider / "plugin.json").write_text(
+        json.dumps(
+            {
+                "api": 1,
+                "id": "qa-timed",
+                "name": "QA timed",
+                "description": "Fixture",
+                "version": "1",
+                "kind": "js-provider",
+                "requires": ["javascript"],
+                "domains": ["example.org"],
+            }
+        ),
+        encoding="utf-8",
+    )
+    (fixture_provider / "main.js").write_text(
+        'if (Object.keys(input.track).length!==4 || input.track.title!=="Morning") return {};\n'
+        'return {lyric:"[00:00.10]Daybreak\\n[00:02]Sunrise"};',
+        encoding="utf-8",
+    )
+    package(fixture_provider, stage_dir / "Plugins/qa-timed.sbp")
     lib = data / "fixtures"
     song = fixtures(lib)
     before = snapshot(lib)
@@ -122,7 +146,7 @@ def run(args, data):
             "--release",
             "--locked",
             "-p",
-            "side-b-studio",
+            "side-b",
             "--test",
             "packages",
             "--",
@@ -137,7 +161,7 @@ def run(args, data):
     if not args.ui:
         return
 
-    def invoke(mode, profile, folder=None, size=(1000, 656), ncm=0):
+    def invoke(mode, profile, folder=None, size=(1180, 758), ncm=0):
         out = data / profile
         out.mkdir(exist_ok=True)
         ctx = dict(
@@ -147,7 +171,6 @@ def run(args, data):
             SIDEB_W=str(size[0]),
             SIDEB_H=str(size[1]),
             SIDEB_NCM_COUNT=str(ncm),
-            SIDEB_HANDOFF_TEST="1",
         )
         if folder:
             ctx["SIDEB_TEST_LIBRARY"] = str(folder)
@@ -185,10 +208,9 @@ def run(args, data):
         )
 
     invoke("empty", "empty")
-    invoke("large", "large", size=(748, 535))
+    invoke("large", "large", size=(960, 635))
     invoke("watch", "watch", lib)
     invoke("install", "install", lib)
-    invoke("handoff", "install", lib)
     if args.real:
         invoke("install", "actual", args.real.resolve(), ncm=args.ncm)
     assert before == snapshot(lib)

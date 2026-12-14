@@ -15,7 +15,25 @@ use std::{
 const MANIFEST_MAX: u64 = 128 * 1024;
 const PACKAGE_MAX: u64 = 160 * 1024 * 1024;
 
-#[derive(Clone, Debug, Serialize, Deserialize, Default)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Placement {
+    pub target: String,
+    pub id: String,
+    pub title: String,
+}
+pub const EVENTS: &[&str] = &[
+    "app.ready",
+    "library.changed",
+    "track.changed",
+    "playback.play",
+    "playback.pause",
+    "playback.seek",
+    "queue.changed",
+    "lyrics.loaded",
+    "page.changed",
+];
+#[derive(Clone, Debug, Serialize, Deserialize, Default, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Manifest {
     pub api: u32,
@@ -44,6 +62,10 @@ pub struct Manifest {
     pub skip_with_marker: BTreeMap<String, String>,
     #[serde(default)]
     pub requires: Vec<String>,
+    #[serde(default)]
+    pub hooks: Vec<String>,
+    #[serde(default)]
+    pub placements: Vec<Placement>,
 }
 pub fn target() -> String {
     format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH)
@@ -123,7 +145,10 @@ pub fn domain_name(s: &str) -> bool {
 }
 impl Manifest {
     pub fn script(&self) -> bool {
-        matches!(self.kind.as_str(), "js-command" | "js-lyrics")
+        matches!(
+            self.kind.as_str(),
+            "js-command" | "js-lyrics" | "js-ui" | "js-provider"
+        )
     }
     fn parse(raw: &[u8], pins: &BTreeSet<String>) -> Result<Self> {
         if raw.len() as u64 > MANIFEST_MAX {
@@ -153,8 +178,37 @@ impl Manifest {
         {
             return Err("插件标识、版本或能力描述无效".into());
         }
+        if m.kind == "frontend" || m.id == "studio" {
+            return Err("完整界面已经内置，无需安装旧版 Studio".into());
+        }
+        if m.kind == "js-ui" {
+            let mut ids = BTreeSet::new();
+            if m.placements.is_empty()
+                || m.placements.len() > 8
+                || m.placements.iter().any(|p| {
+                    !matches!(
+                        p.target.as_str(),
+                        "sidebar" | "track" | "player" | "settings"
+                    ) || !valid_id(&p.id)
+                        || !ids.insert(&p.id)
+                        || p.title.trim().is_empty()
+                        || p.title.chars().any(char::is_control)
+                        || p.title.chars().count() > 32
+                })
+                || m.hooks.len() > EVENTS.len()
+                || m.hooks.iter().any(|k| !EVENTS.contains(&k.as_str()))
+                || m.hooks.iter().collect::<BTreeSet<_>>().len() != m.hooks.len()
+            {
+                return Err("界面扩展的入口或订阅事件无效".into());
+            }
+        } else if !m.hooks.is_empty() || !m.placements.is_empty() {
+            return Err("只有界面扩展可以声明入口和事件".into());
+        }
+        if m.kind == "js-provider" && m.domains.is_empty() {
+            return Err("在线歌词来源必须声明域名".into());
+        }
         if !m.domains.is_empty()
-            && (m.kind != "js-command"
+            && (!matches!(m.kind.as_str(), "js-command" | "js-provider")
                 || m.domains.len() > 8
                 || m.domains.iter().any(|name| !domain_name(name))
                 || m.domains.iter().collect::<BTreeSet<_>>().len() != m.domains.len())
@@ -181,7 +235,7 @@ impl Manifest {
                     || m.suffixes
                         .iter()
                         .any(|s| !s.ends_with(".lyrics.json") && !s.ends_with(".lyrics.txt"))))
-                || (m.kind == "js-command" && !m.suffixes.is_empty())
+                || (m.kind != "js-lyrics" && !m.suffixes.is_empty())
             {
                 return Err("歌词脚本只可读取同名的 *.lyrics.json 或 *.lyrics.txt".into());
             }
@@ -239,6 +293,10 @@ impl Plugin {
         }
         Ok(file)
     }
+    fn permission_id(&self) -> String {
+        // A changed capability (especially manual to automatic) needs fresh consent.
+        sha(&serde_json::to_vec(&self.info).expect("manifest is serializable"))
+    }
     pub fn grants(&self) -> BTreeSet<String> {
         let path = self.dir.join("grants.json");
         if self.info.domains.is_empty() || !regular(&path) {
@@ -252,7 +310,7 @@ impl Plugin {
         else {
             return BTreeSet::new();
         };
-        if self.info.files.get("main.js") != Some(&fingerprint) {
+        if self.permission_id() != fingerprint {
             return BTreeSet::new();
         }
         allowed.retain(|host| self.info.domains.contains(host));
@@ -370,12 +428,16 @@ impl Store {
                 }
                 app.join("sideb.catalog.json")
             });
+        Self::at(platform::home().join("Plugins"), catalog)
+    }
+    /// Inspect/install packages against one explicit release's local catalog.
+    pub fn at(root: PathBuf, catalog: PathBuf) -> Self {
         let pins = read_small(&catalog)
             .ok()
             .and_then(|d| serde_json::from_slice(&d).ok())
             .unwrap_or_default();
         Self {
-            root: platform::home().join("Plugins"),
+            root,
             pins,
             catalog,
         }
@@ -386,7 +448,9 @@ impl Store {
         }
         Ok(self.root.join(id))
     }
-    pub fn list(&self) -> Vec<Plugin> {
+    /// Inventory before resolving dependencies. Used only when migrating a
+    /// profile that referenced older, now retired plug-in types.
+    pub fn installed(&self) -> Vec<Plugin> {
         let mut out = vec![];
         let Ok(dirs) = fs::read_dir(&self.root) else {
             return out;
@@ -431,12 +495,16 @@ impl Store {
                 .cmp(&a.info.priority)
                 .then(a.info.id.cmp(&b.info.id))
         });
+        out
+    }
+    pub fn list(&self) -> Vec<Plugin> {
+        let mut out = self.installed();
         for _ in 0..out.len() {
             let kinds: BTreeSet<_> = out
                 .iter()
                 .filter(|p| p.active())
                 .map(|p| {
-                    if p.info.kind == "js-lyrics" {
+                    if matches!(p.info.kind.as_str(), "js-lyrics" | "js-provider") {
                         "lyrics".to_owned()
                     } else {
                         p.info.kind.clone()
@@ -458,7 +526,7 @@ impl Store {
         }
         out
     }
-    pub fn install(&self, path: &Path) -> Result<Manifest> {
+    fn open(&self, path: &Path) -> Result<(zip::ZipArchive<File>, Vec<u8>, Manifest)> {
         let f = File::open(path)?;
         if f.metadata()?.len() > PACKAGE_MAX {
             return Err("插件包太大".into());
@@ -475,6 +543,14 @@ impl Store {
         if zip.len() != info.files.len() + 1 {
             return Err("插件包文件数量不符".into());
         }
+        Ok((zip, raw, info))
+    }
+    /// Only inspect the bounded manifest. No extraction or execution at discovery.
+    pub fn inspect(&self, path: &Path) -> Result<Manifest> {
+        Ok(self.open(path)?.2)
+    }
+    pub fn install(&self, path: &Path) -> Result<Manifest> {
+        let (mut zip, raw, info) = self.open(path)?;
         fs::create_dir_all(&self.root)?;
         if !directory(&self.root) {
             return Err("插件目录无效".into());
@@ -570,7 +646,9 @@ impl Store {
             .into_iter()
             .find(|p| p.info.id == id)
             .ok_or("插件未安装")?;
-        if plugin.info.kind != "js-command" || !plugin.info.domains.iter().any(|s| s == domain) {
+        if !matches!(plugin.info.kind.as_str(), "js-command" | "js-provider")
+            || !plugin.info.domains.iter().any(|s| s == domain)
+        {
             return Err("插件未声明这个域名".into());
         }
         let mut allowed = plugin.grants();
@@ -580,7 +658,7 @@ impl Store {
         } else {
             allowed.remove(domain);
         }
-        let fingerprint = plugin.info.files.get("main.js").ok_or("缺少脚本")?;
+        let fingerprint = plugin.permission_id();
         platform::save_json(&plugin.dir.join("grants.json"), &(fingerprint, allowed))?;
         Ok(())
     }

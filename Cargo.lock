@@ -2418,6 +2418,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "femtovg"
+version = "0.28.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bdd6dfbb6f827356c8a284b9b7ab83828d6d630fe5457aa59f56092ee49f407a"
+dependencies = [
+ "bitflags 2.13.2",
+ "bytemuck",
+ "cfg_aliases",
+ "fnv",
+ "glow 0.18.0",
+ "imgref",
+ "itertools 0.15.0",
+ "log",
+ "rgb",
+ "slotmap",
+ "swash",
+ "wasm-bindgen",
+ "web-sys",
+]
+
+[[package]]
 name = "field-offset"
 version = "0.3.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2793,6 +2814,28 @@ dependencies = [
  "memchr",
  "pin-project-lite",
  "slab",
+]
+
+[[package]]
+name = "gbm"
+version = "0.18.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ce852e998d3ca5e4a97014fb31c940dc5ef344ec7d364984525fd11e8a547e6a"
+dependencies = [
+ "bitflags 2.13.2",
+ "drm",
+ "drm-fourcc",
+ "gbm-sys",
+ "libc",
+]
+
+[[package]]
+name = "gbm-sys"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c13a5f2acc785d8fb6bf6b7ab6bfb0ef5dad4f4d97e8e70bb8e470722312f76f"
+dependencies = [
+ "libc",
 ]
 
 [[package]]
@@ -3808,8 +3851,13 @@ dependencies = [
  "calloop 0.14.5",
  "cfg_aliases",
  "drm",
+ "gbm",
+ "gbm-sys",
+ "glutin",
  "i-slint-common",
  "i-slint-core",
+ "i-slint-renderer-femtovg",
+ "i-slint-renderer-skia",
  "i-slint-renderer-software",
  "input",
  "libseat",
@@ -3817,6 +3865,7 @@ dependencies = [
  "memmap2",
  "nix 0.31.4",
  "pkg-config",
+ "raw-window-handle",
  "xkbcommon 0.9.0",
 ]
 
@@ -3833,6 +3882,8 @@ dependencies = [
  "i-slint-common",
  "i-slint-core",
  "i-slint-core-macros",
+ "i-slint-renderer-femtovg",
+ "i-slint-renderer-skia",
 ]
 
 [[package]]
@@ -3844,6 +3895,7 @@ dependencies = [
  "cfg_aliases",
  "i-slint-common",
  "i-slint-core",
+ "i-slint-renderer-skia",
  "i-slint-renderer-software",
  "vtable",
 ]
@@ -3864,6 +3916,7 @@ dependencies = [
  "i-slint-common",
  "i-slint-core",
  "i-slint-core-macros",
+ "i-slint-renderer-femtovg",
  "i-slint-renderer-skia",
  "i-slint-renderer-software",
  "imgref",
@@ -4005,6 +4058,26 @@ dependencies = [
  "quote",
  "serde_json",
  "syn 3.0.10",
+]
+
+[[package]]
+name = "i-slint-renderer-femtovg"
+version = "1.19.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3f4efddbd0a02cc8f0ea1b9bb308e3ec7fe2feefdcf1bc43fb17d450e8285573"
+dependencies = [
+ "const-field-offset",
+ "femtovg",
+ "glow 0.18.0",
+ "i-slint-common",
+ "i-slint-core",
+ "i-slint-core-macros",
+ "imgref",
+ "lyon_path",
+ "pin-weak",
+ "rgb",
+ "wasm-bindgen",
+ "web-sys",
 ]
 
 [[package]]
@@ -5022,14 +5095,14 @@ dependencies = [
 
 [[package]]
 name = "lyric-api"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "lyric-format"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "encoding_rs",
  "lyric-api",
@@ -7846,26 +7919,11 @@ checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
 
 [[package]]
 name = "side-b"
-version = "0.5.0"
-dependencies = [
- "embed-resource",
- "image",
- "notify",
- "resvg 0.49.0",
- "rfd",
- "rodio",
- "serde",
- "serde_json",
- "sideb-engine",
- "slint",
-]
-
-[[package]]
-name = "side-b-studio"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "embed-resource",
  "global-hotkey",
+ "glow 0.18.0",
  "gpui",
  "image",
  "lofty",
@@ -7880,16 +7938,18 @@ dependencies = [
  "rusqlite",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "sideb-engine",
  "slint",
  "swash",
  "tray-icon",
  "vst3-host",
+ "windows 0.62.2",
 ]
 
 [[package]]
 name = "sideb-cloudmusic"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "lyric-api",
  "lyric-format",
@@ -7898,14 +7958,14 @@ dependencies = [
 
 [[package]]
 name = "sideb-converter"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "sideb-engine"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "dirs 6.0.0",
  "image",
@@ -7921,7 +7981,7 @@ dependencies = [
 
 [[package]]
 name = "sideb-javascript"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "boa_engine",
  "lyric-api",
@@ -7932,7 +7992,7 @@ dependencies = [
 
 [[package]]
 name = "sideb-lyrics"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "lofty",
  "lyric-api",
@@ -7942,7 +8002,7 @@ dependencies = [
 
 [[package]]
 name = "sideb-ncm"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "aes",
  "base64 0.22.1",
@@ -7954,7 +8014,7 @@ dependencies = [
 
 [[package]]
 name = "sideb-translation"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "lyric-api",
  "lyric-format",
@@ -8066,9 +8126,12 @@ dependencies = [
  "const-field-offset",
  "i-slint-backend-linuxkms",
  "i-slint-backend-selector",
+ "i-slint-backend-winit",
  "i-slint-common",
  "i-slint-core",
  "i-slint-core-macros",
+ "i-slint-renderer-femtovg",
+ "i-slint-renderer-skia",
  "i-slint-renderer-software",
  "once_cell",
  "pin-weak",
@@ -8229,6 +8292,7 @@ checksum = "aac18da81ebbf05109ab275b157c22a653bb3c12cf884450179942f81bcbf6c3"
 dependencies = [
  "as-raw-xcb-connection",
  "bytemuck",
+ "drm",
  "fastrand 2.5.0",
  "js-sys",
  "memmap2",

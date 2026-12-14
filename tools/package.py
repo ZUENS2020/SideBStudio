@@ -14,6 +14,7 @@ import zipfile
 from pathlib import Path
 
 from bundles import HERE, NATIVE, host_target, stage
+from verify_release import require_shipping_player
 
 OUT = HERE / "out"
 VERSION = tomllib.loads((HERE / "Cargo.toml").read_text(encoding="utf8"))["workspace"][
@@ -217,6 +218,7 @@ def main():
                 sign(signed / binary)
             release = signed
         exe, addons = stage(release, tmp, args.target, not args.without_sandbox)
+        require_shipping_player(exe.read_bytes())
         guide = tmp / "README.md"
         guide.write_text(
             (HERE / "README.md")

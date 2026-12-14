@@ -2,16 +2,13 @@
   "api": 1,
   "id": "lyrics",
   "name": "本地歌词",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "kind": "lyrics",
-  "description": "匹配同名 LRC、YRC、TTML 或内嵌歌词，可在播放页手动指定文件。",
+  "description": "自动匹配 LRC、YRC、TTML、内嵌歌词与 MP3 毫秒时间轴。支持指定歌词目录。",
   "suffixes": [
     "ttml",
     "yrc",
     "lrc"
   ],
-  "priority": 10,
-  "requires": [
-    "frontend"
-  ]
+  "priority": 10
 }

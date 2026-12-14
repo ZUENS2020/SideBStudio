@@ -47,18 +47,27 @@ fn evaluate(source: &str, input: &Value) -> Result<Value> {
     Ok(serde_json::from_str(&encoded.to_std_string()?)?)
 }
 
-fn run(mut call: Invocation, lyrics: bool) -> Result<Value> {
+fn run(mut call: Invocation, kind: &str) -> Result<Value> {
+    let lyrics = matches!(kind, "lyrics" | "provider");
+    let provider = kind == "provider";
     let mut reply = evaluate(&call.source, &call.input)?;
     if let Some(request) = reply.get("request") {
-        if lyrics {
+        if matches!(kind, "lyrics" | "ui") {
             return Err("lyrics readers are always local".into());
         }
         let request: network::Request = serde_json::from_value(request.clone())?;
         if !call.grants.contains(&request.domain) {
-            return Ok(json!({"message":"访问未获授权。可在基础版的插件页单独允许该域名。"}));
+            return Ok(json!({"message":"访问未获授权。可在设置的插件页单独允许该域名。"}));
         }
         match network::get(&request) {
-            Ok(text) => call.input["response"] = json!(text),
+            Ok(r) if r.status == 200 && (!provider || r.json) => {
+                call.input["response"] = json!(r.text)
+            }
+            Ok(r) if provider && matches!(r.status, 429 | 503) => {
+                return Ok(json!({"retry_after":r.retry_after.max(60)}));
+            }
+            Ok(r) if provider && r.status == 404 => return Ok(json!({"missing":true})),
+            Ok(_) => return Ok(json!({"message":"来源未返回有效数据"})),
             Err(_) => return Ok(json!({"message":"请求失败，请检查网络或系统 curl。"})),
         }
         reply = evaluate(&call.source, &call.input)?;
@@ -67,8 +76,16 @@ fn run(mut call: Invocation, lyrics: bool) -> Result<Value> {
         }
     }
     if lyrics {
-        let src = reply["lyric"].as_str().ok_or("missing lyric")?;
+        let Some(src) = reply["lyric"].as_str() else {
+            if provider {
+                return Ok(json!({"missing":true}));
+            }
+            return Err("missing lyric".into());
+        };
         let sheet = lyric_format::parse(src);
+        if provider && (sheet.plain || sheet.cues.is_empty() || !sheet.valid()) {
+            return Ok(json!({"missing":true}));
+        }
         let translation = reply["translation"].as_str().map(lyric_format::parse);
         return Ok(serde_json::to_value(Bundle { sheet, translation })?);
     }
@@ -79,13 +96,12 @@ fn run(mut call: Invocation, lyrics: bool) -> Result<Value> {
 }
 
 fn main() -> Result<()> {
-    let lyrics = match std::env::args().nth(1).as_deref() {
-        Some("lyrics") => true,
-        Some("run") => false,
-        _ => return Err("operation".into()),
-    };
+    let kind = std::env::args().nth(1).ok_or("missing operation")?;
+    if !matches!(kind.as_str(), "lyrics" | "run" | "ui" | "provider") {
+        return Err("operation".into());
+    }
     let call: Invocation = serde_json::from_reader(io::stdin().take(8 * 1024 * 1024))?;
-    let answer = run(call, lyrics)?;
+    let answer = run(call, &kind)?;
     serde_json::to_writer(io::stdout(), &answer)?;
     Ok(())
 }
@@ -114,11 +130,48 @@ mod tests {
             grants: vec!["other.example.com".into()],
         };
         assert!(
-            run(call(), false).unwrap()["message"]
+            run(call(), "run").unwrap()["message"]
                 .as_str()
                 .unwrap()
                 .contains("授权")
         );
-        assert!(run(call(), true).is_err());
+        assert!(run(call(), "lyrics").is_err());
     }
+}
+
+#[test]
+fn online_matching_is_explicit_strict_and_timed() {
+    let source = include_str!("../../../sdk/lrclib/main.js");
+    let song = json!({"artist":"歌手","title":"夜色 & Ω","album":"空","seconds":102.0});
+    let call = |response: Value| Invocation {
+        source: source.into(),
+        input: json!({"track":song,"response":response}),
+        grants: vec![],
+    };
+    let off = run(call(Value::Null), "provider").unwrap();
+    assert!(off["message"].as_str().unwrap().contains("授权"));
+    let script = call(Value::Null);
+    let r = evaluate(source, &script.input).unwrap();
+    assert!(r["request"]["path"].as_str().unwrap().contains("%26"));
+    for (artist, duration, text, ok) in [
+        ("歌手", 102, "[00:00.00]夜色", true),
+        ("歌手", 110, "[00:00.00]夜色", false),
+        ("其他人", 102, "[00:00.00]夜色", false),
+        ("歌手", 102, "无时间轴", false),
+    ] {
+        let response=json!({"trackName":"夜色 & Ω","artistName":artist,"duration":duration,"syncedLyrics":text}).to_string();
+        let item = run(call(json!(response)), "provider").unwrap();
+        assert_eq!(item.get("sheet").is_some(), ok);
+    }
+    assert!(
+        run(
+            Invocation {
+                source: "return {request:{domain:'example.org',path:'/'}}".into(),
+                input: json!({}),
+                grants: vec!["example.org".into()]
+            },
+            "ui"
+        )
+        .is_err()
+    );
 }

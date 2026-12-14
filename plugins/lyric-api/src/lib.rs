@@ -65,3 +65,11 @@ impl Sheet {
             })
     }
 }
+
+#[derive(Serialize, Deserialize, Clone, Default, Debug)]
+#[serde(default)]
+pub struct Lookup {
+    pub title: String,
+    pub artist: String,
+    pub directory: String,
+}

@@ -5,6 +5,7 @@ Give a cached library on the command line. Audio remains untouched.
 """
 
 import argparse
+import itertools
 import json
 import os
 import shutil
@@ -84,6 +85,134 @@ def seed(src, root, track, fixture, full_queue=False, duet=False, search=False):
     db.close()
 
 
+def timing(dst, length=3200):
+    report = dst / "draws.csv"
+    if not report.exists():
+        return
+    hz_file = dst / "refresh.csv"
+    hz = int(hz_file.read_text()) if hz_file.exists() else 0
+    print("window", (dst / "viewport.csv").read_text().replace(",", "x"), "Hz", hz)
+    rows = [
+        (int(t) / 1000, k, int(c) / 1000)
+        for t, k, c in (line.split(",") for line in report.read_text().splitlines())
+    ]
+    origin = next((t for t, k, c in rows if k == "begin"), 0)
+    bounds = [(t, k) for t, k, c in rows if k not in ("handler", "draw", "begin")]
+    if not bounds:
+        bounds = [(origin + 2600, "playing")]
+    for t, k in bounds:
+        # Match each Slint transition. Unrelated thumbnail arrivals after a page
+        # settles are not gaps in the animation. First frame time is kept separately.
+        span = {
+            "scroll": 1320,
+            "playing": length,
+            "songs": 280,
+            "albums": 280,
+            "songs2": 280,
+            "open": 420,
+            "return": 380,
+            "reopen": 420,
+            "back": 380,
+            "queue": 320,
+            "dismiss": 320,
+            "menu": 250,
+            "close_menu": 250,
+        }.get(k, 480)
+        frames = [
+            v for v, name, c in rows if name == "draw" and t <= v - c and v < t + span
+        ]
+        cost = next(
+            (c for v, name, c in rows if name == "handler" and t <= v < t + span), 0
+        )
+        gaps = sorted(b - a for a, b in itertools.pairwise(frames))
+        if gaps:
+            print(
+                f"{k:<12} input {cost:5.1f} first {frames[0] - t:5.1f} ms, {len(frames)} draws, {1000 * len(gaps) / sum(gaps):4.1f}/s, median {statistics.median(gaps):4.1f} p95 {gaps[int(len(gaps) * 0.95)]:4.1f} worst {gaps[-1]:4.1f} ms, >33.4 {sum(g > 33.4 for g in gaps)}"
+            )
+        else:
+            print(k, round(cost, 2), "ms, insufficient renderer callbacks")
+
+    if (dst / "layers.csv").is_file() and bounds[0][1] == "playing":
+        start = bounds[0][0]
+        layers = [
+            (int(t) / 1000, k, int(c) / 1000)
+            for t, k, c in (
+                line.split(",")
+                for line in (dst / "layers.csv").read_text().splitlines()
+            )
+            if start < int(t) / 1000 < start + length
+        ]
+        for label, match in [("background", {"flow"}), ("lyrics", {"rows", "karaoke"})]:
+            items = [(t, c) for t, k, c in layers if k in match]
+            if not items:
+                continue
+            lat = sorted(c for t, c in items)
+            gaps = sorted(b[0] - a[0] for a, b in itertools.pairwise(items))
+            print(
+                f"{label:<12} {len(items) * 1000 / length:5.1f}/s, latency median {statistics.median(lat):.2f} ms, p95 {lat[int(len(lat) * 0.95)]:.2f}, p95 gap {gaps[int(len(gaps) * 0.95)] if gaps else 0:.2f} ms"
+            )
+
+
+def composition(dst, span):
+    """Match desktop pixels to *issued* IDs, including 12-bit counter wraps.
+
+    The opening transition can briefly pass through a valid marker colour.
+    Lock on the first low, increasing sequence before measuring, and require
+    a complete time window rather than extrapolating short visible fragments.
+    """
+    origin = next(
+        int(t)
+        for t, k, c in (
+            x.split(",") for x in (dst / "draws.csv").read_text().splitlines()
+        )
+        if k == "begin"
+    )
+    issued = {
+        int(i): (int(t) - origin) / 1000
+        for t, i in (x.split(",") for x in (dst / "tiles.csv").read_text().splitlines())
+    }
+    raw = [
+        (float(t) * 1000, int(i), int(n))
+        for t, i, n in (
+            x.split(",") for x in (dst / "composed.csv").read_text().splitlines()
+        )
+    ]
+    sync = next(
+        (
+            p
+            for p in range(len(raw) - 3)
+            if raw[p][1] < 256
+            and all(0 < raw[j + 1][1] - raw[j][1] < 10 for j in range(p, p + 3))
+        ),
+        None,
+    )
+    if sync is None:
+        raise RuntimeError("No visible start sequence on the test window")
+    first, initial, _ = raw[sync]
+    reference = first - issued[initial]
+    observed = []
+    previous = -1
+    for present, code, count in raw[sync:]:
+        # Disambiguate identical codes one whole counter period apart.
+        # Retain all gaps, including skipped and coalesced frames.
+        options = [i for i in range(code, len(issued), 4096) if i > previous]
+        if not options:
+            continue
+        i = min(options, key=lambda k: abs(present - issued[k] - reference))
+        if abs(present - issued[i] - reference) > 750:
+            continue
+        previous = i
+        if 2600 <= issued[i] < 2600 + span:
+            observed.append((present, i, count))
+    if len(observed) < 30 or observed[-1][0] - observed[0][0] < span - 200:
+        raise RuntimeError("Test window was not visible for the entire sample")
+    gaps = sorted(b[0] - a[0] for a, b in itertools.pairwise(observed))
+    print(
+        f"composited   {1000 * len(observed) / span:5.1f}/s {len(observed)} unique frames over {span / 1000:g}s, median {statistics.median(gaps):.2f} p95 {gaps[int(len(gaps) * 0.95)]:.2f} worst {gaps[-1]:.2f} ms. Capture coalesced {sum(n > 1 for t, i, n in observed)} samples."
+    )
+    return observed
+
+
 def run():
     a = argparse.ArgumentParser()
     a.add_argument("source", nargs="?", default="out/profile/library.sqlite")
@@ -93,11 +222,52 @@ def run():
     a.add_argument(
         "--mode",
         default="capture",
-        choices=["capture", "film", "ink", "perf", "stress", "voices", "search"],
+        choices=[
+            "capture",
+            "film",
+            "ink",
+            "perf",
+            "stress",
+            "voices",
+            "search",
+            "smooth",
+            "flow",
+            "modes",
+        ],
     )
     a.add_argument("--dest", default="out/listen")
     a.add_argument("--stage", default=None)
+    a.add_argument(
+        "--fullscreen",
+        action="store_true",
+        help="Use actual fullscreen mode on the current display.",
+    )
+    a.add_argument(
+        "--desktop-meter",
+        type=Path,
+        help="Path to tools/desktop_meter.cpp built with MSVC. Use on Windows with --mode perf.",
+    )
+    a.add_argument(
+        "--long",
+        action="store_true",
+        help="Measure 12 seconds rather than 3.2 seconds of playback.",
+    )
+    a.add_argument(
+        "--gpu-preview",
+        action="store_true",
+        help="Capture the Slint OpenGL surface at 60 fps in Windows film mode.",
+    )
     arg = a.parse_args()
+    if arg.gpu_preview and (arg.mode != "film" or os.name != "nt"):
+        a.error("--gpu-preview requires Windows and --mode film")
+    if arg.long and arg.mode != "perf":
+        a.error("--long requires --mode perf")
+    span = 12000 if arg.long else 3200
+    extra = (span - 3200) / 1000
+    if arg.desktop_meter and (
+        os.name != "nt" or not arg.desktop_meter.is_file() or arg.mode != "perf"
+    ):
+        a.error("Use the compiled desktop meter on Windows with --mode perf.")
     w, h = arg.size.split("x")
     Path("out").mkdir(exist_ok=True)
     dst = Path(arg.dest)
@@ -105,7 +275,7 @@ def run():
     with tempfile.TemporaryDirectory(dir=Path("out").resolve()) as tmp:
         p = Path(tmp)
         catalog = provision(tmp, arg.stage)
-        exe = p / "Plugins/studio" / ("worker.exe" if os.name == "nt" else "worker")
+        exe = Path(catalog).parent / ("SideB.exe" if os.name == "nt" else "SideB")
         seed(
             arg.source,
             p,
@@ -123,6 +293,10 @@ def run():
                 SIDEB_CATALOG=catalog,
                 SIDEB_HOME=tmp,
                 SIDEB_PROBE=arg.mode,
+                **({"SIDEB_TEST_FULLSCREEN": "1"} if arg.fullscreen else {}),
+                **({"SIDEB_DESKTOP_METER": "1"} if arg.desktop_meter else {}),
+                **({"SIDEB_QA_LONG": "1"} if arg.long else {}),
+                **({"SIDEB_GPU_PREVIEW": "1"} if arg.gpu_preview else {}),
                 SIDEB_W=w,
                 SIDEB_H=h,
             ),
@@ -131,14 +305,33 @@ def run():
         )
         proc = psutil.Process(job.pid)
         samples = []
+        ready = None
+        trace = None
         try:
+            if arg.desktop_meter:
+                # Attach after sizing. Initial window placement may still be on another monitor.
+                while (
+                    not (p / "testing").is_file()
+                    and job.poll() is None
+                    and time.monotonic() - start < 8
+                ):
+                    time.sleep(0.01)
+                time.sleep(0.12)
+                with (p / "composed.csv").open("wb") as capture:
+                    trace = subprocess.Popen(
+                        [arg.desktop_meter, str(job.pid)],
+                        stdout=capture,
+                        creationflags=subprocess.CREATE_NO_WINDOW,
+                    )
             while job.poll() is None:
                 if time.monotonic() - start > 38:
                     raise TimeoutError()
                 try:
-                    c = proc.cpu_percent(interval=0.35) / psutil.cpu_count()
+                    if ready is None and (p / "testing").exists():
+                        ready = time.monotonic()
+                    c = proc.cpu_percent(interval=0.25) / psutil.cpu_count()
                     mem = proc.memory_full_info().uss / 1048576
-                    samples.append((time.monotonic() - start, c, mem))
+                    samples.append((time.monotonic() - (ready or start), c, mem))
                 except (psutil.NoSuchProcess, psutil.AccessDenied):
                     if job.poll() is not None:
                         break
@@ -155,6 +348,15 @@ def run():
             if job.poll() is None:
                 job.terminate()
                 job.wait()
+            if trace:
+                try:
+                    code = trace.wait(timeout=20)
+                    if code:
+                        print("No desktop sample, meter exit", code)
+                finally:
+                    if trace.poll() is None:
+                        trace.terminate()
+                        trace.wait()
         data = [
             tuple(map(int, x.split(",")))
             for x in (p / "frames.csv").read_text().splitlines()
@@ -162,10 +364,16 @@ def run():
         for path in p.iterdir():
             if path.suffix in (".csv", ".png", ".mp4"):
                 shutil.copy2(path, dst / path.name)
+        if arg.mode in {"smooth", "perf"}:
+            timing(dst, span)
+        if arg.desktop_meter:
+            composition(dst, span)
         if arg.mode == "perf":
-            peak = [s for s in samples if 2.3 < s[0] < 6.8]
-            before = [s for s in samples if 8.1 < s[0] < 9.45]
-            frames = [(a, c) for a, c in data if 1_500_000 < a < 6_000_000]
+            peak = [s for s in samples if 2.3 < s[0] < 6.8 + extra]
+            before = [s for s in samples if 8.54 + extra < s[0] < 9.35 + extra]
+            frames = [
+                (a, c) for a, c in data if 1_500_000 < a < 6_000_000 + extra * 1_000_000
+            ]
             assert len(frames) > 16 and peak and before
             print(
                 "playing mean % of machine / median USS MiB",
@@ -175,7 +383,7 @@ def run():
             print("paused mean %", round(statistics.mean(s[1] for s in before), 3))
             print(
                 "updates per second",
-                round(len(frames) / 4.5, 1),
+                round(len(frames) / (4.5 + extra), 1),
                 "view preparation median ms",
                 statistics.median(c for _, c in frames) / 1000,
             )

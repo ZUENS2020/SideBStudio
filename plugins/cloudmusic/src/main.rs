@@ -1,7 +1,7 @@
 //! Import a local NetEase lyric response supplied by the user. This adapter
 //! neither opens a running player nor handles cookies or account credentials.
 use lyric_api::Bundle;
-use lyric_format::{parse, sibling};
+use lyric_format::{locate::candidates, parse};
 use serde_json::Value;
 use std::{io::Read, path::Path};
 
@@ -47,9 +47,26 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let bundle = if let Some(manual) = args.next() {
         load(Path::new(&manual))
     } else {
-        ["netease.json", "cloudmusic.json", "ncm.json", "yrc.json"]
-            .iter()
-            .find_map(|s| load(&sibling(Path::new(&path), s)))
+        let info = serde_json::from_reader(std::io::stdin().take(65536)).unwrap_or_default();
+        candidates(
+            Path::new(&path),
+            &info,
+            &[
+                "netease.json",
+                "cloudmusic.json",
+                "ncm.json",
+                "yrc.json",
+                "json",
+            ],
+        )
+        .iter()
+        .filter_map(|file| load(file))
+        .max_by_key(|b| {
+            (
+                !b.sheet.plain,
+                b.sheet.cues.iter().any(|c| !c.words.is_empty()),
+            )
+        })
     };
     serde_json::to_writer(std::io::stdout(), &bundle.unwrap_or_default())?;
     Ok(())

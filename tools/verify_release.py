@@ -37,6 +37,23 @@ def clean(name):
     }
 
 
+def require_shipping_player(data):
+    """Fail packaging even if an instrumented EXE was copied in by mistake."""
+    for flag in (
+        "SIDEB_DESKTOP_METER",
+        "SIDEB_TEST_FULLSCREEN",
+        "SIDEB_QA_PHASE_US",
+        "SIDEB_QA_TIMER",
+        "SIDEB_QA_LONG",
+        "SIDEB_GPU_PREVIEW",
+        "--view-test",
+    ):
+        if any(flag.encode(enc) in data for enc in ("ascii", "utf-16-le")):
+            raise ValueError(
+                f"Refusing to release a diagnostic player ({flag}). Rebuild without view-tests."
+            )
+
+
 def core(archive):
     if archive.suffix == ".zip":
         with zipfile.ZipFile(archive) as z:
@@ -51,6 +68,9 @@ def core(archive):
     for name in files:
         clean(name)
         assert not name.endswith(".sbp") and "Plugins" not in PurePosixPath(name).parts
+    for key, data in files.items():
+        if key.endswith(("/SideB", "/SideB.exe")):
+            require_shipping_player(data)
     if "-macOS-" in archive.name:
         assert "SideB/Side B.app/Contents/MacOS/SideB" in files
         return set(
@@ -106,7 +126,7 @@ def verify(folder):
                     for rel, expected in payload.items():
                         clean(rel)
                         assert digest(package.read(rel)) == expected
-                    if m["kind"] in ("js-command", "js-lyrics"):
+                    if m["kind"] in ("js-command", "js-lyrics", "js-provider", "js-ui"):
                         assert set(payload) == {"main.js"}
                     elif m["kind"] == "sidecar":
                         assert not payload
@@ -114,7 +134,16 @@ def verify(folder):
                         assert m["platforms"] == [platform]
                         found.add(digest(raw))
         assert found == pins and len(ids) >= 10
-        assert "domain-example" not in ids
+        assert ids.isdisjoint({"domain-example", "studio", "qa-timed"})
+        assert {
+            "lyrics",
+            "translation",
+            "cloudmusic",
+            "ncm",
+            "javascript",
+            "track-inspector",
+            "lrclib",
+        } <= ids
         print(platform, len(ids), "plugins,", len(pins), "native pins OK")
         count += 1
     assert count > 0

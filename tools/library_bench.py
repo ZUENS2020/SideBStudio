@@ -1,7 +1,7 @@
 """Warm launch with cached real metadata, then a synthetic 100k-track set."""
 from test_profile import provision
 import os, pathlib, time, psutil, subprocess, tempfile, statistics
-exe=pathlib.Path("target/release/side-b-studio.exe").absolute()
+exe=pathlib.Path("target/release/side-b.exe").absolute()
 with tempfile.TemporaryDirectory() as home:
     catalog=provision(home)
     ready=pathlib.Path(home)/"ready"

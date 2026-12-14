@@ -14,7 +14,7 @@ from test_profile import provision
 
 
 def run(stage, home, catalog):
-    for marker in ("first", "loaded", "success"):
+    for marker in ("first", "loaded", "settled", "success"):
         (home / marker).unlink(missing_ok=True)
     exe = stage / ("SideB.exe" if os.name == "nt" else "SideB")
     env = dict(
@@ -40,11 +40,19 @@ def run(stage, home, catalog):
 
             first = wait("first")
             loaded = wait("loaded")
-            time.sleep(2.1)
+            settled = wait("settled")
+            time.sleep(0.6)
             mem = round(app.memory_full_info().uss / 1048576, 2)
             cpu = app.cpu_percent(interval=1)
             assert child.wait(timeout=6) == 0 and (home / "success").exists()
-            return [first, loaded, mem, cpu, int((home / "loaded").read_text())]
+            return [
+                first,
+                loaded,
+                settled,
+                mem,
+                cpu,
+                int((home / "loaded").read_text()),
+            ]
         finally:
             if child.poll() is None:
                 child.terminate()
@@ -60,9 +68,9 @@ def main():
     stage = args.stage.resolve()
     assert args.count > 0 and args.library.is_dir()
     print(
-        "first snapshot ms, index snapshot ms, idle USS MiB, idle % of one CPU, count"
+        "first snapshot ms, index snapshot ms, visible art ms, idle USS MiB, idle % of one CPU, count"
     )
-    for ids in ((), ("ncm",), ("studio", "ncm", "lyrics", "translation")):
+    for ids in ((), ("ncm",), ("ncm", "lyrics", "translation")):
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp)
             catalog = provision(tmp, stage, ids)
@@ -71,7 +79,7 @@ def main():
             )
             print(ids, "initial", run(stage, home, catalog), flush=True)
             rows = [run(stage, home, catalog) for _ in range(args.count)]
-            assert all(row[4] == rows[0][4] for row in rows)
+            assert all(row[5] == rows[0][5] for row in rows)
             print(
                 ids,
                 "warm median",

@@ -136,13 +136,13 @@ fn portable_associations_are_data_only() {
 fn disabled_or_missing_dependencies_are_not_active() {
     let mut f = Fixture::new();
     let mut m = f.manifest();
-    m.requires.push("frontend".into());
+    m.requires.push("lyrics".into());
     let p = f.pack(&m, true, &[(worker_name(), b"data")]);
     f.store.install(&p).unwrap();
     f.store.enable(&m.id, true).unwrap();
     assert!(f.store.list()[0].enabled && !f.store.list()[0].active());
     let mut front = f.manifest();
-    front.kind = "frontend".into();
+    front.kind = "lyrics".into();
     front.id = "ui".into();
     let p = f.pack(&front, true, &[(worker_name(), b"data")]);
     f.store.install(&p).unwrap();

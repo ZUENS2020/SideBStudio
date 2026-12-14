@@ -2,7 +2,7 @@
   "api": 1,
   "id": "converter",
   "name": "FFmpeg 转码",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "kind": "decoder",
   "description": "播放时转换为音频流，保留原文件。需要系统安装 FFmpeg 和 ffprobe。",
   "extensions": [

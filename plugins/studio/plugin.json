@@ -1,8 +1,0 @@
-{
-  "api": 1,
-  "id": "studio",
-  "name": "Studio",
-  "version": "0.5.0",
-  "kind": "frontend",
-  "description": "完整资料库、歌单、历史、均衡器与沉浸播放页。歌词来源可以另选。"
-}

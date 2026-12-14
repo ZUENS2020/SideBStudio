@@ -2,7 +2,7 @@
   "api": 1,
   "id": "ncm",
   "name": "NCM 音频",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "kind": "decoder",
   "description": "在独立进程读取本地 NCM 的曲目信息、封面与音频。",
   "extensions": [

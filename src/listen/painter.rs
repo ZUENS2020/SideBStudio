@@ -1,0 +1,501 @@
+//! Cache premultiplied textures per visible cue. At most a frame being
+//! composed and the next sample may coexist, including callbacks in transit.
+use super::*;
+use side_b::lyrics::Sheet;
+use slint::{Model, ModelRc, VecModel};
+use std::sync::{atomic::AtomicU64, mpsc};
+
+struct Sample {
+    update: Option<Sheet>,
+    rev: u64,
+    time: f32,
+    dt: f32,
+    scale: f32,
+    width: usize,
+    height: usize,
+    fs: f32,
+    still: bool,
+    playing: bool,
+    clear: bool,
+    bilingual: bool,
+    redraw: bool,
+    inputs: Vec<(String, f32)>,
+}
+#[derive(PartialEq)]
+pub(super) struct PaintKey {
+    top: i32,
+    height: usize,
+    width: usize,
+    edge: Option<usize>,
+    opacity: f32,
+    hover: f32,
+    light: f32,
+    blur: f32,
+    time: f32,
+}
+struct Tile {
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    data: SharedPixelBuffer<Rgba8Pixel>,
+}
+#[derive(Default)]
+struct Layers {
+    tiles: Option<Vec<Tile>>,
+    moving: bool,
+}
+fn publish(u: &Studio, tiles: Vec<Tile>) {
+    let model = u.get_verses();
+    let rows = tiles.into_iter().map(|t| crate::ui::VerseImage {
+        pic: Image::from_rgba8_premultiplied(t.data),
+        left: t.x,
+        top: t.y,
+        span: t.w,
+        extent: t.h,
+    });
+    if model.row_count() != rows.len() {
+        u.set_verses(ModelRc::new(VecModel::from(rows.collect::<Vec<_>>())));
+    } else {
+        for (i, row) in rows.enumerate() {
+            if model.row_data(i).as_ref() != Some(&row) {
+                model.set_row_data(i, row);
+            }
+        }
+    }
+}
+#[derive(Default)]
+pub(super) struct Pipe {
+    sender: Option<mpsc::Sender<Sample>>,
+    instance: u64,
+    revision: Option<u64>,
+    in_flight: usize,
+    busy: bool,
+    last: Option<Instant>,
+    pub(super) redraw: bool,
+    events: Vec<(String, f32)>,
+}
+impl Pipe {
+    pub(super) fn event(&mut self, k: &str, y: f32) {
+        if let Some((name, value)) = self.events.last_mut().filter(|(name, _)| name == k) {
+            if name == "move" {
+                *value = y;
+                return;
+            }
+            if name == "scroll" {
+                *value += y;
+                return;
+            }
+        }
+        if self.events.len() < 64 {
+            self.events.push((k.to_string(), y))
+        }
+    }
+    fn start(&mut self, u: &Studio) {
+        static GENERATION: AtomicU64 = AtomicU64::new(0);
+        let instance = GENERATION.fetch_add(1, Ordering::Relaxed) + 1;
+        let (tx, rx) = mpsc::channel::<Sample>();
+        let weak = u.as_weak();
+        std::thread::spawn(move || {
+            let mut painter = Reader::default();
+            let mut sheet = Sheet::default();
+            while let Ok(mut job) = rx.recv() {
+                if let Some(new) = job.update.take() {
+                    sheet = new;
+                    painter.hover = None;
+                    painter.hold = 0.;
+                }
+                let mut click = None;
+                for (k, y) in &job.inputs {
+                    if let Some(i) = painter.event(k, *y) {
+                        click = Some(i)
+                    }
+                }
+                painter.redraw |= job.redraw;
+                let mut out = Layers::default();
+                #[cfg(feature = "view-tests")]
+                let started = Instant::now();
+                let busy = painter.paint(&sheet, &job, &mut out);
+                let rev = job.rev;
+                if weak
+                    .upgrade_in_event_loop(move |u| {
+                        let valid = VIEW.with_borrow_mut(|v| {
+                            if v.reader.instance != instance {
+                                return false;
+                            }
+                            v.reader.in_flight -= 1;
+                            v.reader.busy = busy;
+                            true
+                        });
+                        if !valid || u.get_page() != 2 || !APP.with_borrow(|a| a.d.revision == rev)
+                        {
+                            return;
+                        }
+                        if let Some(tiles) = out.tiles {
+                            #[cfg(feature = "view-tests")]
+                            crate::validation::layer(
+                                if out.moving { "rows" } else { "karaoke" },
+                                started.elapsed(),
+                            );
+                            publish(&u, tiles);
+                        }
+                        if let Some(i) = click {
+                            crate::dispatch(&u, "verse", i as i32);
+                        }
+                        if busy && !u.get_playing() {
+                            request(&u)
+                        }
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        });
+        self.sender = Some(tx);
+        self.instance = instance;
+        self.revision = None;
+    }
+    pub(super) fn paint(&mut self, u: &Studio, d: &Deck, time: f32) -> bool {
+        if self.in_flight >= 2 {
+            return true;
+        }
+        if self.sender.is_none() {
+            self.start(u)
+        }
+        let factor = u.window().scale_factor();
+        let size = u.window().size();
+        let scale = factor.min(2200. / (size.height as f32 / factor).max(1.));
+        let update = if self.revision != Some(d.revision) {
+            self.revision = Some(d.revision);
+            self.events.clear();
+            Some(d.sheet.clone())
+        } else {
+            None
+        };
+        let now = Instant::now();
+        let dt = self
+            .last
+            .replace(now)
+            .map_or(0., |prev| (now - prev).as_secs_f32().min(0.12));
+        let sample = Sample {
+            update,
+            rev: d.revision,
+            dt,
+            time,
+            scale,
+            width: (u.get_column_width() * scale).round().max(160.) as usize,
+            height: (size.height as f32 / factor * scale).round().max(140.) as usize,
+            fs: (u.get_song_size() * scale * (1. + d.s.lyric_zoom as f32 * 0.08)).clamp(16., 124.),
+            still: u.get_still(),
+            clear: d.s.clear_lyrics,
+            playing: d.playing(),
+            bilingual: !d.s.hide_translation,
+            inputs: std::mem::take(&mut self.events),
+            redraw: std::mem::take(&mut self.redraw),
+        };
+        let motion =
+            self.busy || sample.redraw || !sample.inputs.is_empty() || sample.update.is_some();
+        if self.sender.as_ref().unwrap().send(sample).is_err() {
+            *self = Self::default();
+            return true;
+        }
+        self.in_flight += 1;
+        motion
+    }
+}
+
+impl Reader {
+    fn paint(&mut self, sheet: &Sheet, job: &Sample, out: &mut Layers) -> bool {
+        if sheet.cues.is_empty() {
+            return false;
+        }
+        let Sample {
+            time,
+            dt,
+            scale,
+            bilingual,
+            fs,
+            width,
+            height,
+            still,
+            ..
+        } = *job;
+        let pad = (fs * 0.34).round() as usize;
+        let reset = self.width != width
+            || self.height != height
+            || self.rev != job.rev
+            || self.bilingual != bilingual
+            || self.fs != fs;
+        if reset {
+            self.width = width;
+            self.height = height;
+            self.fs = fs;
+            self.rev = job.rev;
+            self.bilingual = bilingual;
+            self.scale = scale;
+            self.cache.clear();
+            self.plates.clear();
+            self.layout = self.fonts.get_or_insert_with(Typesetter::new).measure(
+                &sheet.cues,
+                (width - 2 * pad) as f32,
+                fs,
+                bilingual,
+            );
+            self.motion = vec![RowMotion::default(); self.layout.len()];
+            self.hold = 0.;
+            self.last = None;
+        }
+        let active = sheet.active(time);
+        let anchor = height as f32 * 0.38;
+        let snap = reset
+            || still
+            || self
+                .last
+                .is_none_or(|j| j.abs_diff(active) > 5 && self.hold <= 0.);
+        if self.last != Some(active) {
+            self.redraw = true;
+        }
+        self.last = Some(active);
+        if self.hold > 0. && !sheet.plain {
+            self.hold = (self.hold - dt).max(0.);
+        }
+        let reading = self.hold > 0. || self.hover.is_some() || sheet.plain || job.clear;
+        let mut dirty = reset || self.redraw;
+        self.redraw = false;
+        let focusing = fade(&mut self.clarity, reading, dt, snap);
+        dirty |= focusing;
+        // Keep concurrently sung voices lit, including a shorter backing part
+        // that ends before the lead. Prefer the centre of the audible group.
+        let singing =
+            |i: usize| !sheet.plain && sheet.cues[i].start <= time && time < sheet.cues[i].end;
+        let voices = active.saturating_sub(5)..=active;
+        let first_voice = voices.clone().find(|&i| singing(i)).unwrap_or(active);
+        let last_voice = voices.clone().rfind(|&i| singing(i)).unwrap_or(active);
+        let open_gap = if sheet.cues[active].dots && self.hold <= 0. {
+            fs * if active == 0 { 1.27 } else { 0.73 }
+        } else {
+            0.
+        };
+        let at = if self.hold > 0. {
+            self.manual
+        } else {
+            let first = self.layout[first_voice];
+            let last = self.layout[last_voice];
+            (first.center - first.height / 2. + last.center + last.height / 2.) / 2.
+        };
+        let mut animating = focusing;
+        let mut visible = vec![];
+        let mut hits = vec![];
+        for (i, (&m, row)) in self.layout.iter().zip(&mut self.motion).enumerate() {
+            let dist = i as i32 - active as i32;
+            let target = m.center - at + anchor + dist.signum() as f32 * open_gap;
+            let reach = m.height / 2. + fs;
+            if (row.y + reach < 0. && target + reach < 0.)
+                || (row.y - reach > height as f32 && target - reach > height as f32)
+            {
+                row.y = target;
+                row.v = 0.;
+                row.light = 0.;
+                row.hover = 0.;
+                continue;
+            }
+            let old = row.y;
+            if snap {
+                row.y = target;
+                row.v = 0.
+            } else {
+                let hz = if self.hold > 0. {
+                    23.
+                } else {
+                    17.8 / (1. + 0.105 * dist.clamp(-1, 5) as f32)
+                };
+                row.slide(target, hz, dt);
+            }
+            let hover = !sheet.cues[i].dots
+                && self
+                    .hover
+                    .is_some_and(|y| (y - row.y).abs() < m.height / 2. + fs * 0.35);
+            let bright = voices.contains(&i) && singing(i);
+            let changing =
+                fade(&mut row.light, bright, dt, snap) | fade(&mut row.hover, hover, dt, snap);
+            dirty |= changing || old.round() != row.y.round();
+            animating |= changing || row.y != target;
+            if row.y + reach >= 0. && row.y - reach <= height as f32 {
+                visible.push(i);
+                if row.hover > 0. && !bright {
+                    hits.push(i);
+                }
+            }
+        }
+        let dynamic = job.playing
+            && voices
+                .clone()
+                .any(|i| singing(i) && (sheet.cues[i].dots || !sheet.cues[i].words.is_empty()));
+        if !dirty && !dynamic {
+            return animating || self.hold > 0. && !sheet.plain;
+        }
+        if self.cache.len() > visible.len() + 7 {
+            let lo = visible.first().copied().unwrap_or(0).saturating_sub(2);
+            let hi = visible.last().copied().unwrap_or(0) + 3;
+            self.cache.retain(|i, _| (*i >= lo) && (*i <= hi));
+            self.plates.retain(|i, _| (*i >= lo) && (*i <= hi));
+        }
+        // Keep each line as a tight texture. The GPU positions static lines
+        // while the CPU only changes glyph coverage or edge fade when needed.
+        let mut layers = Vec::with_capacity(visible.len() + 1);
+        for i in visible {
+            let c = &sheet.cues[i];
+            let row = self.motion[i];
+            let m = self.layout[i];
+            if c.dots && i != active && row.light < 0.01 {
+                continue;
+            }
+            let hover = if hits.contains(&i) { row.hover } else { 0. };
+            let top = (row.y - m.height / 2.).round() as i32;
+            let low = (top - pad as i32).max(0) as usize;
+            let high = (top + m.height.ceil() as i32 + pad as i32).max(0) as usize;
+            let high = high.min(height);
+            if low >= high {
+                continue;
+            }
+            let glyphs = if c.dots {
+                None
+            } else {
+                Some(
+                    self.cache
+                        .entry(i)
+                        .or_insert_with(|| self.fonts.as_mut().unwrap().ink(c, m, width, pad, fs)),
+                )
+            };
+            let cols = if hover > 0. {
+                width
+            } else {
+                glyphs
+                    .as_ref()
+                    .map_or((2.0 * fs).ceil() as usize, |g| g.extent)
+                    .clamp(1, width)
+            };
+            let dim = 0.23 + 0.23 * self.clarity;
+            let opacity = (dim + (1. - dim) * row.light) * if c.backing { 0.85 } else { 1. };
+            let blur = (1. - row.light)
+                * (1. - self.clarity)
+                * (0.70 + 0.28 * i.abs_diff(active) as f32).min(2.);
+            let time_sensitive = c.dots || (!c.words.is_empty() && row.light > 0.001);
+            let key = PaintKey {
+                top: top - low as i32,
+                height: high - low,
+                width: cols,
+                edge: if low.min(height - high) as f32 >= height as f32 * 0.173 {
+                    None
+                } else {
+                    Some(low)
+                },
+                light: row.light,
+                opacity,
+                blur: if singing(i) { 0. } else { blur },
+                time: if time_sensitive { time } else { 0. },
+                hover,
+            };
+            if !self.plates.get(&i).is_some_and(|p| p.0 == key) {
+                let mut pixels =
+                    SharedPixelBuffer::<Rgba8Pixel>::new(cols as u32, (high - low) as u32);
+                let mut canvas = Canvas {
+                    pixels: pixels.make_mut_slice(),
+                    width: cols,
+                    height: high - low,
+                    fs,
+                    origin: low,
+                    viewport: height,
+                };
+                if hover > 0. {
+                    canvas.round(
+                        width as f32 / 2.,
+                        row.y - low as f32,
+                        width as f32,
+                        m.height + fs * 0.55,
+                        fs * 0.32,
+                        0.10 * hover,
+                    );
+                }
+                if let Some(ink) = glyphs {
+                    ink.draw(
+                        &mut canvas,
+                        Style {
+                            top: key.top as f32,
+                            light: key.light,
+                            blur: key.blur,
+                            opacity: key.opacity,
+                            time,
+                        },
+                    );
+                } else {
+                    let progress = ((time - c.start) / (c.end - c.start).max(0.1)).clamp(0., 1.);
+                    let pulse = if still {
+                        1.
+                    } else {
+                        1. - 0.12 * (time * 3.3).cos()
+                    };
+                    for j in 0..3 {
+                        let p = (progress * 3. - j as f32).clamp(0., 1.);
+                        let size = fs * (0.26 + 0.046 * p) * pulse;
+                        canvas.round(
+                            pad as f32 + fs * (0.13 + j as f32 * 0.46),
+                            row.y - low as f32,
+                            size,
+                            size,
+                            size / 2.,
+                            (0.19 + p * 0.8) * row.light,
+                        )
+                    }
+                }
+                self.plates.insert(i, (key, pixels));
+            }
+            let data = self.plates[&i].1.clone();
+            layers.push(Tile {
+                x: 0.,
+                y: low as f32 / height as f32,
+                w: cols as f32 / width as f32,
+                h: (high - low) as f32 / height as f32,
+                data,
+            });
+        }
+        if self.hold > 0.
+            && let Some(last) = self.layout.last()
+        {
+            let track_h = height as f32 * 0.82;
+            let thumb_h = (track_h * track_h / (last.center + track_h)).max(32.);
+            let cols = (scale * 5.).ceil().max(4.) as usize;
+            let mut data = SharedPixelBuffer::<Rgba8Pixel>::new(cols as u32, height as u32);
+            let mut canvas = Canvas {
+                pixels: data.make_mut_slice(),
+                width: cols,
+                height,
+                fs,
+                origin: 0,
+                viewport: height,
+            };
+            canvas.round(
+                cols as f32 - 2. * scale,
+                height as f32 * 0.09
+                    + thumb_h / 2.
+                    + (track_h - thumb_h) * (self.manual / last.center.max(1.)),
+                3. * scale,
+                thumb_h,
+                1.5 * scale,
+                self.hold.min(0.32),
+            );
+            let w = cols as f32 / width as f32;
+            layers.push(Tile {
+                x: 1. - w,
+                y: 0.,
+                w,
+                h: 1.,
+                data,
+            })
+        }
+        out.moving = animating;
+        out.tiles = Some(layers);
+        animating || dynamic || self.hold > 0. && !sheet.plain
+    }
+}

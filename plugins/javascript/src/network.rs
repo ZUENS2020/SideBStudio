@@ -53,7 +53,51 @@ fn valid(req: &Request) -> bool {
             .bytes()
             .all(|c| c.is_ascii_graphic() && !b"\\#\"".contains(&c))
 }
-pub fn get(req: &Request) -> Result<String> {
+pub struct Response {
+    pub status: u16,
+    pub json: bool,
+    pub retry_after: u64,
+    pub text: String,
+}
+fn response(buf: Vec<u8>) -> Result<Response> {
+    let n = buf
+        .windows(4)
+        .position(|s| s == b"\r\n\r\n")
+        .ok_or("headers missing")?;
+    if n > 65536 || buf.len() - n - 4 > 1048576 {
+        return Err("response too large".into());
+    }
+    let headers = std::str::from_utf8(&buf[..n])?;
+    let mut lines = headers.lines();
+    let status: u16 = lines
+        .next()
+        .and_then(|line| line.split_whitespace().nth(1))
+        .ok_or("bad HTTP status")?
+        .parse()?;
+    let mut json = false;
+    let mut retry_after = 0u64;
+    for (key, val) in lines.filter_map(|line| line.split_once(':')) {
+        if key.eq_ignore_ascii_case("content-type") {
+            let mime = val
+                .split(';')
+                .next()
+                .unwrap_or_default()
+                .trim()
+                .to_ascii_lowercase();
+            json = mime == "application/json" || mime.ends_with("+json");
+        }
+        if key.eq_ignore_ascii_case("retry-after") {
+            retry_after = val.trim().parse().unwrap_or(3600);
+        }
+    }
+    Ok(Response {
+        status,
+        json,
+        retry_after,
+        text: std::str::from_utf8(&buf[n + 4..])?.to_owned(),
+    })
+}
+pub fn get(req: &Request) -> Result<Response> {
     if !valid(req) {
         return Err("invalid domain or path".into());
     }
@@ -76,14 +120,20 @@ pub fn get(req: &Request) -> Result<String> {
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x08000000);
     }
-    const LIMIT: usize = 1024 * 1024;
+    const LIMIT: usize = 1024 * 1024 + 65536 + 4;
     let pin = format!("{host}:443:{ip}");
     let url = format!("https://{host}{}", req.path);
     let mut p = cmd
         .args([
             "--disable",
             "--silent",
-            "--fail",
+            "--include",
+            "--user-agent",
+            concat!(
+                "SideB/",
+                env!("CARGO_PKG_VERSION"),
+                " (desktop; optional lyrics provider)"
+            ),
             "--globoff",
             "--ipv4",
             "--noproxy",
@@ -100,8 +150,6 @@ pub fn get(req: &Request) -> Result<String> {
             "6",
             "--max-filesize",
             "1048576",
-            "--write-out",
-            "%{http_code}",
             "--url",
             &url,
         ])
@@ -120,11 +168,10 @@ pub fn get(req: &Request) -> Result<String> {
         let _ = p.kill();
     }
     let status = p.wait()?;
-    if !status.success() || result.is_err() || buf.len() > LIMIT + 3 || !buf.ends_with(b"200") {
+    if !status.success() || result.is_err() || buf.len() > LIMIT {
         return Err("network request rejected".into());
     }
-    buf.truncate(buf.len() - 3);
-    Ok(String::from_utf8(buf)?)
+    response(buf)
 }
 #[test]
 fn local_addresses_and_alternative_authorities_are_rejected() {
@@ -153,4 +200,17 @@ fn local_addresses_and_alternative_authorities_are_rejected() {
             path: path.into()
         }));
     }
+}
+
+#[test]
+fn respects_http_status_and_retry_hint() {
+    let r = response(
+        b"HTTP/2 429\r\ncontent-type: application/json; charset=utf-8\r\nRetry-After: 89\r\n\r\n{}"
+            .to_vec(),
+    )
+    .unwrap();
+    assert_eq!((r.status, r.json, r.retry_after), (429, true, 89));
+    let r = response(b"HTTP/1.1 302 Found\r\nLocation: /stop\r\n\r\n".to_vec()).unwrap();
+    assert_eq!(r.status, 302);
+    assert!(!r.json);
 }

@@ -4,14 +4,14 @@ members = ["engine", "plugins/*"]
 default-members = ["."]
 
 [workspace.package]
-version = "0.5.0"
+version = "0.6.0"
 edition = "2024"
 
 [workspace.dependencies]
 sideb-engine = { path = "engine" }
 lyric-api = { path = "plugins/lyric-api" }
 lyric-format = { path = "plugins/lyric-format" }
-slint = { version="=1.19.1", default-features=false, features=["std","backend-winit","renderer-software","compat-1-2"] }
+slint = { version="=1.19.1", default-features=false, features=["std","backend-winit","renderer-software","unstable-winit-030","compat-1-2"] }
 rfd = { version = "0.15.4", default-features = false, features = ["xdg-portal", "async-std"] }
 rodio = { version = "=0.22.2", default-features = false, features=["playback"] }
 serde = { version = "1", features = ["derive"] }
@@ -28,16 +28,66 @@ default-run = "side-b"
 
 [dependencies]
 sideb-engine.workspace = true
-rodio.workspace = true
+lyric-api.workspace = true
+lofty.workspace = true
 rfd.workspace = true
 slint.workspace = true
+rodio.workspace = true
+image.workspace = true
 notify.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-image.workspace = true
+parley = "0.12.0"
+swash = "0.2.10"
+gpui = { version="=0.2.2", optional=true }
+rand = "0.9"
+sha2="0.10"
+
+[target.'cfg(not(target_os="macos"))'.dependencies]
+rusqlite = { version="0.37", features=["bundled"] }
+
+[target.'cfg(target_os="macos")'.dependencies]
+rusqlite = "0.37"
+slint = { workspace=true, features=["renderer-skia"] }
+
+[target.'cfg(not(any(windows,target_os="macos")))'.dependencies]
+slint = { workspace=true, features=["renderer-femtovg"] }
+
+[target.'cfg(windows)'.dependencies]
+glow = { version="=0.18.0", optional=true }
+slint={workspace=true,features=["renderer-skia-opengl"]}
+windows = {version="0.62.2", features=["Win32_Graphics_Dxgi","Win32_Graphics_Dxgi_Common","Win32_Graphics_Gdi"]}
+tray-icon = "0.21"
+global-hotkey = "0.7"
+vst3-host = { version="=0.12.0",default-features=false,optional=true }
+
+[dev-dependencies]
+lyric-format.workspace = true
 
 [features]
-view-tests = []
+view-tests = ["dep:glow"]
+
+
+[lib]
+name = "side_b"
+
+[[bin]]
+name = "side-b"
+path = "src/main.rs"
+
+[[bin]]
+name="gpui-player"
+path="src/bin/gpui-player.rs"
+required-features=["gpui"]
+
+[[bin]]
+name="side-b-fx"
+path="src/bin/side-b-fx.rs"
+required-features=["vst3-host"]
+
+[target.'cfg(windows)'.build-dependencies]
+embed-resource = "=3.0.12"
+resvg = { version = "=0.49.0", default-features = false }
 
 [profile.release]
 strip = true
@@ -45,7 +95,3 @@ opt-level = 2
 
 [profile.dev]
 debug = 0
-
-[target.'cfg(windows)'.build-dependencies]
-embed-resource = "=3.0.12"
-resvg = { version = "=0.49.0", default-features = false }

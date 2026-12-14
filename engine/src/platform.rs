@@ -1,4 +1,4 @@
-//! Platform policies shared by the player and optional frontends.
+//! Platform policies shared by the player and optional workers.
 use serde::{Deserialize, Serialize};
 use std::{
     env, fs, io,
@@ -73,8 +73,7 @@ pub fn save_json(path: &Path, data: &impl Serialize) -> io::Result<()> {
     result
 }
 
-/// Only the portable player state crosses a frontend boundary. Each UI keeps
-/// its own caches, playlists and preferences. Restart never resumes by itself.
+/// Legacy 0.5 folder settings. Used to import a pre-library profile once.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Playback {
