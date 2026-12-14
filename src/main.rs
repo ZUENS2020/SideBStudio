@@ -1,872 +1,587 @@
-#![windows_subsystem = "windows"]
-mod glass;
-mod library_ui;
-mod listen;
+#![cfg_attr(windows, windows_subsystem = "windows")]
+mod player;
+mod rows;
 mod ui;
 #[cfg(feature = "view-tests")]
-#[path = "../tools/validation.rs"]
 mod validation;
-use side_b::scripts;
-use side_b::{deck::*, media};
-use slint::{ComponentHandle, Model, ModelRc, SharedPixelBuffer, Timer, TimerMode, VecModel};
-use std::{cell::RefCell, sync::atomic::Ordering, time::Duration};
-use ui::*;
+
+use notify::{RecommendedWatcher, RecursiveMode, Watcher};
+use player::Player;
+use sideb_engine::{
+    media::{self, Result},
+    platform::{self, Playback, home},
+    plugins::{self, Store},
+};
+use slint::{Color, ComponentHandle, ModelRc, Timer, TimerMode, VecModel};
+use std::{
+    cell::RefCell,
+    fs,
+    path::{Path, PathBuf},
+    process::Child,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::Duration,
+};
+use ui::{Addon, Player as Window};
+
 struct App {
-    d: Deck,
-    shelf: library_ui::Shelf,
-    scanning: bool,
-    watch: Option<notify::RecommendedWatcher>,
-    mini_from: i32,
-    previous: slint::LogicalSize,
+    player: Player,
+    watcher: Option<RecommendedWatcher>,
+    generation: Arc<AtomicU64>,
+    child: Option<Child>,
+    resume: bool,
+    art_path: String,
+    toast: u64,
 }
-thread_local! {static APP:RefCell<App>=RefCell::new(App{d:Deck::new(),shelf:Default::default(),scanning:false,watch:None,mini_from:12,previous:slint::LogicalSize::new(1120.,690.)});}
-fn progress(u: &Studio, d: &Deck) {
-    let end = d
-        .current()
-        .or(d.preview())
-        .map(|i| d.tracks[i].seconds)
-        .unwrap_or(0.);
-    listen::time_labels(u, d, d.playback_time(), end);
-}
-fn sync(u: &Studio, a: &mut App) {
-    if u.get_panel() {
-        let jump = u.get_cursor() != a.d.s.cursor as i32
-            || u.get_queue_count() != a.d.s.queue.len() as i32;
-        library_ui::queue(u, a, jump);
-    }
-    let d = &a.d;
-    u.set_group(d.kind.as_str().into());
-    u.set_count(
-        format!(
-            "{:03}  /  {:03}",
-            if d.view.is_empty() { 0 } else { d.focus + 1 },
-            d.view.len()
-        )
-        .into(),
-    );
-    u.set_lists(ModelRc::new(VecModel::from(
-        LISTS
-            .iter()
-            .copied()
-            .chain(d.s.lists.keys().filter(|k| *k != FAV).map(String::as_str))
-            .chain(d.s.rules.keys().map(String::as_str))
-            .map(slint::SharedString::from)
-            .collect::<Vec<_>>(),
-    )));
-    u.set_eq(ModelRc::new(VecModel::from(d.s.eq.to_vec())));
-    u.set_chosen(d.effect.as_deref().unwrap_or("").into());
-    u.set_status(
-        if a.scanning {
-            "扫描本地音乐…"
-        } else {
-            &d.error
+impl App {
+    fn new() -> Self {
+        Self {
+            player: Player::new(),
+            watcher: None,
+            generation: Default::default(),
+            child: None,
+            resume: false,
+            art_path: String::new(),
+            toast: 0,
         }
-        .into(),
-    );
-    u.set_device(d.s.device.as_str().into());
-    u.set_speed(format!("{:.2} ×", d.speed()).into());
-    u.set_delay(format!("{} ms", d.s.lyric_offset).into());
-    u.set_mode(["列表循环", "单曲循环", "随机播放"][d.s.mode].into());
-    u.set_volume(d.s.volume);
-    let view = d.preview().map(|i| &d.tracks[i]);
-    let actual = d.current().or(d.preview()).map(|i| &d.tracks[i]);
-    u.set_actual(
-        actual
-            .map(|t| t.title.as_str())
-            .unwrap_or("未在播放")
-            .into(),
-    );
-    u.set_actual_sub(actual.map(label).unwrap_or_default().into());
-    u.set_current(view.map(|t| t.title.as_str()).unwrap_or("SIDE B").into());
-    u.set_artist(view.map(label).unwrap_or_default().into());
-    u.set_favorite(
-        d.s.lists
-            .get(FAV)
-            .is_some_and(|l| d.preview().is_some_and(|i| l.contains(&i))),
-    );
-    progress(u, d);
-    library_ui::rebuild(u, a);
-    listen::sync(u, &mut a.d);
-}
-fn watch(u: &Studio, a: &mut App) {
-    use notify::{RecursiveMode, Watcher};
-    let weak = u.as_weak();
-    let timer = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
-    if let Ok(mut watcher) =
-        notify::recommended_watcher(move |ev: notify::Result<notify::Event>| {
-            let Ok(event) = ev else { return };
-            if event.kind.is_access() {
-                return;
-            }
-            if event
-                .paths
-                .iter()
-                .any(|p| p.file_name().is_some_and(|n| n == "activate"))
+    }
+    fn notice(&mut self, u: &Window, msg: impl ToString) {
+        self.toast = self.toast.wrapping_add(1);
+        let id = self.toast;
+        u.set_status(msg.to_string().into());
+        let w = u.as_weak();
+        Timer::single_shot(Duration::from_secs(5), move || {
+            if let Some(u) = w.upgrade()
+                && APP.with_borrow(|a| a.toast == id)
             {
-                let _ = weak.upgrade_in_event_loop(|u| dispatch(&u, "open", 0));
-                return;
+                u.set_status("".into())
             }
-            if !event.paths.iter().any(|p| {
-                p.extension().is_some_and(|x| {
-                    matches!(
-                        x.to_string_lossy().to_lowercase().as_str(),
-                        "mp3"
-                            | "flac"
-                            | "ncm"
-                            | "wav"
-                            | "ogg"
-                            | "m4a"
-                            | "opus"
-                            | "aac"
-                            | "wma"
-                            | "wv"
-                            | "aiff"
-                            | "ape"
-                            | "lrc"
-                            | "yrc"
-                            | "ttml"
-                    )
-                })
-            }) {
-                return;
-            }
-            let latest = timer.clone();
-            let id = timer.fetch_add(1, Ordering::Relaxed) + 1;
-            let _ = weak.upgrade_in_event_loop(move |u| {
-                Timer::single_shot(Duration::from_millis(900), move || {
-                    if latest.load(Ordering::Relaxed) == id {
-                        APP.with_borrow_mut(|a| rescan(&u, a))
-                    }
-                });
-            });
-        })
-    {
-        let _ = watcher.watch(&home(), RecursiveMode::NonRecursive);
-        for p in &a.d.s.roots {
-            let _ = watcher.watch(p.as_ref(), RecursiveMode::Recursive);
-        }
-        a.watch = Some(watcher)
-    }
-}
-fn rescan(u: &Studio, a: &mut App) {
-    if a.scanning {
-        return;
-    }
-    a.scanning = true;
-    let w = u.as_weak();
-    let roots = a.d.s.roots.clone();
-    let old = a.d.tracks.clone();
-    std::thread::spawn(move || {
-        let data = scan(roots, old);
-        let _ = w.upgrade_in_event_loop(move |u| {
-            APP.with_borrow_mut(|a| {
-                a.scanning = false;
-                a.d.install(data);
-                let id = a.d.current().or(a.d.preview());
-                if u.get_page() == 2 {
-                    a.d.load_sheet(id)
-                } else {
-                    a.d.lyric_id = None;
-                }
-                if u.get_page() == 11 || (u.get_page() == 2 && a.shelf.listening_from == 11) {
-                    a.d.view = a.shelf.detail_ids.clone();
-                }
-                sync(&u, a);
-            })
         });
-    });
-}
-fn folder(u: &Studio, mode: String, for_track: Option<String>) {
-    let w = u.as_weak();
-    std::thread::spawn(move || {
-        use std::os::windows::process::CommandExt;
-        let picker = match mode.as_str() {
-            "attach" => {
-                "$d=New-Object Windows.Forms.OpenFileDialog; $d.Title='选择本地歌词'; $d.Filter='本地歌词|*.lrc;*.ttml;*.yrc;*.txt'; $prop='FileName'"
-            }
-            "import" => {
-                "$d=New-Object Windows.Forms.OpenFileDialog; $d.Filter='Playlists|*.m3u;*.m3u8;*.pls'; $prop='FileName'"
-            }
-            "export" => {
-                "$d=New-Object Windows.Forms.SaveFileDialog; $d.Filter='M3U8|*.m3u8'; $prop='FileName'"
-            }
-            _ => "$d=New-Object Windows.Forms.FolderBrowserDialog; $prop='SelectedPath'",
-        };
-        let script = format!(
-            r#"Add-Type -AssemblyName System.Windows.Forms; [Console]::OutputEncoding=[Text.Encoding]::UTF8; {picker}; if($d.ShowDialog() -eq 'OK'){{[Console]::Write($d.$prop)}}"#
+    }
+    fn save(&mut self, u: &Window) {
+        if let Err(e) = self.player.save() {
+            self.notice(u, format!("无法保存播放进度 · {e}"));
+        }
+    }
+    fn progress(&self, u: &Window) {
+        let p = &self.player;
+        let end = p.track().map(|t| t.seconds).unwrap_or_default();
+        u.set_elapsed(player::time(p.state.seconds).into());
+        u.set_end(player::time(end).into());
+        u.set_pos(if end > 0. {
+            (p.state.seconds / end).clamp(0., 1.)
+        } else {
+            0.
+        });
+        u.set_playing(p.state.playing);
+        u.set_gain(p.state.volume);
+    }
+    fn display(&mut self, u: &Window) {
+        self.progress(u);
+        let p = &self.player;
+        u.set_current(p.index.map_or(-1, |i| i as i32));
+        let t = p.track();
+        u.set_title_text(t.map_or("尚未选择歌曲", |t| t.title.as_str()).into());
+        u.set_artist(
+            t.map(|t| match (t.artist.is_empty(), t.album.is_empty()) {
+                (true, true) => "未知艺人".to_owned(),
+                (true, false) => t.album.clone(),
+                (false, true) => t.artist.clone(),
+                _ if t.album == t.title => t.artist.clone(),
+                _ => format!("{}  ·  {}", t.artist, t.album),
+            })
+            .unwrap_or_default()
+            .into(),
         );
-        let result = std::process::Command::new("powershell.exe")
-            .creation_flags(0x08000000)
-            .args(["-NoProfile", "-STA", "-Command", &script])
-            .output();
-        let file = match result {
-            Ok(result) if result.status.success() => {
-                String::from_utf8_lossy(&result.stdout).trim().to_owned()
-            }
-            _ => {
-                let _ = w.upgrade_in_event_loop(|u| u.set_status("文件选择窗口未能打开".into()));
-                return;
-            }
-        };
-        if file.is_empty() {
+        let path = p.state.track.clone();
+        if path == self.art_path && !path.is_empty() {
             return;
         }
-        let valid = mode != "attach" || side_b::lyrics::file(file.as_ref()).is_some();
+        self.art_path = path.clone();
+        u.set_cover(slint::Image::default());
+        u.set_wash(Color::from_rgb_u8(244, 239, 244));
+        if path.is_empty() {
+            return;
+        }
+        let w = u.as_weak();
+        std::thread::spawn(move || {
+            let Some(art) = media::cover(&path) else {
+                return;
+            };
+            let avg = image::imageops::thumbnail(&art, 1, 1);
+            let c = avg
+                .get_pixel(0, 0)
+                .0
+                .map(|x| (x as f32 * 0.18 + 206.).round() as u8);
+            let buffer = slint::SharedPixelBuffer::<slint::Rgb8Pixel>::clone_from_slice(
+                art.as_raw(),
+                art.width(),
+                art.height(),
+            );
+            let _ = w.upgrade_in_event_loop(move |u| {
+                if APP.with_borrow(|a| a.art_path == path) {
+                    u.set_cover(slint::Image::from_rgb8(buffer));
+                    u.set_wash(Color::from_rgb_u8(c[0], c[1], c[2]));
+                }
+            });
+        });
+    }
+    fn rows(&self, u: &Window) {
+        let p = &self.player;
+        let path = Path::new(&p.state.root);
+        let name = path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or(&p.state.root);
+        u.set_folder(name.into());
+        u.set_count(p.tracks.len() as i32);
+        u.set_songs(ModelRc::new(rows::Rows::new(
+            p.tracks.clone(),
+            u.get_query().as_str(),
+        )));
+    }
+    fn changed(&mut self, u: &Window, root: String) {
+        self.player.change_root(root);
+        u.set_query("".into());
+        self.resume = false;
+        self.save(u);
+        self.rows(u);
+        self.display(u);
+        self.watch(u);
+        self.scan(u, false);
+    }
+    fn scan(&mut self, u: &Window, reset: bool) {
+        let id = self.generation.fetch_add(1, Ordering::Relaxed) + 1;
+        let generation = self.generation.clone();
+        let root = self.player.state.root.clone();
+        if root.is_empty() {
+            u.set_scanning(false);
+            return;
+        }
+        if !Path::new(&root).is_dir() {
+            u.set_scanning(false);
+            self.notice(u, "音乐文件夹不可用，请重新选择或连接磁盘");
+            return;
+        }
+        let old = if reset {
+            Arc::new(vec![])
+        } else {
+            self.player.cache()
+        };
+        u.set_scanning(true);
+        let w = u.as_weak();
+        std::thread::spawn(move || {
+            let Some(index) = player::index(&root, &old, &generation, id) else {
+                return;
+            };
+            let _ = w.upgrade_in_event_loop(move |u| {
+                APP.with_borrow_mut(|a| {
+                    if generation.load(Ordering::Relaxed) != id {
+                        return;
+                    }
+                    u.set_scanning(false);
+                    let same = a.player.state.track.clone();
+                    a.player.install(index);
+                    if a.resume
+                        && a.player.state.track == same
+                        && !same.is_empty()
+                        && let Err(e) = a.player.toggle()
+                    {
+                        a.notice(&u, e);
+                    }
+                    a.resume = false;
+                    a.rows(&u);
+                    a.display(&u);
+                    a.save(&u);
+                })
+            });
+        });
+    }
+    fn watch(&mut self, u: &Window) {
+        let w = u.as_weak();
+        let seq = Arc::new(AtomicU64::new(0));
+        let Ok(mut watcher) =
+            notify::recommended_watcher(move |e: notify::Result<notify::Event>| {
+                let Ok(event) = e else { return };
+                if event.kind.is_access() {
+                    return;
+                }
+                if event
+                    .paths
+                    .iter()
+                    .any(|p| p.file_name().is_some_and(|x| x == "show-player"))
+                {
+                    let _ = w.upgrade_in_event_loop(|u| {
+                        if APP.with_borrow(|a| a.child.is_none()) {
+                            let _ = u.show();
+                            u.window().set_minimized(false);
+                        } else {
+                            let _ = fs::write(home().join("activate"), b"open");
+                        }
+                    });
+                    return;
+                }
+                if !event.paths.iter().any(|p| {
+                    media::supported(p)
+                        || p.is_dir()
+                        || p.extension().is_none()
+                        || matches!(media::extension(p).as_str(), "jpg" | "jpeg" | "png")
+                }) {
+                    return;
+                }
+                let ticket = seq.fetch_add(1, Ordering::Relaxed) + 1;
+                let seq = seq.clone();
+                let _ = w.upgrade_in_event_loop(move |u| {
+                    Timer::single_shot(Duration::from_millis(650), move || {
+                        if seq.load(Ordering::Relaxed) == ticket {
+                            APP.with_borrow_mut(|a| {
+                                if a.child.is_none() {
+                                    a.art_path.clear();
+                                    a.scan(&u, false);
+                                }
+                            })
+                        }
+                    });
+                });
+            })
+        else {
+            self.notice(u, "自动刷新不可用，仍可手动重新扫描");
+            return;
+        };
+        let _ = watcher.watch(&home(), RecursiveMode::NonRecursive);
+        if !self.player.state.root.is_empty()
+            && watcher
+                .watch(self.player.state.root.as_ref(), RecursiveMode::Recursive)
+                .is_err()
+        {
+            self.notice(u, "当前文件夹无法自动刷新，可手动扫描");
+        }
+        self.watcher = Some(watcher);
+    }
+
+    fn addons(&self, u: &Window, all: &[plugins::Plugin]) {
+        let alternative = all
+            .iter()
+            .find(|p| p.active() && p.info.kind == "frontend")
+            .map_or("", |p| p.info.name.as_str());
+        u.set_alternative(alternative.into());
+        let rows = all
+            .iter()
+            .map(|p| {
+                let info = &p.info;
+                let msg = p
+                    .problem
+                    .replace("frontend 类型的插件", "完整界面插件")
+                    .replace("lyrics 类型的插件", "歌词来源插件");
+                Addon {
+                    id: info.id.as_str().into(),
+                    title: info.name.as_str().into(),
+                    kind: info.kind.as_str().into(),
+                    version: info.version.as_str().into(),
+                    detail: info.description.as_str().into(),
+                    problem: msg.into(),
+                    enabled: p.enabled,
+                    active: p.active(),
+                }
+            })
+            .collect::<Vec<_>>();
+        u.set_addons(ModelRc::new(VecModel::from(rows)));
+    }
+    fn frontend(&mut self, u: &Window) -> Result<()> {
+        if self.child.is_some() || u.get_installing() {
+            return Ok(());
+        }
+        let plugin = plugins::by_kind("frontend").ok_or("请先启用界面插件")?;
+        let mut cmd = plugin.command()?;
+        let ret = home().join("returned.json");
+        if ret.exists() {
+            fs::remove_file(ret)?;
+        }
+        let _ = self.player.tick();
+        let playing = self.player.state.playing;
+        platform::save_json(&home().join("frontend.json"), &self.player.state)?;
+        self.player.stop();
+        self.generation.fetch_add(1, Ordering::Relaxed);
+        self.save(u);
+        match cmd
+            .env("SIDEB_WORKER", "1")
+            .env("SIDEB_FRONTEND", "1")
+            .env("SIDEB_CATALOG", Store::local().catalog)
+            .env("SIDEB_HOME", home())
+            .spawn()
+        {
+            Ok(child) => {
+                self.child = Some(child);
+                self.resume = playing;
+                let _ = u.hide();
+                Ok(())
+            }
+            Err(e) => {
+                if playing {
+                    let _ = self.player.toggle();
+                }
+                self.scan(u, false);
+                Err(e.into())
+            }
+        }
+    }
+    fn return_to_player(&mut self, u: &Window) {
+        let Some(child) = &mut self.child else { return };
+        let Ok(Some(status)) = child.try_wait() else {
+            return;
+        };
+        self.child = None;
+        let ret = home().join("returned.json");
+        if status.success() && ret.is_file() {
+            let mut p = Playback::read(&ret);
+            if !p.root.is_empty() && Path::new(&p.root).is_dir() {
+                self.resume = p.playing;
+                p.playing = false;
+                self.player.state = p;
+                self.player.index = None;
+                u.set_query("".into());
+            } else {
+                self.resume = false;
+            }
+            let _ = fs::remove_file(ret);
+        } else {
+            self.notice(u, "界面插件已退出，已返回基础播放器");
+        }
+        let _ = u.show();
+        self.watch(u);
+        self.scan(u, false);
+    }
+    fn action(&mut self, u: &Window, cmd: &str, n: i32) -> Result<()> {
+        match cmd {
+            "play" => self.player.toggle()?,
+            "step" => self.player.step(n)?,
+            "select" => self.player.choose(n as usize, 0.)?,
+            "scan" => {
+                self.art_path.clear();
+                self.scan(u, false);
+                return Ok(());
+            }
+            "open" => return self.frontend(u),
+            "dismiss" => {
+                u.set_status("".into());
+                return Ok(());
+            }
+            "choose" => {
+                let w = u.as_weak();
+                let dir = self.player.state.root.clone();
+                std::thread::spawn(move || {
+                    let mut d = rfd::FileDialog::new().set_title("选择音乐文件夹");
+                    if Path::new(&dir).is_dir() {
+                        d = d.set_directory(&dir);
+                    }
+                    if let Some(folder) = d.pick_folder() {
+                        let _ = w.upgrade_in_event_loop(move |u| {
+                            APP.with_borrow_mut(|a| match folder.into_os_string().into_string() {
+                                Ok(root) => a.changed(&u, root),
+                                Err(_) => a.notice(&u, "文件夹路径无法读取"),
+                            });
+                        });
+                    }
+                });
+                return Ok(());
+            }
+            _ => return Ok(()),
+        }
+        self.display(u);
+        self.save(u);
+        Ok(())
+    }
+}
+
+fn operate(op: &str, id: &str, files: Option<Vec<PathBuf>>) -> Result<String> {
+    let store = Store::local();
+    match op {
+        "install" => {
+            let paths = files.or_else(|| {
+                let mut picker = rfd::FileDialog::new()
+                    .set_title("选择插件包")
+                    .add_filter("Side B", &["sbp"]);
+                if let Some(folder) = [
+                    platform::app_dir().join("Plugins"),
+                    platform::app_dir().join("../Plugins"),
+                ]
+                .iter()
+                .find(|path| path.is_dir())
+                {
+                    picker = picker.set_directory(folder);
+                }
+                picker.pick_files()
+            });
+            let Some(paths) = paths else {
+                return Ok(String::new());
+            };
+            let mut count = 0;
+            let mut failed = vec![];
+            for path in paths {
+                match store.install(&path) {
+                    Ok(_) => count += 1,
+                    Err(e) => failed.push(e.to_string()),
+                }
+            }
+            if !failed.is_empty() {
+                return Ok(format!(
+                    "已安装 {count} 个，{} 个失败 · {}",
+                    failed.len(),
+                    failed[0]
+                ));
+            }
+            Ok(format!("已安装 {count} 个插件，请按需启用"))
+        }
+        "on" | "off" => {
+            store.enable(id, op == "on")?;
+            Ok(String::new())
+        }
+        "remove" => {
+            store.uninstall(id)?;
+            Ok("已移除插件".into())
+        }
+        _ => Err("未知操作".into()),
+    }
+}
+
+fn manage(u: &Window, op: String, id: String, files: Option<Vec<PathBuf>>) {
+    if u.get_installing() {
+        return;
+    }
+    u.set_installing(true);
+    let w = u.as_weak();
+    std::thread::spawn(move || {
+        let decoders = |p: &[plugins::Plugin]| {
+            p.iter()
+                .filter(|p| p.active() && p.info.kind == "decoder")
+                .map(|p| (p.info.id.clone(), p.info.version.clone()))
+                .collect::<Vec<_>>()
+        };
+        let prev = decoders(&plugins::current());
+        let msg = operate(&op, &id, files).unwrap_or_else(|e| e.to_string());
+        let all = plugins::refresh();
+        let changed = decoders(&all) != prev;
         let _ = w.upgrade_in_event_loop(move |u| {
             APP.with_borrow_mut(|a| {
-                match mode.as_str() {
-                    "attach" => {
-                        if valid && let Some(track) = for_track {
-                            let current = a.d.current().or(a.d.preview());
-                            let shown = current.is_some_and(|i| a.d.tracks[i].path == track);
-                            a.d.s.lyric_files.insert(track, file);
-                            a.d.save();
-                            a.d.refresh_lyric_filter();
-                            if shown {
-                                a.d.load_sheet(current);
-                                u.set_show_words(true);
-                            }
-                        } else {
-                            a.d.error = "无法读取歌词，请检查文件编码和时间标签".into()
-                        }
-                    }
-                    "import" | "export" => {
-                        let result = if mode == "import" {
-                            a.d.import(file.as_ref())
-                        } else {
-                            a.d.export(file.as_ref())
-                        };
-                        a.d.error = match result {
-                            Ok(()) => "歌单操作完成".into(),
-                            Err(e) => e.to_string(),
-                        };
-                    }
-                    _ if std::path::Path::new(&file).is_dir() => {
-                        if !a.d.s.roots.contains(&file) {
-                            a.d.s.roots.push(file);
-                            watch(&u, a)
-                        }
-                        rescan(&u, a)
-                    }
-                    _ => return,
+                a.addons(&u, &all);
+                u.set_installing(false);
+                if !msg.is_empty() {
+                    a.notice(&u, msg);
                 }
-                sync(&u, a)
+                if changed {
+                    if let Some(t) = a.player.track()
+                        && !media::supported(t.path.as_ref())
+                    {
+                        a.player.stop();
+                    }
+                    a.scan(&u, true)
+                }
             })
         });
     });
 }
-fn dispatch(u: &Studio, k: &str, n: i32) {
-    if k == "listen" {
-        if u.get_page() == 2 {
-            listen::leave(u)
-        } else {
-            listen::enter(u)
-        }
-    }
-    if k == "restore" {
-        let p = APP.with_borrow(|a| a.mini_from);
-        dispatch(u, "page", p);
-        return;
-    }
-    if k == "page" && n == 4 && u.get_page() != 4 {
-        APP.with_borrow_mut(|a| a.mini_from = u.get_page());
-    }
-    APP.with_borrow_mut(|a| {
-        a.d.error.clear();
-        match k {
-            "panel" => {
-                if !u.get_panel() {
-                    glass::capture(u, glass::Layer::Queue);
-                    u.set_cursor(-1);
-                }
-                u.set_panel(!u.get_panel())
-            }
-            "attach" | "reload" => {
-                let id = a.d.current().or(a.d.preview());
-                if let Some(i) = id {
-                    let path = a.d.tracks[i].path.clone();
-                    if k == "attach" {
-                        folder(u, k.into(), Some(path));
-                        return;
-                    }
-                    a.d.s.lyric_files.remove(&path);
-                    a.d.refresh_lyric_filter();
-                    a.d.load_sheet(id);
-                    a.d.save();
-                    u.set_show_words(true);
-                } else {
-                    a.d.error = "先从资料库选择一首歌曲".into()
-                }
-            }
-            "translation" | "crisp" | "zoom" | "motion" => {
-                match k {
-                    "translation" => a.d.s.hide_translation = !a.d.s.hide_translation,
-                    "crisp" => a.d.s.clear_lyrics = !a.d.s.clear_lyrics,
-                    "zoom" => {
-                        a.d.s.lyric_zoom = if n == 0 {
-                            0
-                        } else {
-                            (a.d.s.lyric_zoom + n).clamp(-4, 5)
-                        }
-                    }
-                    _ => {
-                        a.d.s.still = !u.get_still();
-                        u.set_still(a.d.s.still);
-                    }
-                }
-                a.d.save()
-            }
-            "listen" => {
-                if u.get_page() == 2 {
-                    u.set_page(a.shelf.listening_from);
-                    u.window().set_fullscreen(false)
-                } else {
-                    a.shelf.listening_from = u.get_page();
-                    u.set_page(2)
-                }
-            }
-            "full" => u.window().set_fullscreen(!u.window().is_fullscreen()),
-            "page" => {
-                if n != 2 {
-                    u.window().set_fullscreen(false)
-                }
-                if n == 8 {
-                    u.set_devices(ModelRc::new(VecModel::from(
-                        side_b::audio::outputs()
-                            .into_iter()
-                            .map(slint::SharedString::from)
-                            .collect::<Vec<_>>(),
-                    )));
-                }
-                let prev = u.get_page();
-                u.set_page(n);
-                if n == 0 {
-                    a.d.query.clear();
-                    u.set_query("".into());
-                    a.d.select(ALL);
-                    a.shelf.chunk = 0;
-                }
-                if n == 7 {
-                    u.set_effects(ModelRc::new(VecModel::from(
-                        side_b::fx::catalog()
-                            .into_iter()
-                            .map(slint::SharedString::from)
-                            .collect::<Vec<_>>(),
-                    )));
-                }
-                if n == 6 {
-                    u.set_scripts(ModelRc::new(VecModel::from(
-                        scripts::available()
-                            .into_iter()
-                            .map(slint::SharedString::from)
-                            .collect::<Vec<_>>(),
-                    )));
-                }
-                if n == 4 {
-                    a.previous = u.window().size().to_logical(u.window().scale_factor());
-                    let w = u.as_weak();
-                    u.window().set_maximized(false);
-                    Timer::single_shot(Duration::from_millis(30), move || {
-                        if let Some(u) = w.upgrade() {
-                            if u.get_page() == 4 {
-                                u.window().set_size(slint::LogicalSize::new(540., 146.));
-                            }
-                        }
-                    });
-                } else if prev == 4 {
-                    u.window().set_size(a.previous)
-                }
-            }
-            "folder" => folder(u, k.into(), None),
-            "scan" => rescan(u, a),
-            "quit" => {
-                a.d.save();
-                let _ = slint::quit_event_loop();
-                return;
-            }
-            "open" => {
-                let _ = u.show();
-                u.window().set_minimized(false);
-            }
-            "eq" | "flat" => {
-                if k == "flat" {
-                    a.d.s.eq = [0; 10]
-                } else {
-                    a.d.s.eq[n as usize / 100] = 12 - n % 100
-                }
-                for (g, v) in a.d.gains.iter().zip(a.d.s.eq) {
-                    g.store(v, Ordering::Relaxed)
-                }
-            }
-            "step" => {
-                if !a.d.view.is_empty() {
-                    a.d.browse(n);
-                    a.shelf.chunk = a.d.focus / 60
-                }
-            }
-            _ => {
-                let r = if k == "enter" {
-                    a.d.play_view(a.d.focus)
-                } else {
-                    library_ui::click(u, a, k, n)
-                };
-                if let Err(e) = r {
-                    a.d.error = e.to_string()
-                }
-            }
-        }
-        match k {
-            "seek" | "volume" | "mute" | "delay" if a.d.error.is_empty() => {
-                u.set_volume(a.d.s.volume);
-                u.set_delay(format!("{} ms", a.d.s.lyric_offset).into());
-                progress(u, &a.d);
-                if k != "volume" && k != "mute" {
-                    listen::reset(u)
-                }
-            }
-            "eq" => {
-                u.get_eq()
-                    .set_row_data(n as usize / 100, a.d.s.eq[n as usize / 100]);
-            }
-            _ => sync(u, a),
-        }
-    })
-}
-fn tray(u: &Studio) -> Option<tray_icon::TrayIcon> {
-    use tray_icon::{menu::*, *};
-    let menu = Menu::new();
-    for (k, v) in [
-        ("open", "打开 SIDE B"),
-        ("toggle", "播放 / 暂停"),
-        ("prev", "上一首"),
-        ("next", "下一首"),
-        ("quit", "退出"),
-    ] {
-        menu.append(&MenuItem::with_id(k, v, true, None)).ok()?;
-    }
-    let mut pixels = vec![];
-    for y in 0..32 {
-        for x in 0..32 {
-            pixels.extend_from_slice(
-                if (7..12).contains(&x) && (5..27).contains(&y)
-                    || ((x - 15i32).pow(2) + (y - 11i32).pow(2) < 60
-                        || (x - 16i32).pow(2) + (y - 21i32).pow(2) < 55)
-                        && x >= 12
-                        && (!(14..19).contains(&x)
-                            || !(9..13).contains(&y) && !(19..23).contains(&y))
-                {
-                    &[255, 248, 214, 255]
-                } else {
-                    &[255, 68, 113, 255]
-                },
-            )
-        }
-    }
-    let icon = tray_icon::Icon::from_rgba(pixels, 32, 32).ok()?;
-    let tr = TrayIconBuilder::new()
-        .with_tooltip("SIDE B")
-        .with_menu(Box::new(menu))
-        .with_icon(icon)
-        .build()
-        .ok()?;
-    let w = u.as_weak();
-    MenuEvent::set_event_handler(Some(move |e: MenuEvent| {
-        let _ = w.upgrade_in_event_loop(move |u| {
-            if e.id.0 == "prev" {
-                dispatch(&u, "next", -1)
-            } else {
-                dispatch(&u, &e.id.0, 1)
-            }
-        });
-    }));
-    Some(tr)
-}
-fn shortcuts(u: &Studio) -> Option<global_hotkey::GlobalHotKeyManager> {
-    use global_hotkey::{hotkey::*, *};
-    let manager = GlobalHotKeyManager::new().ok()?;
-    let mut ids = vec![];
-    for (code, step) in [(Code::KeyJ, -1), (Code::KeyK, 0), (Code::KeyL, 1)] {
-        let key = HotKey::new(Some(Modifiers::CONTROL | Modifiers::ALT), code);
-        if manager.register(key).is_ok() {
-            ids.push((key.id(), step));
-        }
-    }
-    let w = u.as_weak();
-    GlobalHotKeyEvent::set_event_handler(Some(move |e: GlobalHotKeyEvent| {
-        if e.state == HotKeyState::Pressed {
-            if let Some(&(_, step)) = ids.iter().find(|v| v.0 == e.id) {
-                let _ = w.upgrade_in_event_loop(move |u| {
-                    dispatch(&u, if step == 0 { "toggle" } else { "next" }, step)
-                });
-            }
-        }
-    }));
-    Some(manager)
-}
-fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let lock = std::fs::OpenOptions::new()
+
+thread_local! {static APP:RefCell<App>=RefCell::new(App::new());}
+
+fn main() -> Result<()> {
+    fs::create_dir_all(home())?;
+    let lock = fs::OpenOptions::new()
         .create(true)
         .truncate(false)
         .read(true)
         .write(true)
-        .open(home().join("instance.lock"))?;
+        .open(home().join("player.lock"))?;
     match lock.try_lock() {
         Ok(()) => (),
-        Err(std::fs::TryLockError::WouldBlock) => {
-            std::fs::write(home().join("activate"), "show")?;
+        Err(fs::TryLockError::WouldBlock) => {
+            fs::write(home().join("show-player"), b"show")?;
             return Ok(());
         }
-        Err(std::fs::TryLockError::Error(e)) => return Err(e.into()),
+        Err(fs::TryLockError::Error(e)) => return Err(e.into()),
     }
-    let u = Studio::new()?;
-    listen::bind(&u);
+    let u = Window::new()?;
     let w = u.as_weak();
-    u.on_queue_window(move || {
-        if let Some(u) = w.upgrade() {
-            if u.get_panel() {
-                APP.with_borrow_mut(|a| library_ui::queue(&u, a, false));
-            } else {
-                let weak = u.as_weak();
-                Timer::single_shot(Duration::from_millis(355), move || {
-                    if let Some(u) = weak.upgrade().filter(|u| !u.get_panel()) {
-                        u.set_upcoming(ModelRc::default());
-                        u.set_queue_glass(slint::Image::default());
-                    }
-                });
-            }
-        }
-    });
-    let w = u.as_weak();
-    u.on_frost(move || {
-        if let Some(u) = w.upgrade() {
-            glass::capture(&u, glass::Layer::Menu)
-        }
-    });
-    let w = u.as_weak();
-    u.on_refract(move || {
-        if let Some(u) = w.upgrade() {
-            glass::schedule(&u)
-        }
-    });
-    u.set_still(
-        std::env::args().any(|x| x == "--snapshot")
-            || std::env::var_os("SIDEB_REDUCE_MOTION").is_some()
-            || APP.with_borrow(|a| a.d.s.still),
-    );
-    let motion =
-        std::env::var_os("SIDEB_HOME").is_some() && std::env::args().any(|x| x == "--motion");
-    #[cfg(feature = "view-tests")]
-    let validating =
-        std::env::var_os("SIDEB_HOME").is_some() && std::env::args().any(|x| x == "--view-test");
-    #[cfg(not(feature = "view-tests"))]
-    let validating = false;
-    let test =
-        validating || motion || std::env::args().any(|x| x == "--snapshot" || x == "--bench");
-    if std::env::var_os("SIDEB_HOME").is_some() && std::env::args().any(|x| x == "--selfcheck") {
-        let w = u.as_weak();
-        Timer::single_shot(Duration::from_millis(1100), move || {
-            let u = w.unwrap();
-            assert!(u.get_albums().row_count() > 1);
-            u.invoke_action("album".into(), 0);
-            assert_eq!(u.get_page(), 11);
-            assert!(u.get_songs().row_count() > 0);
-            u.invoke_action("back".into(), 0);
-            assert_eq!(u.get_page(), 12);
-            u.invoke_action("nav".into(), 1);
-            assert_eq!(u.get_page(), 10);
-            u.invoke_action("nav".into(), 3);
-            assert_eq!(u.get_songs().row_count(), 38);
-            if APP.with_borrow(|a| a.d.s.lists.contains_key("Empty")) {
-                u.invoke_named("list".into(), "Empty".into());
-            } else {
-                u.invoke_named("create".into(), "Empty".into());
-            }
-            assert_eq!(u.get_songs().row_count(), 0);
-            u.invoke_action("nav".into(), 3);
-            u.invoke_action("step".into(), 1);
-            u.invoke_named("save".into(), "Test list".into());
-            u.invoke_named("list".into(), "Test list".into());
-            assert_eq!(u.get_songs().row_count(), 1);
-            u.invoke_named("list".into(), ALL.into());
-            u.invoke_named("search".into(), "ext:ncm".into());
-            assert_eq!(u.get_count().as_str(), "001  /  033");
-            u.invoke_named("search".into(), "".into());
-            u.invoke_action("eq".into(), 502);
-            u.invoke_action("flat".into(), 0);
-            for i in [1, 2, 3, 4, 5, 6, 7, 8, 0] {
-                u.invoke_action("page".into(), i);
-                assert_eq!(u.get_page(), i)
-            }
-            APP.with_borrow_mut(|a| a.d.volume(0.));
-            u.invoke_action("enter".into(), 0);
-            u.invoke_action("panel".into(), 0);
-            assert_eq!(u.get_upcoming().row_count(), 38);
-            u.invoke_action("queued".into(), 0);
-            u.invoke_action("panel".into(), 0);
-            let before = APP.with_borrow(|a| a.d.current());
-            assert!(before.is_some());
-            u.invoke_action("nav".into(), 2);
-            u.invoke_action("album".into(), 0);
-            assert_eq!(APP.with_borrow(|a| a.d.current()), before);
-            let _ = u.hide();
-            let h = u.as_weak();
-            Timer::single_shot(Duration::from_millis(2600), move || {
-                let u = h.unwrap();
-                APP.with_borrow(|a| assert!(a.d.playing() && a.d.s.pos > 1.));
-                u.invoke_action("open".into(), 0);
-                u.invoke_action("toggle".into(), 0);
-                u.invoke_action("quit".into(), 0);
-            });
-        });
-    }
-    let _hot = if test { None } else { shortcuts(&u) };
-    let tr = if test { None } else { tray(&u) };
-    if tr.is_some() {
-        let w = u.as_weak();
-        u.window().on_close_requested(move || {
-            if let Some(u) = w.upgrade() {
-                let _ = u.hide();
-            }
-            slint::CloseRequestResponse::KeepWindowShown
-        });
-    }
-    let w = u.as_weak();
-    u.on_action(move |k, n| dispatch(&w.unwrap(), &k, n));
-    let w = u.as_weak();
-    u.on_named(move |k, name| {
+    u.on_act(move |k, n| {
+        let u = w.unwrap();
         APP.with_borrow_mut(|a| {
-            let u = w.unwrap();
-            a.d.error.clear();
-            match k.as_str() {
-                "device" => {
-                    a.d.s.device = name.into();
-                    a.d.save()
-                }
-                "effect" => {
-                    a.d.effect = (!name.is_empty()).then(|| name.to_string());
-                    u.set_chosen(name);
-                }
-                "script" => {
-                    let w = u.as_weak();
-                    let ctx = scripts::context(&a.d);
-                    let name = name.to_string();
-                    a.d.error = "运行隔离脚本…".into();
-                    std::thread::spawn(move || {
-                        let r = scripts::run(&name, &ctx);
-                        let _ = w.upgrade_in_event_loop(move |u| {
-                            APP.with_borrow_mut(|a| {
-                                if let Err(e) = r.and_then(|reply| {
-                                    reply.apply(&mut a.d).map_err(|e| e.to_string())
-                                }) {
-                                    a.d.error = e
-                                }
-                                u.set_query(a.d.query.as_str().into());
-                                if !a.d.query.is_empty() {
-                                    u.set_page(1);
-                                    a.d.select(ALL)
-                                }
-                                sync(&u, a)
-                            })
-                        });
-                    });
-                }
-                "create" => {
-                    let name = name.trim();
-                    if name.is_empty()
-                        || LISTS.contains(&name)
-                        || a.d.s.lists.contains_key(name)
-                        || a.d.s.rules.contains_key(name)
-                    {
-                        a.d.error = "请输入未使用的播放列表名称".into()
-                    } else {
-                        a.d.s.lists.insert(name.into(), vec![]);
-                        a.d.save();
-                        u.set_page(1);
-                        u.set_target(name.into());
-                        a.d.query.clear();
-                        u.set_query("".into());
-                        a.d.select(name);
-                    }
-                }
-                "search" => {
-                    a.shelf.chunk = 0;
-                    u.set_page(if name.is_empty() { 13 } else { 1 });
-                    a.d.select(ALL);
-                    a.d.query = name.into();
-                    a.d.focus = 0;
-                    a.d.refresh()
-                }
-                "list" => {
-                    if u.get_page() == 2 {
-                        u.window().set_fullscreen(false);
-                    }
-                    u.set_page(1);
-                    a.shelf.chunk = 0;
-                    a.d.query.clear();
-                    u.set_query("".into());
-                    a.d.select(&name);
-                    u.set_target(if LISTS.contains(&name.as_str()) {
-                        "".into()
-                    } else {
-                        name
-                    })
-                }
-                "remove" => a.d.edit(&name, true),
-                "save" => {
-                    if name.trim().is_empty() {
-                        a.d.error = "请先输入播放列表名称".into()
-                    } else {
-                        a.d.edit(&name, false)
-                    }
-                }
-                "import" | "export" => folder(&u, k.into(), None),
-                _ => {
-                    if let Err(e) = a.d.arrange(&k, &name) {
-                        a.d.error = e.to_string()
-                    }
-                }
+            if let Err(e) = a.action(&u, &k, n) {
+                a.notice(&u, e)
             }
-            sync(&u, a)
-        })
+        });
+    });
+    let w = u.as_weak();
+    u.on_manage(move |op, id| manage(&w.unwrap(), op.to_string(), id.to_string(), None));
+    let w = u.as_weak();
+    u.on_find(move |_| APP.with_borrow(|a| a.rows(&w.unwrap())));
+    let w = u.as_weak();
+    u.on_adjust(move |k, v| {
+        let u = w.unwrap();
+        APP.with_borrow_mut(|a| {
+            if k == "volume" {
+                a.player.volume(v);
+            } else if let Err(e) = a.player.seek(v) {
+                a.notice(&u, e)
+            }
+            a.progress(&u);
+        });
+    });
+    u.window().on_close_requested(|| {
+        let _ = slint::quit_event_loop();
+        slint::CloseRequestResponse::HideWindow
     });
     APP.with_borrow_mut(|a| {
-        sync(&u, a);
-        if a.d.tracks.is_empty() && !a.d.s.roots.is_empty() {
-            rescan(&u, a)
-        }
+        a.rows(&u);
+        a.display(&u);
+        a.addons(&u, &plugins::current());
+        a.watch(&u);
+        a.scan(&u, false);
     });
-    if !test {
-        let weak = u.as_weak();
-        Timer::single_shot(Duration::from_millis(650), move || {
-            let u = weak.unwrap();
-            APP.with_borrow_mut(|a| {
-                watch(&u, a);
-                if !a.d.s.roots.is_empty() {
-                    rescan(&u, a)
-                }
-            })
-        });
-    }
     let timer = Timer::default();
     let w = u.as_weak();
-    timer.start(TimerMode::Repeated, Duration::from_millis(300), move || {
+    timer.start(TimerMode::Repeated, Duration::from_millis(220), move || {
+        let Some(u) = w.upgrade() else { return };
         APP.with_borrow_mut(|a| {
-            if a.d.playing() {
-                let before = a.d.current();
-                if let Err(e) = a.d.tick() {
-                    a.d.error = e.to_string()
+            if a.child.is_some() {
+                a.return_to_player(&u);
+                return;
+            }
+            if !a.player.state.playing {
+                return;
+            }
+            match a.player.tick() {
+                Ok(true) => {
+                    a.display(&u);
+                    a.save(&u);
                 }
-                if before != a.d.current() || !a.d.playing() {
-                    sync(&w.unwrap(), a)
-                } else if w.unwrap().window().is_visible() {
-                    progress(&w.unwrap(), &a.d);
-                    listen::request(&w.unwrap())
+                Ok(false) => a.progress(&u),
+                Err(e) => {
+                    a.progress(&u);
+                    a.notice(&u, e);
                 }
             }
-        })
+        });
+    });
+    let periodic = Timer::default();
+    let w = u.as_weak();
+    periodic.start(TimerMode::Repeated, Duration::from_secs(15), move || {
+        if let Some(u) = w.upgrade() {
+            APP.with_borrow_mut(|a| {
+                if a.player.state.playing {
+                    a.save(&u);
+                }
+            });
+        }
     });
     u.show()?;
     #[cfg(feature = "view-tests")]
-    if validating {
-        validation::start(&u);
-    }
-    if motion {
-        let w = u.as_weak();
-        for frame in 0..146 {
-            let w = w.clone();
-            Timer::single_shot(Duration::from_millis(1700 + frame * 40), move || {
-                let u = w.unwrap();
-                match frame {
-                    0 => APP.with_borrow_mut(|a| {
-                        a.d.s.queue = a.d.view.clone();
-                        a.d.s.cursor = 0;
-                        sync(&u, a);
-                    }),
-                    21 | 44 => dispatch(&u, "panel", 0),
-                    56 => dispatch(&u, "nav", 8),
-                    77 => dispatch(&u, "nav", 2),
-                    96 => dispatch(&u, "album", 0),
-                    117 => dispatch(&u, "listen", 0),
-                    145 => {
-                        let _ = slint::quit_event_loop();
-                        return;
-                    }
-                    _ => {}
-                }
-                let img = u.window().take_snapshot().unwrap();
-                std::fs::write(format!("out/motion/{frame:03}.rgba"), img.as_bytes()).unwrap();
-            });
-        }
-    }
-    if std::env::args().any(|x| x == "--bench") {
-        Timer::single_shot(Duration::from_millis(1), || {
-            let _ = std::fs::write(home().join("ready"), "ok");
-        });
-        Timer::single_shot(Duration::from_millis(2250), || {
-            let _ = slint::quit_event_loop();
-        });
-    }
-    if std::env::args().any(|x| x == "--snapshot") {
-        let w = u.as_weak();
-        Timer::single_shot(Duration::from_millis(3000), move || {
-            let u = w.unwrap();
-            for i in [15, 16, 17, 0, 1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14] {
-                if i == 15 {
-                    dispatch(&u, "page", 12);
-                } else if i == 16 {
-                    dispatch(&u, "panel", 0);
-                } else if i == 17 {
-                    u.set_panel(false);
-                    dispatch(&u, "nav", 8);
-                } else if i == 11 {
-                    dispatch(&u, "page", 9);
-                    dispatch(&u, "album", 0);
-                } else if i == 13 {
-                    u.set_drawer(false);
-                    dispatch(&u, "page", 0);
-                    u.set_create(true)
-                } else if i == 14 {
-                    u.set_create(false);
-                    dispatch(&u, "page", 4);
-                } else if i == 12 {
-                    u.set_drawer(true)
-                } else {
-                    dispatch(&u, "page", i);
-                }
-                if u.get_page() == 2 {
-                    APP.with_borrow(|a| listen::frame(&u, &a.d));
-                }
-                glass::refresh(&u);
-                if let Ok(img) = u.window().take_snapshot() {
-                    let _ = image::save_buffer(
-                        format!("out/scene{i}.png"),
-                        img.as_bytes(),
-                        img.width(),
-                        img.height(),
-                        image::ColorType::Rgba8,
-                    );
-                }
-            }
-            Timer::single_shot(Duration::from_millis(340), move || {
-                let img = u.window().take_snapshot().unwrap();
-                image::save_buffer(
-                    "out/scene14.png",
-                    img.as_bytes(),
-                    img.width(),
-                    img.height(),
-                    image::ColorType::Rgba8,
-                )
-                .unwrap();
-                let _ = slint::quit_event_loop();
-            });
-        })
-    }
-    let result = slint::run_event_loop_until_quit();
+    validation::start(&u);
+    slint::run_event_loop_until_quit()?;
     APP.with_borrow_mut(|a| {
-        a.watch = None;
-        a.d.audio = None;
-        a.d.save()
+        a.watcher = None;
+        a.player.stop();
+        let _ = a.player.save();
     });
-    result?;
     Ok(())
 }

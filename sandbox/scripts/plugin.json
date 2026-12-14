@@ -1,0 +1,11 @@
+{
+  "api": 1,
+  "id": "scripts",
+  "name": "脚本运行时",
+  "version": "0.5.0",
+  "kind": "scripts",
+  "description": "在 Windows AppContainer 中手动运行本地 Python 与 JavaScript 脚本。",
+  "requires": [
+    "frontend"
+  ]
+}

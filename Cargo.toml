@@ -1,51 +1,47 @@
+[workspace]
+resolver = "3"
+members = ["engine", "plugins/*"]
+default-members = ["."]
+
+[workspace.package]
+version = "0.5.0"
+edition = "2024"
+
+[workspace.dependencies]
+sideb-engine = { path = "engine" }
+lyric-api = { path = "plugins/lyric-api" }
+lyric-format = { path = "plugins/lyric-format" }
+slint = { version="=1.19.1", default-features=false, features=["std","backend-winit","renderer-software","compat-1-2"] }
+rfd = { version = "0.15.4", default-features = false, features = ["xdg-portal", "async-std"] }
+rodio = { version = "0.20", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+image = { version="0.25",default-features=false,features=["jpeg","png","webp"] }
+lofty = "0.22"
+notify = "8.2"
+
 [package]
 name = "side-b"
-version = "0.4.0"
-edition = "2024"
+version.workspace = true
+edition.workspace = true
 default-run = "side-b"
 
 [dependencies]
-parley={version="0.12.0",optional=true}
-swash={version="0.2.10",optional=true}
-roxmltree="0.21.3"
-encoding_rs="0.8.44"
-vst3-host={version="=0.12.0",default-features=false,optional=true}
-notify="8.2"
-slint = { version="=1.19.1", default-features=false, features=["std","backend-winit","renderer-software","compat-1-2"], optional=true }
-gpui = { version="=0.2.2", optional=true }
-symphonia={version="0.5.5",features=["all"]}
-rodio = { version="0.20", features=["symphonia-all"] }
-rusqlite = { version="0.37", features=["bundled"] }
-lofty="0.22"
-walkdir="2"
-image={version="0.25",default-features=false,features=["jpeg","png","webp"]}
-serde_json="1"
-serde={version="1",features=["derive"]}
-aes="0.8"
-base64="0.22"
-rand="0.9"
-tray-icon="0.21"
-global-hotkey="0.7"
+sideb-engine.workspace = true
+rodio.workspace = true
+rfd.workspace = true
+slint.workspace = true
+notify.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+image.workspace = true
 
 [features]
-view-tests=[]
-slint=["dep:slint","dep:parley","dep:swash"]
-default=["slint"]
+view-tests = []
+
 [profile.release]
-strip=true
-opt-level=2
+strip = true
+opt-level = 2
 
-[[bin]]
-name="side-b"
-path="src/main.rs"
-required-features=["slint"]
-
-[[bin]]
-name="gpui-player"
-path="src/bin/gpui-player.rs"
-required-features=["gpui"]
-
-[[bin]]
-name="side-b-fx"
-path="src/bin/side-b-fx.rs"
-required-features=["vst3-host"]
+[profile.dev]
+debug = 0

@@ -1,0 +1,9 @@
+[package]
+name = "lyric-format"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+lyric-api.workspace = true
+roxmltree = "0.21.3"
+encoding_rs = "0.8.44"
