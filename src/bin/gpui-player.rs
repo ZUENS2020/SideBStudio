@@ -44,6 +44,12 @@ fn main(){
  let bounds=Bounds::centered(None,size(px(1120.),px(690.)),cx);
  cx.open_window(WindowOptions{window_bounds:Some(WindowBounds::Windowed(bounds)),..Default::default()},|_,cx|cx.new(|cx|{
  let mut deck=Deck::new();
+ if std::env::args().any(|x|x=="--bench"){
+ cx.spawn(async move |_,cx|{
+ Timer::after(Duration::from_millis(1)).await;let _=std::fs::write(home().join("ready"),"ok");
+ Timer::after(Duration::from_millis(2250)).await;let _=cx.update(|cx|cx.quit());
+ }).detach();
+ }
  if deck.tracks.is_empty(){let t=scan(deck.s.roots.clone(),vec![]);deck.install(t)}
  cx.spawn(async move |weak,cx|{loop{Timer::after(Duration::from_millis(350)).await;if weak.update(cx,|s:&mut SelfPlayer,cx|{if s.deck.playing(){if let Err(e)=s.deck.tick(){s.deck.error=e.to_string()}cx.notify()}}).is_err(){break}}}).detach();
  Player{deck,photo:None,key:None,case:None,mouse:(0.,0.),dirty:true}
