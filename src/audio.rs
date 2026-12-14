@@ -1,0 +1,47 @@
+use crate::media::*;
+use rodio::{OutputStream, Sink,Source};
+use std::{sync::{Arc,atomic::{AtomicI32,Ordering}},time::Duration};
+pub type Gains=Arc<[AtomicI32;10]>;
+#[derive(Default,Clone,Copy)]
+struct Peak{b:[f32;5],z:[[f32;2];2]}
+impl Peak{
+ fn configure(&mut self,rate:f32,index:usize,db:i32){
+ let f=31.25*(1<<index) as f32;
+ if db==0||f>=rate*0.49{*self=Self::default();return}
+ let (sn,cs)=(std::f32::consts::TAU*f/rate).sin_cos();
+ let a=10f32.powf(db as f32/40.);let alpha=sn/2.8;let k=1./(1.+alpha/a);
+ self.b=[(1.+alpha*a)*k,-2.*cs*k,(1.-alpha*a)*k,2.*cs*k,-(1.-alpha/a)*k];
+ }
+ fn run(&mut self,x:f32,c:usize)->f32{
+ let [a,b,d,e,f]=self.b;if a==0.{return x}
+ let z=&mut self.z[c];let y=a*x+z[0];z[0]=b*x+e*y+z[1];z[1]=d*x+f*y;y
+ }
+}
+struct Eq<S>{inner:S,gains:Gains,prev:[i32;10],filters:[Peak;10],n:usize,active:bool}
+impl<S:Source<Item=i16>>Iterator for Eq<S>{
+ type Item=f32;
+ fn next(&mut self)->Option<f32>{
+ let mut x=self.inner.next()? as f32/32768.;
+ if self.n%1024==0{for i in 0..10{let v=self.gains[i].load(Ordering::Relaxed);if self.prev[i]!=v{self.filters[i].configure(self.sample_rate()as f32,i,v);self.prev[i]=v}}self.active=self.prev.iter().any(|v|*v!=0)}
+ if self.active&&self.channels()<=2{let c=self.n%self.channels()as usize;for filter in &mut self.filters{x=filter.run(x,c)}}
+ self.n=self.n.wrapping_add(1);Some(x.clamp(-1.,1.))
+ }}
+impl<S:Source<Item=i16>>Source for Eq<S>{
+ fn current_frame_len(&self)->Option<usize>{self.inner.current_frame_len()}
+ fn channels(&self)->u16{self.inner.channels()}
+ fn sample_rate(&self)->u32{self.inner.sample_rate()}
+ fn total_duration(&self)->Option<Duration>{self.inner.total_duration()}
+ fn try_seek(&mut self,pos:Duration)->std::result::Result<(),rodio::source::SeekError>{self.inner.try_seek(pos)?;self.n=0;self.filters=Default::default();self.prev=[0;10];Ok(())}
+}
+pub struct Audio{pub sink:Sink,_stream:OutputStream}
+impl Audio{
+ pub fn start(path:&str,pos:f32,vol:f32,gains:Gains)->Result<Self>{
+ let d=decoder(path)?;
+ let (stream,handle)=OutputStream::try_default()?;let sink=Sink::try_new(&handle)?;
+ sink.set_volume(vol);let mut src=Eq{inner:d,gains,prev:[0;10],filters:Default::default(),n:0,active:false};
+ if pos>0.{src.try_seek(Duration::from_secs_f32(pos))?;}
+ sink.append(src);
+ Ok(Self{sink,_stream:stream})
+ }}
+#[test]fn flat_and_boost(){let mut p=Peak::default();assert_eq!(p.run(0.4,0),0.4);p.configure(48000.,5,6);let mut peak=0f32;for i in 0..4800{let s=(i as f32*std::f32::consts::TAU/48.).sin();peak=peak.max(p.run(s,0).abs());assert_eq!(p.run(0.,1),0.)}assert!((1.95..2.05).contains(&peak))}
+

@@ -25,3 +25,13 @@ default=["slint"]
 [profile.release]
 strip=true
 opt-level=2
+
+[[bin]]
+name="side-b"
+path="src/main.rs"
+required-features=["slint"]
+
+[[bin]]
+name="gpui-player"
+path="src/bin/gpui-player.rs"
+required-features=["gpui"]
