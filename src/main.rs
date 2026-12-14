@@ -1,4 +1,5 @@
 #![windows_subsystem = "windows"]
+mod glass;
 mod library_ui;
 mod ui;
 use side_b::scripts;
@@ -11,9 +12,10 @@ struct App {
     shelf: library_ui::Shelf,
     scanning: bool,
     watch: Option<notify::RecommendedWatcher>,
+    mini_from: i32,
     previous: slint::LogicalSize,
 }
-thread_local! {static APP:RefCell<App>=RefCell::new(App{d:Deck::new(),shelf:Default::default(),scanning:false,watch:None,previous:slint::LogicalSize::new(1120.,690.)});}
+thread_local! {static APP:RefCell<App>=RefCell::new(App{d:Deck::new(),shelf:Default::default(),scanning:false,watch:None,mini_from:12,previous:slint::LogicalSize::new(1120.,690.)});}
 fn progress(u: &Studio, d: &Deck) {
     let end = d
         .current()
@@ -26,6 +28,7 @@ fn progress(u: &Studio, d: &Deck) {
     let n = d
         .lines
         .partition_point(|x| x.0 <= d.s.pos + d.s.lyric_offset as f32 / 1000.);
+    u.set_line(n as i32 - 1);
     u.set_lyric(
         if n == 0 {
             if d.lines.is_empty() {
@@ -42,6 +45,24 @@ fn progress(u: &Studio, d: &Deck) {
 }
 fn sync(u: &Studio, a: &mut App) {
     let d = &a.d;
+    if u.get_panel() {
+        u.set_upcoming(ModelRc::new(VecModel::from(
+            d.s.queue
+                .iter()
+                .filter_map(|&id| d.tracks.get(id))
+                .map(|t| slint::SharedString::from(t.title.as_str()))
+                .collect::<Vec<_>>(),
+        )));
+        u.set_cursor(d.s.cursor as i32);
+    }
+    if u.get_page() == 2 {
+        u.set_verses(ModelRc::new(VecModel::from(
+            d.lines
+                .iter()
+                .map(|(_, s)| slint::SharedString::from(s.as_str()))
+                .collect::<Vec<_>>(),
+        )));
+    }
     u.set_group(d.kind.as_str().into());
     u.set_count(
         format!(
@@ -166,7 +187,7 @@ fn rescan(u: &Studio, a: &mut App) {
             APP.with_borrow_mut(|a| {
                 a.scanning = false;
                 a.d.install(data);
-                if u.get_page() == 11 {
+                if u.get_page() == 11 || (u.get_page() == 2 && a.shelf.listening_from == 11) {
                     a.d.view = a.shelf.detail_ids.clone();
                 }
                 sync(&u, a);
@@ -195,9 +216,27 @@ fn folder(u: &Studio, mode: String) {
     });
 }
 fn dispatch(u: &Studio, k: &str, n: i32) {
+    if k == "restore" {
+        let p = APP.with_borrow(|a| a.mini_from);
+        dispatch(u, "page", p);
+        return;
+    }
+    if k == "page" && n == 4 && u.get_page() != 4 {
+        APP.with_borrow_mut(|a| a.mini_from = u.get_page());
+    }
     APP.with_borrow_mut(|a| {
         a.d.error.clear();
         match k {
+            "panel" => u.set_panel(!u.get_panel()),
+            "listen" => {
+                if u.get_page() == 2 {
+                    u.set_page(a.shelf.listening_from);
+                    u.window().set_fullscreen(false)
+                } else {
+                    a.shelf.listening_from = u.get_page();
+                    u.set_page(2)
+                }
+            }
             "full" => u.window().set_fullscreen(!u.window().is_fullscreen()),
             "page" => {
                 if n != 2 {
@@ -389,7 +428,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Err(std::fs::TryLockError::Error(e)) => return Err(e.into()),
     }
     let u = Studio::new()?;
-    let test = std::env::args().any(|x| x == "--snapshot" || x == "--bench");
+    let w = u.as_weak();
+    u.on_refract(move || {
+        if let Some(u) = w.upgrade() {
+            glass::schedule(&u)
+        }
+    });
+    u.set_still(
+        std::env::args().any(|x| x == "--snapshot")
+            || std::env::var_os("SIDEB_REDUCE_MOTION").is_some(),
+    );
+    let motion =
+        std::env::var_os("SIDEB_HOME").is_some() && std::env::args().any(|x| x == "--motion");
+    let test = motion || std::env::args().any(|x| x == "--snapshot" || x == "--bench");
     if std::env::var_os("SIDEB_HOME").is_some() && std::env::args().any(|x| x == "--selfcheck") {
         let w = u.as_weak();
         Timer::single_shot(Duration::from_millis(1100), move || {
@@ -399,7 +450,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             assert_eq!(u.get_page(), 11);
             assert!(u.get_songs().row_count() > 0);
             u.invoke_action("back".into(), 0);
-            assert_eq!(u.get_page(), 0);
+            assert_eq!(u.get_page(), 12);
             u.invoke_action("nav".into(), 1);
             assert_eq!(u.get_page(), 10);
             u.invoke_action("nav".into(), 3);
@@ -427,6 +478,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             APP.with_borrow_mut(|a| a.d.volume(0.));
             u.invoke_action("enter".into(), 0);
+            u.invoke_action("panel".into(), 0);
+            assert_eq!(u.get_upcoming().row_count(), 38);
+            u.invoke_action("queued".into(), 0);
+            u.invoke_action("panel".into(), 0);
             let before = APP.with_borrow(|a| a.d.current());
             assert!(before.is_some());
             u.invoke_action("nav".into(), 2);
@@ -514,7 +569,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 "search" => {
                     a.shelf.chunk = 0;
-                    u.set_page(1);
+                    u.set_page(if name.is_empty() { 13 } else { 1 });
                     a.d.select(ALL);
                     a.d.query = name.into();
                     a.d.focus = 0;
@@ -586,6 +641,34 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         })
     });
     u.show()?;
+    if motion {
+        let w = u.as_weak();
+        for frame in 0..146 {
+            let w = w.clone();
+            Timer::single_shot(Duration::from_millis(1700 + frame * 40), move || {
+                let u = w.unwrap();
+                match frame {
+                    0 => APP.with_borrow_mut(|a| {
+                        a.d.s.queue = a.d.view.clone();
+                        a.d.s.cursor = 0;
+                        sync(&u, a);
+                    }),
+                    21 | 44 => dispatch(&u, "panel", 0),
+                    56 => dispatch(&u, "nav", 8),
+                    77 => dispatch(&u, "nav", 2),
+                    96 => dispatch(&u, "album", 0),
+                    117 => dispatch(&u, "listen", 0),
+                    145 => {
+                        let _ = slint::quit_event_loop();
+                        return;
+                    }
+                    _ => {}
+                }
+                let img = u.window().take_snapshot().unwrap();
+                std::fs::write(format!("out/motion/{frame:03}.rgba"), img.as_bytes()).unwrap();
+            });
+        }
+    }
     if std::env::args().any(|x| x == "--bench") {
         Timer::single_shot(Duration::from_millis(1), || {
             let _ = std::fs::write(home().join("ready"), "ok");
@@ -598,8 +681,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let w = u.as_weak();
         Timer::single_shot(Duration::from_millis(3000), move || {
             let u = w.unwrap();
-            for i in [0, 1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14] {
-                if i == 11 {
+            for i in [15, 16, 17, 0, 1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14] {
+                if i == 15 {
+                    dispatch(&u, "page", 12);
+                } else if i == 16 {
+                    dispatch(&u, "panel", 0);
+                } else if i == 17 {
+                    u.set_panel(false);
+                    dispatch(&u, "nav", 8);
+                } else if i == 11 {
                     dispatch(&u, "page", 9);
                     dispatch(&u, "album", 0);
                 } else if i == 13 {
@@ -614,6 +704,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 } else {
                     dispatch(&u, "page", i);
                 }
+                glass::refresh(&u);
                 if let Ok(img) = u.window().take_snapshot() {
                     let _ = image::save_buffer(
                         format!("out/scene{i}.png"),

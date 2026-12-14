@@ -4,6 +4,7 @@ const LIMIT: usize = 60;
 #[derive(Default)]
 pub struct Shelf {
     pub chunk: usize,
+    pub listening_from: i32,
     pub back: i32,
     pub detail: String,
     pub source: Vec<Vec<usize>>,
@@ -52,8 +53,10 @@ fn publish(u: &Studio, a: &mut App, id: usize, pic: slint::Image) {
         }
     }
     if a.d.current().or(a.d.preview()) == Some(id) {
-        u.set_cover(pic.clone())
+        u.set_cover(pic.clone());
+        crate::glass::tint(u);
     }
+    crate::glass::schedule(u);
     if a.shelf.cache.len() > 80 {
         a.shelf.cache.retain(|k, _| {
             a.shelf.source.iter().any(|v| v.first() == Some(k)) || Some(*k) == a.d.current()
@@ -120,7 +123,7 @@ fn groups(d: &Deck, pg: i32) -> Vec<Vec<usize>> {
         });
         result[at].push(id)
     }
-    if pg == 0 {
+    if pg == 0 || pg == 12 {
         result.sort_by_cached_key(|group| {
             std::cmp::Reverse(
                 group
@@ -145,7 +148,12 @@ pub fn rebuild(u: &Studio, a: &mut App) {
     let img = |i: &usize| shelf.cache.get(i).cloned().unwrap_or_default();
     let actual = d.current().or(d.preview());
     let mut pending: Vec<_> = actual.into_iter().collect();
-    u.set_cover(actual.as_ref().map(img).unwrap_or_default());
+    let pic = actual.as_ref().map(img).unwrap_or_default();
+    if u.get_cover() != pic {
+        u.set_cover(pic);
+        crate::glass::tint(u);
+    }
+    crate::glass::schedule(u);
     u.set_now_fav(actual.is_some_and(|id| d.s.lists.get(FAV).is_some_and(|g| g.contains(&id))));
     let mut rows = vec![];
     let mut tiles = vec![];
@@ -186,9 +194,31 @@ pub fn rebuild(u: &Studio, a: &mut App) {
             )
         }
     }
-    if matches!(pg, 0 | 9 | 10) {
+    if matches!(pg, 0 | 9 | 10 | 12 | 13) {
         let groups = groups(d, pg);
         length = groups.len();
+        if pg == 12 {
+            let mut picks = (0..length.min(LIMIT)).collect::<Vec<_>>();
+            picks.sort_by_key(|&i| {
+                (
+                    std::cmp::Reverse(
+                        groups[i]
+                            .iter()
+                            .map(|id| d.s.counts.get(id).copied().unwrap_or(0))
+                            .max()
+                            .unwrap_or(0),
+                    ),
+                    std::cmp::Reverse(i),
+                )
+            });
+            u.set_picks(ModelRc::new(VecModel::from(
+                picks
+                    .into_iter()
+                    .take(6)
+                    .map(|i| i as i32)
+                    .collect::<Vec<_>>(),
+            )));
+        }
         shelf.chunk = shelf.chunk.min(length.saturating_sub(1) / LIMIT);
         for group in groups.into_iter().skip(shelf.chunk * LIMIT).take(LIMIT) {
             let id = group[0];
@@ -265,6 +295,8 @@ pub fn navigate(u: &Studio, a: &mut App, n: i32) {
         0 => 0,
         1 => 10,
         2 => 9,
+        7 => 12,
+        8 => 13,
         _ => 1,
     });
     u.window().set_fullscreen(false);
@@ -280,7 +312,9 @@ pub fn click(u: &Studio, a: &mut App, k: &str, n: i32) -> media::Result<()> {
                 navigate(
                     u,
                     a,
-                    if back == 10 {
+                    if back == 12 {
+                        7
+                    } else if back == 10 {
                         1
                     } else if back == 9 {
                         2
@@ -340,7 +374,7 @@ pub fn click(u: &Studio, a: &mut App, k: &str, n: i32) -> media::Result<()> {
         "all" | "random" => {
             d.s.mode = if k == "all" { 0 } else { 2 };
             if !d.view.is_empty() {
-                if matches!(u.get_page(), 0 | 9 | 10) {
+                if matches!(u.get_page(), 0 | 9 | 10 | 12) {
                     let items = groups(d, u.get_page()).into_iter().flatten().collect();
                     let old = std::mem::replace(&mut d.view, items);
                     let res = d.play_view(if k == "all" {

@@ -404,6 +404,25 @@ impl Deck {
                     (self.s.lyric_offset + n).clamp(-30000, 30000)
                 }
             }
+            "queued" => {
+                let j = n as usize;
+                if let Some(&id) = self.s.queue.get(j) {
+                    self.start(id, 0.)?;
+                    self.s.cursor = j;
+                    self.bag.clear();
+                    self.back.clear();
+                    self.save();
+                }
+            }
+            "verse" => {
+                if let (Some(i), Some((t, _))) = (self.current(), self.lines.get(n as usize)) {
+                    self.seek(
+                        ((*t - self.s.lyric_offset as f32 / 1000.)
+                            / self.tracks[i].seconds.max(1.))
+                        .clamp(0., 1.),
+                    )?
+                }
+            }
             "jump" => {
                 if let Some(i) = self.current() {
                     let time = self.s.pos + self.s.lyric_offset as f32 / 1000.;
