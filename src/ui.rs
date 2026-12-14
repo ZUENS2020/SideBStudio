@@ -61,6 +61,7 @@ export component Studio inherits Window {
  in-out property<string> query;
  in-out property<float> shift;
  in-out property<bool> drawer;
+ in-out property<bool> confirm-delete;
  in-out property<bool> reduced;
  property<bool> night:page == 2 || page == 3;
  callback action(string,int);
@@ -114,7 +115,7 @@ export component Studio inherits Window {
  }
  if root.songs.length==0:Label{x:30px;y:100px;width:45%;height:40px;text:"没有匹配歌曲   /   在 LIBRARY 添加音乐目录";}
  if root.page==0: Rectangle {
- x:parent.width * 0.55;y:0;width:45%;height:parent.height - 22px;
+ x:parent.width * 0.55;y:0;width:45%;height:parent.height - 40px;
  Image {x:0;y:parent.height * -0.04;source:root.cover;width:100%;height:92%;image-fit:contain;}
  Label {x:parent.width * 0.05;width:90%;y:parent.height * 0.84;height:27px;text:root.current;font-size:18px;font-weight:800;color:#25202c;horizontal-alignment:center;}
  Label {x:parent.width * 0.05;width:90%;y:parent.height * 0.84 + 28px;height:22px;text:root.artist;color:#958c78;horizontal-alignment:center;}
@@ -123,13 +124,18 @@ export component Studio inherits Window {
  KeyButton {x:18px;y:parent.height - 44px;text:root.favorite ? "♥ 已收藏" : "♡ 收藏";fire=>{root.action("fav",0);}}
  KeyButton {x:118px;y:parent.height - 44px;width:110px;text:"+ 播放队列";fire=>{root.action("add",0);}}
  KeyButton {x:228px;y:parent.height - 44px;text:"+ 歌单";fire=>{root.drawer=true;}}
- if root.page == 1:KeyButton {x:340px;y:parent.height - 44px;text:"移出歌单";fire=>{root.named("remove",root.group);}}
+ if root.page == 1:KeyButton {x:450px;y:parent.height - 44px;text:"下一首播放";fire=>{root.named("insert","");}}
+ if root.page == 1:KeyButton {x:340px;y:parent.height - 44px;text:"移出歌单";fire=>{root.named(root.group=="播放队列" ? "unqueue" : "remove",root.group);}}
  }
  if root.drawer:Rectangle {x:10px;y:50px;width:211px;height:parent.height - 55px;background:#f2edc8;
- ScrollView {x:6px;y:4px;width:198px;height:parent.height - 90px;content-height:root.lists.length * 36px;
- for k[i] in root.lists:KeyButton{x:0;y:i*36px;width:172px;text:k;active:root.group==k;fire=>{root.named("list",k);keys.focus();}}}
- Field{x:10px;y:parent.height - 82px;width:187px;placeholder-text:"新建或输入已有歌单名";text <=> root.target;}
- KeyButton{x:5px;y:parent.height - 42px;width:195px;text:"+ 将选中歌曲加入歌单";fire=>{root.named("save",root.target);keys.focus();}}
+ ScrollView {x:6px;y:4px;width:198px;height:parent.height - 211px;content-height:root.lists.length * 36px;
+ for k[i] in root.lists:KeyButton{x:0;y:i*36px;width:172px;text:k;active:root.group==k;fire=>{root.confirm-delete=false;root.named("list",k);keys.focus();}}}
+ Field{x:10px;y:parent.height - 202px;width:187px;placeholder-text:"新建或输入已有歌单名";text <=> root.target;}
+ KeyButton{x:5px;y:parent.height - 167px;width:195px;text:"+ 将选中歌曲加入歌单";fire=>{root.named("save",root.target);keys.focus();}}
+ for op[j] in ["保存筛选","批量加入","重命名","删除歌单","上移","下移","导入","导出"]:KeyButton{
+ x:5px + mod(j,2)*100px;y:parent.height - 132px + floor(j/2)*32px;width:100px;text:j==3 && root.confirm-delete ? "确认删除" : op;
+ fire=>{if j==3 && !root.confirm-delete{root.confirm-delete=true;}else{root.confirm-delete=false;root.named(["smart","batch","rename","delete","up","down","import","export"][j],root.target);} keys.focus();}}
+ 
  }
  }
  if root.page==2:Rectangle{x:0;y:64px;width:100%;height:root.height - 170px;clip:true;
@@ -158,8 +164,8 @@ export component Studio inherits Window {
  if root.page==4:KeyButton{x:8px;y:4px;text:"↖   展开";fire=>{root.action("page",0);}}
  if root.page==4:Label{x:120px;y:4px;width:parent.width - 128px;height:32px;text:root.actual;font-weight:700;}
  Rectangle {x:0;y:parent.height - 88px;width:100%;height:88px;background:#ff5079;
- if root.page!=4:Path {x:parent.width - 130px;y:-74px;fill:#ff5079;commands:"M 0 74 L 130 0 L 130 75 Z";}
- if root.page!=4:Text {x:parent.width - 70px;y:-31px;text:"RADIO";color:#fff7da;font-weight:900;letter-spacing:1px;}
+ if root.page!=4:Path {x:parent.width - 130px;y:-74px;width:130px;height:75px;fill:#ff5079;commands:"M 0 74 L 130 0 L 130 75 Z";}
+ if root.page!=4:Text {x:parent.width - 70px;y:-31px;text:"RADIO";color:#321933;font-weight:900;letter-spacing:1px;}
  Bar{x:15px;y:0;width:parent.width - 30px;ratio:root.position;ink:#fff9da;seek(v)=>{root.action("seek",round(v*1000));}}
  if root.page!=4:Label{x:20px;y:23px;width:parent.width - 525px;height:26px;text:root.status!="" ? root.status : "RADIO    //    "+root.actual;color:#fff9df;font-size:17px;font-weight:800;}
  if root.page!=4:Label{x:20px;y:50px;width:parent.width - 525px;height:24px;text:root.timing+"      "+root.actual-sub;color:#fff7de;font-size:12px;}

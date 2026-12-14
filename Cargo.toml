@@ -7,6 +7,7 @@ default-run = "side-b"
 [dependencies]
 slint = { version="=1.19.1", default-features=false, features=["std","backend-winit","renderer-software","compat-1-2"], optional=true }
 gpui = { version="=0.2.2", optional=true }
+symphonia={version="0.5.5",features=["all"]}
 rodio = { version="0.20", features=["symphonia-all"] }
 rusqlite = { version="0.37", features=["bundled"] }
 lofty="0.22"

@@ -4,7 +4,7 @@ use std::{collections::{HashMap,BTreeMap},sync::atomic::Ordering,path::PathBuf,t
 use rusqlite::{Connection,params};
 #[derive(Default,Serialize,Deserialize)]
 #[serde(default)]
-pub struct Session{pub volume:f32,pub mode:usize,pub pos:f32,pub queue:Vec<usize>,pub cursor:usize,pub lists:BTreeMap<String,Vec<usize>>,pub history:Vec<usize>,pub counts:HashMap<usize,u32>,pub eq:[i32;10],pub roots:Vec<String>}
+pub struct Session{pub volume:f32,pub mode:usize,pub pos:f32,pub queue:Vec<usize>,pub cursor:usize,pub lists:BTreeMap<String,Vec<usize>>,pub history:Vec<usize>,pub counts:HashMap<usize,u32>,pub eq:[i32;10],pub roots:Vec<String>,pub rules:BTreeMap<String,String>}
 pub struct Deck{
  pub tracks:Vec<Track>,pub s:Session,pub view:Vec<usize>,pub focus:usize,pub kind:String,pub query:String,pub audio:Option<Audio>,pub gains:Gains,pub error:String,pub offset:f32,pub db:Connection,pub lines:Vec<(f32,String)>,pub bag:Vec<usize>,pub back:Vec<usize>
 }
@@ -42,13 +42,14 @@ impl Deck{
  pub fn preview(&self)->Option<usize>{self.view.get(self.focus).copied()}
  pub fn refresh(&mut self){
  let mut list=match self.kind.as_str(){ALL=>(0..self.tracks.len()).collect(), "播放队列"=>self.s.queue.clone(),"最近播放"=>self.s.history.clone(),"常听歌曲"=>{let mut a:Vec<_>=self.s.counts.keys().copied().collect();a.sort_by_key(|k|(std::cmp::Reverse(self.s.counts[k]),*k));a},"最近添加"=>(0..self.tracks.len()).rev().take(100).collect(),k=>self.s.lists.get(k).cloned().unwrap_or_default()};
- let q=self.query.trim().to_lowercase();list.retain(|i|self.tracks.get(*i).is_some_and(|t|q.is_empty()||[&t.title,&t.artist,&t.album].iter().any(|x|x.to_lowercase().contains(&q))));
+ if let Some(rule)=self.s.rules.get(&self.kind){let rule=rule.to_lowercase();list=(0..self.tracks.len()).filter(|i|crate::lists::matches(&self.tracks[*i],&rule,*self.s.counts.get(i).unwrap_or(&0))).collect()}
+ let q=self.query.trim().to_lowercase();list.retain(|i|self.tracks.get(*i).is_some_and(|t|q.is_empty()||crate::lists::matches(t,&q,*self.s.counts.get(i).unwrap_or(&0))));
  self.view=list;self.focus=self.focus.min(self.view.len().saturating_sub(1))
  }
- pub fn browse(&mut self,n:i32){self.focus=self.focus.saturating_add_signed(n as isize).min(self.view.len().saturating_sub(1))}
+ pub fn browse(&mut self,n:i32){if !self.view.is_empty(){self.focus=(self.focus as i32+n).rem_euclid(self.view.len()as i32)as usize}}
  pub fn select(&mut self,k:&str){self.kind=k.into();self.focus=0;self.refresh()}
  pub fn edit(&mut self,name:&str,remove:bool){
- let Some(i)=self.preview()else{return};let k=name.trim();if k.is_empty()||(k!=FAV&&LISTS.contains(&k)){return}
+ let Some(i)=self.preview()else{return};let k=name.trim();if self.s.rules.contains_key(k){self.error="智能歌单按规则自动更新".into();return}if k.is_empty()||(k!=FAV&&LISTS.contains(&k)){return}
  let list=self.s.lists.entry(k.into()).or_default();if remove{list.retain(|x|*x!=i)}else if !list.contains(&i){list.push(i)}
  if self.kind==k{self.refresh()}self.save()
  }

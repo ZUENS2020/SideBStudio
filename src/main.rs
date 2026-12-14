@@ -28,7 +28,7 @@ fn sync(u:&Studio,a:&mut App){
  rows.push(Row{num:format!("{:02}",idx+1).into(),title:t.title.as_str().into(),artist:t.artist.as_str().into(),sub:format!("{}  ·  {}",clock(t.seconds),t.path.rsplit('.').next().unwrap_or_default().to_ascii_uppercase()).into(),idx:idx as i32,selected:j==0})}}
  u.set_songs(ModelRc::new(VecModel::from(rows)));
  u.set_group(d.kind.as_str().into());u.set_count(format!("{:03}  /  {:03}",if d.view.is_empty(){0}else{d.focus+1},d.view.len()).into());
- u.set_lists(ModelRc::new(VecModel::from(LISTS.iter().copied().chain(d.s.lists.keys().filter(|k|*k!=FAV).map(String::as_str)).map(slint::SharedString::from).collect::<Vec<_>>())));
+ u.set_lists(ModelRc::new(VecModel::from(LISTS.iter().copied().chain(d.s.lists.keys().filter(|k|*k!=FAV).map(String::as_str)).chain(d.s.rules.keys().map(String::as_str)).map(slint::SharedString::from).collect::<Vec<_>>())));
  u.set_eq(ModelRc::new(VecModel::from(d.s.eq.to_vec())));
  u.set_status(if a.scanning{"扫描本地音乐…"}else{&d.error}.into());
  u.set_mode(["列表循环","单曲循环","随机播放"][d.s.mode].into());u.set_volume(d.s.volume);
@@ -51,13 +51,19 @@ fn rescan(u:&Studio,a:&mut App){
  a.scanning=false;a.d.install(data);sync(&u,a);
  }));});
 }
-fn folder(u:&Studio){
+fn folder(u:&Studio,mode:String){
  let w=u.as_weak();
  std::thread::spawn(move||{
  use std::os::windows::process::CommandExt;
- if let Ok(o)=std::process::Command::new("powershell.exe").creation_flags(0x08000000).args(["-NoProfile","-STA","-Command",r#"Add-Type -AssemblyName System.Windows.Forms; [Console]::OutputEncoding=[Text.Encoding]::UTF8; $d=New-Object Windows.Forms.FolderBrowserDialog; if($d.ShowDialog() -eq 'OK'){[Console]::Write($d.SelectedPath)}"#]).output(){
+ let picker=match mode.as_str(){
+ "import"=>"$d=New-Object Windows.Forms.OpenFileDialog; $d.Filter='Playlists|*.m3u;*.m3u8;*.pls'; $prop='FileName'",
+ "export"=>"$d=New-Object Windows.Forms.SaveFileDialog; $d.Filter='M3U8|*.m3u8'; $prop='FileName'",
+ _=>"$d=New-Object Windows.Forms.FolderBrowserDialog; $prop='SelectedPath'"
+ };
+ if let Ok(o)=std::process::Command::new("powershell.exe").creation_flags(0x08000000).args(["-NoProfile","-STA","-Command",&format!(r#"Add-Type -AssemblyName System.Windows.Forms; [Console]::OutputEncoding=[Text.Encoding]::UTF8; {picker}; if($d.ShowDialog() -eq 'OK'){{[Console]::Write($d.$prop)}}"#)]).output(){
  let p=String::from_utf8_lossy(&o.stdout).trim().to_owned();
- if std::path::Path::new(&p).is_dir(){let _=w.upgrade_in_event_loop(move|u|APP.with_borrow_mut(|a|{if !a.d.s.roots.contains(&p){a.d.s.roots.push(p)}rescan(&u,a);sync(&u,a)}));}
+ if !p.is_empty()&&mode!="folder"{let _=w.upgrade_in_event_loop(move|u|APP.with_borrow_mut(|a|{let r=if mode=="import"{a.d.import(p.as_ref())}else{a.d.export(p.as_ref())};a.d.error=match r{Ok(())=>"歌单操作完成".into(),Err(e)=>e.to_string()};sync(&u,a)}));}
+ else if std::path::Path::new(&p).is_dir(){let _=w.upgrade_in_event_loop(move|u|APP.with_borrow_mut(|a|{if !a.d.s.roots.contains(&p){a.d.s.roots.push(p)}rescan(&u,a);sync(&u,a)}));}
  }
  });
 }
@@ -66,7 +72,7 @@ fn dispatch(u:&Studio,k:&str,n:i32){
  a.d.error.clear();
  match k{
  "page"=>{let prev=u.get_page();u.set_page(n);if n==4{a.previous=u.window().size().to_logical(u.window().scale_factor());u.window().set_size(slint::LogicalSize::new(540.,146.))}else if prev==4{u.window().set_size(a.previous)}}
- "folder"=>folder(u),"scan"=>rescan(u,a),
+ "folder"=>folder(u,k.into()),"scan"=>rescan(u,a),
  "quit"=>{a.d.save();let _=slint::quit_event_loop();return}
  "open"=>{let _=u.show();u.window().set_minimized(false);}
  "eq"|"flat"=>{if k=="flat"{a.d.s.eq=[0;10]}else{a.d.s.eq[n as usize/100]=12-n%100}
@@ -86,9 +92,17 @@ fn tray(u:&Studio)->Option<tray_icon::TrayIcon>{
  let w=u.as_weak();MenuEvent::set_event_handler(Some(move|e:MenuEvent|{let _=w.upgrade_in_event_loop(move|u|if e.id.0=="prev"{dispatch(&u,"next",-1)}else{dispatch(&u,&e.id.0,1)});}));
  Some(tr)
 }
+fn shortcuts(u:&Studio)->Option<global_hotkey::GlobalHotKeyManager>{
+ use global_hotkey::{*,hotkey::*};
+ let manager=GlobalHotKeyManager::new().ok()?;let mut ids=vec![];
+ for(code,step)in [(Code::KeyJ,-1),(Code::KeyK,0),(Code::KeyL,1)]{let key=HotKey::new(Some(Modifiers::CONTROL|Modifiers::ALT),code);if manager.register(key).is_ok(){ids.push((key.id(),step));}}
+ let w=u.as_weak();GlobalHotKeyEvent::set_event_handler(Some(move|e:GlobalHotKeyEvent|{if e.state==HotKeyState::Pressed{if let Some(&(_,step))=ids.iter().find(|v|v.0==e.id){let _=w.upgrade_in_event_loop(move|u|dispatch(&u,if step==0{"toggle"}else{"next"},step));}}}));
+ Some(manager)
+}
 fn main()->Result<(),Box<dyn std::error::Error>>{
  let u=Studio::new()?;
  let test=std::env::args().any(|x|x=="--snapshot"||x=="--bench");
+ let _hot=if test{None}else{shortcuts(&u)};
  let tr=if test{None}else{tray(&u)};
  if tr.is_some(){let w=u.as_weak();u.window().on_close_requested(move||{if let Some(u)=w.upgrade(){let _=u.hide();}slint::CloseRequestResponse::KeepWindowShown});}
  let w=u.as_weak();let motion=Rc::new(Timer::default());
@@ -96,8 +110,8 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
  if k=="step"&&!u.get_reduced(){let now=std::time::Instant::now();let h=u.as_weak();let weak=Rc::downgrade(&motion);
  motion.start(TimerMode::Repeated,Duration::from_millis(13),move||{let t=(now.elapsed().as_secs_f32()/0.22).min(1.);h.unwrap().set_shift(n as f32*(1.-t).powi(3));if t==1.{if let Some(timer)=weak.upgrade(){timer.stop()}}});}
  });
- let w=u.as_weak();u.on_named(move|k,name|APP.with_borrow_mut(|a|{let u=w.unwrap();match k.as_str(){
- "search"=>{a.d.query=name.into();a.d.focus=0;a.d.refresh()},"list"=>{a.d.select(&name);u.set_target(if LISTS.contains(&name.as_str()){"".into()}else{name})},"remove"=>a.d.edit(&name,true),"save"=>{if name.trim().is_empty(){a.d.error="请先输入歌单名".into()}else{a.d.edit(&name,false)}},_=>{}}
+ let w=u.as_weak();u.on_named(move|k,name|APP.with_borrow_mut(|a|{let u=w.unwrap();a.d.error.clear();match k.as_str(){
+ "search"=>{a.d.query=name.into();a.d.focus=0;a.d.refresh()},"list"=>{a.d.select(&name);u.set_target(if LISTS.contains(&name.as_str()){"".into()}else{name})},"remove"=>a.d.edit(&name,true),"save"=>{if name.trim().is_empty(){a.d.error="请先输入歌单名".into()}else{a.d.edit(&name,false)}},"import"|"export"=>folder(&u,k.into()),_=>if let Err(e)=a.d.arrange(&k,&name){a.d.error=e.to_string()}}
  sync(&u,a)
  }));
  let w=u.as_weak();u.on_point(move|x,y|APP.with_borrow_mut(|a|{if (a.xy.0-x).abs()+(a.xy.1-y).abs()>0.007{a.xy=(x,y);draw(&w.unwrap(),a)}}));

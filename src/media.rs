@@ -1,4 +1,4 @@
-use std::{fs::File,io::{self,Read,Seek,SeekFrom,BufReader},path::Path,time::Duration};
+use std::{fs::File,io::{self,Read,Seek,SeekFrom},path::Path,time::Duration};
 use aes::{Aes128,cipher::{BlockDecrypt,KeyInit}};
 use base64::Engine;
 use lofty::{prelude::*,file::AudioFile};
@@ -37,12 +37,22 @@ fn open(path:&str,art:bool)->Result<(Stream,Value,Vec<u8>)>{
  let mut pic=vec![0;if art{n as usize}else{0}];f.read_exact(&mut pic)?;f.seek(SeekFrom::Start(base))?;
  Ok((Stream{f,base,mask:Some(mask),pos:0},meta,pic))
 }
-pub fn decoder(path:&str)->Result<rodio::Decoder<BufReader<Stream>>>{Ok(rodio::Decoder::new(BufReader::new(open(path,false)?.0))?)}
+impl symphonia::core::io::MediaSource for Stream{
+ fn is_seekable(&self)->bool{true}
+ fn byte_len(&self)->Option<u64>{Some(self.f.metadata().ok()?.len().checked_sub(self.base)?)}
+}
+pub fn decoder(path:&str)->Result<Box<dyn Source<Item=i16>+Send>>{
+ let p=path.to_lowercase();
+ if ["mflac","kgm","qmc","mgg","kwm","vpr"].contains(&p.rsplit('.').next().unwrap_or("")){return Err("此私有格式需要适配器".into())}
+ match crate::native::Native::open(open(path,false)?.0){
+ Ok(d)=>Ok(Box::new(d)),Err(e) if p.ends_with(".ncm")=>Err(e.into()),Err(_)=>Ok(Box::new(crate::extra::Pipe::spawn(path,Duration::ZERO)?))}
+}
 pub fn track(path:&str)->Track{
  let mut t=Track{path:path.into(),title:Path::new(path).file_stem().unwrap_or_default().to_string_lossy().into_owned(),..Default::default()};
  if path.to_lowercase().ends_with(".ncm"){
  if let Ok((_,m,_))=open(path,false){let m=m.get("mainMusic").unwrap_or(&m);if let Some(v)=m["musicName"].as_str(){t.title=v.into()}t.artist=m["artist"].as_array().into_iter().flatten().filter_map(|x|x[0].as_str().or(x.as_str())).collect::<Vec<_>>().join(" / ");t.album=m["album"].as_str().unwrap_or("").into();t.seconds=m["duration"].as_f64().unwrap_or_default()as f32/1000.;}
  }else if let Ok(v)=lofty::read_from_path(path){t.seconds=v.properties().duration().as_secs_f32();if let Some(tag)=v.primary_tag().or(v.first_tag()){if let Some(s)=tag.title(){t.title=s.into()} t.artist=tag.artist().unwrap_or_default().into_owned(); t.album=tag.album().unwrap_or_default().into_owned()}}
+ if t.seconds<=0.&&matches!(path.rsplit('.').next().unwrap_or("").to_lowercase().as_str(),"m4a"|"aac"|"ogg"|"opus"|"wma"|"ape"|"wv"|"tta"|"mpc"|"dsf"|"dff"|"ac3"|"dts"){t.seconds=crate::extra::duration(path)}
  t
 }
 pub fn cover(path:&str)->Option<image::RgbImage>{
@@ -50,14 +60,14 @@ pub fn cover(path:&str)->Option<image::RgbImage>{
  let img=bytes.and_then(|b|image::load_from_memory(&b).ok()).or_else(||[p.with_extension("jpg"),p.with_extension("png"),p.with_file_name("cover.jpg"),p.with_file_name("folder.jpg")].iter().find_map(|x|image::open(x).ok()))?;
  Some(img.thumbnail(640,640).to_rgb8())
 }
-pub fn files(root:&str)->Vec<String>{walkdir::WalkDir::new(root).into_iter().filter_entry(|e|!e.file_name().eq_ignore_ascii_case("resource")||!root.to_lowercase().ends_with("cloudmusic")).flatten().filter(|e|e.file_type().is_file()&&matches!(e.path().extension().unwrap_or_default().to_string_lossy().to_lowercase().as_str(),"mp3"|"ncm"|"ogg"|"flac"|"wav"|"aac"|"m4a"|"opus"|"aiff"|"wma"|"ape"|"wv"|"alac"|"mflac"|"kgm"|"qmc"|"mgg"|"kwm"|"vpr")).map(|e|e.path().to_string_lossy().into_owned()).collect()}
+pub fn files(root:&str)->Vec<String>{walkdir::WalkDir::new(root).into_iter().filter_entry(|e|!e.file_name().eq_ignore_ascii_case("resource")||!root.to_lowercase().ends_with("cloudmusic")).flatten().filter(|e|e.file_type().is_file()&&matches!(e.path().extension().unwrap_or_default().to_string_lossy().to_lowercase().as_str(),"mp3"|"ncm"|"ogg"|"flac"|"wav"|"aac"|"m4a"|"opus"|"aiff"|"wma"|"ape"|"wv"|"alac"|"mflac"|"kgm"|"qmc"|"mgg"|"kwm"|"vpr"|"tta"|"mpc"|"ac3"|"dts"|"dsf"|"dff"|"aif")).map(|e|e.path().to_string_lossy().into_owned()).collect()}
 pub fn check(path:&str)->Result<()>{
  let mut d=decoder(path)?;let count=d.sample_rate()as usize*d.channels()as usize/4;
  if d.by_ref().take(count).count()!=count{return Err("short".into())}
  d.try_seek(Duration::from_secs(7))?;if d.next().is_none(){return Err("seek EOF".into())}Ok(())
 }
 pub fn lyrics(path:&str)->Vec<(f32,String)>{
- let raw=std::fs::read_to_string(Path::new(path).with_extension("lrc")).unwrap_or_default();let mut lines=vec![];
+ let raw=std::fs::read_to_string(Path::new(path).with_extension("lrc")).ok().or_else(||{let f=lofty::read_from_path(path).ok()?;f.primary_tag().or(f.first_tag())?.get_string(&lofty::tag::ItemKey::Lyrics).map(String::from)}).unwrap_or_default();let mut lines=vec![];
  for line in raw.lines(){let mut rest=line.trim_start_matches('\u{feff}');let mut times=vec![];while let Some((time,text))=rest.strip_prefix('[').and_then(|x|x.split_once(']')){rest=text;if let Some((a,b))=time.split_once(':'){if let(Ok(m),Ok(s))=(a.parse::<f32>(),b.parse::<f32>()){times.push(m*60.+s)}}}for t in times{lines.push((t,rest.to_owned()))}}
- lines.sort_by(|a,b|a.0.total_cmp(&b.0));lines
+ if lines.is_empty()&&!raw.is_empty(){lines.push((0.,raw))}lines.sort_by(|a,b|a.0.total_cmp(&b.0));lines
 }
