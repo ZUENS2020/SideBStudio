@@ -1,0 +1,121 @@
+// Custom titlebar for desktops without native macOS window controls.
+// The window manager owns drag, snap, and resize on the active monitor.
+export component TitleStrip inherits WindowMoveArea {
+    // Windows must start the OS move from the press. Waiting for the
+    // drag threshold twice loses short gestures on a frameless window.
+    in property <bool> immediate;
+    enabled: !immediate;
+    callback grab();
+    callback zoom();
+    out property <bool> hovering: strip.has-hover;
+    strip := TouchArea {
+        pointer-event(e) => {
+            if root.immediate && e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                root.grab();
+            }
+        }
+        double-clicked => { root.zoom(); }
+    }
+}
+
+component Light inherits Rectangle {
+    in property <color> tint;
+    in property <color> rim;
+    in property <bool> vivid;
+    in property <bool> reveal;
+    in property <bool> reduced;
+    in property <string> label;
+    out property <bool> hovering: hit.has-hover;
+    callback trigger();
+    width: 20px;
+    height: 26px;
+    accessible-role: button;
+    accessible-label: label;
+    accessible-action-default => { root.trigger(); }
+    Rectangle {
+        width: 13px;
+        height: 13px;
+        border-radius: 6.5px;
+        background: root.vivid ? root.tint : #85858c62;
+        border-width: 0.8px;
+        border-color: root.vivid ? root.rim : #58586027;
+        animate background, border-color { duration: root.reduced ? 0ms : 105ms; }
+        Rectangle {
+            border-radius: parent.border-radius;
+            background: #22130742;
+            opacity: hit.pressed && hit.has-hover ? 1 : 0;
+            animate opacity { duration: root.reduced ? 0ms : 65ms; }
+        }
+        Rectangle {
+            width: 8px;
+            height: 8px;
+            opacity: root.reveal ? 1 : 0;
+            animate opacity { duration: root.reduced ? 0ms : 75ms; }
+            @children
+        }
+    }
+    hit := TouchArea { clicked => { root.trigger(); } }
+}
+
+export component WindowLights inherits Rectangle {
+    in property <bool> focused;
+    in property <bool> zoomed;
+    in property <bool> mini;
+    in property <bool> reduced;
+    callback dismiss();
+    callback minimize();
+    callback zoom();
+    property <bool> reveal: red.hovering || yellow.hovering || green.hovering;
+    property <bool> lit: focused || reveal;
+    height: 26px;
+    width: 60px;
+    red := Light {
+        x: 0;
+        label: "关闭窗口";
+        tint: #ff5f57;
+        rim: #e44840;
+        vivid: root.lit;
+        reveal: root.reveal;
+        reduced: root.reduced;
+        trigger => { root.dismiss(); }
+        Path {
+            width: 8px; height: 8px;
+            viewbox-width: 8; viewbox-height: 8;
+            stroke: #711512; stroke-width: 1.3px; stroke-line-cap: round;
+            commands: "M1.6 1.6L6.4 6.4 M1.6 6.4L6.4 1.6";
+        }
+    }
+    yellow := Light {
+        x: 20px;
+        label: "最小化窗口";
+        tint: #ffbd2e;
+        rim: #e6a218;
+        vivid: root.lit;
+        reveal: root.reveal;
+        reduced: root.reduced;
+        trigger => { root.minimize(); }
+        Rectangle { width: 7px; height: 1.4px; border-radius: 0.7px; background: #83520b; }
+    }
+    green := Light {
+        x: 40px;
+        label: root.mini ? "返回完整播放器" : root.zoomed ? "还原窗口" : "最大化窗口";
+        tint: #28c840;
+        rim: #12a82d;
+        vivid: root.lit;
+        reveal: root.reveal;
+        reduced: root.reduced;
+        trigger => { root.zoom(); }
+        if !root.zoomed: Path {
+            width: 8px; height: 8px;
+            viewbox-width: 8; viewbox-height: 8;
+            fill: #075312;
+            commands: "M0.9 0.9H5.7L0.9 5.7Z M7.1 7.1H2.3L7.1 2.3Z";
+        }
+        if root.zoomed: Path {
+            width: 8px; height: 8px;
+            viewbox-width: 8; viewbox-height: 8;
+            fill: #075312;
+            commands: "M3.4 3.4H0L3.4 0Z M4.6 4.6H8L4.6 8Z";
+        }
+    }
+}

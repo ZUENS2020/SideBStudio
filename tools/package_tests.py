@@ -207,6 +207,8 @@ def run(args, data):
             f"Native window {mode} passed, {time.monotonic() - start:.2f}s", flush=True
         )
 
+    if sys.platform != "darwin":
+        invoke("chrome", "chrome")
     invoke("empty", "empty")
     invoke("large", "large", size=(960, 635))
     invoke("watch", "watch", lib)

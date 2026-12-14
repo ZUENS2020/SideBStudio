@@ -4,11 +4,15 @@
 
 一个独立窗口同时拥有本地音频设备、资料库和所有页面。首次启动只需添加音乐目录。没有插件时仍可浏览首页、资料库、播放列表、队列、沉浸页和设置。程序不依赖壁纸、系统播放器或登录会话。上版的双窗口设计已退役，见 [0.5 记录](history/PLAN-0.5.md)。
 
+## 窗口
+
+Windows 和 Linux 在内容区左上角绘制关闭、最小化和缩放按钮。布局参考 [Mac 窗口操作](https://support.apple.com/zh-cn/guide/mac-help/mchlp2469/27/mac/27)。播放页的全屏入口独立于窗口最大化。Windows 在标题区按下时调用 winit 的原生拖动，Linux 采用 Slint 的 WindowMoveArea。边缘缩放由窗口管理器处理。Windows 通过 [winit 的窗口扩展](https://docs.rs/winit/0.30.13/winit/platform/windows/trait.WindowExtWindows.html) 请求系统阴影与圆角。原生 macOS 保留系统按钮。
+
 ## 模块边界
 
 | 模块 | 责任 |
 | --- | --- |
-| `src/main.rs`、`src/ui.rs`、`src/library_ui.rs` | 完整 Slint 窗口、页面与菜单、保留滚动位置的资料库、按需获取封面 |
+| `src/main.rs`、`src/ui.rs`、`src/window.slint`、`src/library_ui.rs` | 完整 Slint 窗口、页面与菜单、保留滚动位置的资料库、按需获取封面 |
 | `src/deck.rs`、`src/lists.rs`、`src/audio.rs` | 本地会话、SQLite、歌单、智能筛选、输出与均衡器 |
 | `engine` | 目录发现、常见格式、标签、插件清单与进程协议 |
 | `plugins/ncm`、`plugins/converter` | 文件格式适配、按需转码。主程序接收标签、封面与 PCM |

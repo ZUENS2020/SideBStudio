@@ -336,11 +336,50 @@ pub fn connect(u: &Studio, validating: bool) {
     let weak = u.as_weak();
     #[cfg(windows)]
     let mut pacer = crate::cadence::Pacer::new(weak.clone());
+    #[cfg(windows)]
+    let mut chrome_id = None;
     let mut display = Instant::now()
         .checked_sub(Duration::from_secs(3))
         .unwrap_or_else(Instant::now);
     u.window().on_winit_window_event(move |window, event| {
         if let Some(u) = weak.upgrade() {
+            if let WindowEvent::Resized(size) = event
+                && u.get_page() != 4
+                && !window.is_fullscreen()
+                && !window.is_maximized()
+                && !window.is_minimized()
+                && window.with_winit_window(|w| !w.is_maximized() && w.fullscreen().is_none())
+                    == Some(true)
+            {
+                let normal = slint::PhysicalSize::new(size.width, size.height)
+                    .to_logical(window.scale_factor());
+                if normal.width >= 929. && normal.height >= 609. {
+                    APP.with(|a| {
+                        if let Ok(mut a) = a.try_borrow_mut() {
+                            a.previous = normal;
+                        }
+                    });
+                }
+            }
+            if let WindowEvent::Focused(active) = event {
+                u.set_window_focused(*active);
+            }
+            #[cfg(windows)]
+            if matches!(
+                event,
+                WindowEvent::RedrawRequested | WindowEvent::Focused(true)
+            ) {
+                use slint::winit_030::winit::platform::windows::{
+                    CornerPreference, WindowExtWindows,
+                };
+                window.with_winit_window(|w| {
+                    if chrome_id != Some(w.id()) {
+                        chrome_id = Some(w.id());
+                        w.set_undecorated_shadow(true);
+                        w.set_corner_preference(CornerPreference::Round);
+                    }
+                });
+            }
             if matches!(
                 event,
                 WindowEvent::Moved(_) | WindowEvent::ScaleFactorChanged { .. }

@@ -26,8 +26,9 @@ struct App {
     watch: Option<notify::RecommendedWatcher>,
     mini_from: i32,
     previous: slint::LogicalSize,
+    return_zoomed: bool,
 }
-thread_local! {static APP:RefCell<App>=RefCell::new(App{d:Deck::new(),shelf:Default::default(),pending:None,scanning:false,rescan_pending:false,watch:None,mini_from:12,previous:slint::LogicalSize::new(1120.,690.)});}
+thread_local! {static APP:RefCell<App>=RefCell::new(App{d:Deck::new(),shelf:Default::default(),pending:None,scanning:false,rescan_pending:false,watch:None,mini_from:12,return_zoomed:false,previous:slint::LogicalSize::new(1180.,758.)});}
 fn progress(u: &Studio, d: &Deck) {
     let end = d
         .current()
@@ -276,7 +277,13 @@ fn dispatch(u: &Studio, k: &str, n: i32) {
         return;
     }
     if k == "page" && n == 4 && u.get_page() != 4 {
-        APP.with_borrow_mut(|a| a.mini_from = u.get_page());
+        APP.with_borrow_mut(|a| {
+            a.mini_from = u.get_page();
+            a.return_zoomed = u.window().is_maximized();
+            if !a.return_zoomed && !u.window().is_fullscreen() {
+                a.previous = u.window().size().to_logical(u.window().scale_factor());
+            }
+        });
     }
     APP.with_borrow_mut(|a| {
         a.d.error.clear();
@@ -380,7 +387,6 @@ fn dispatch(u: &Studio, k: &str, n: i32) {
                     )));
                 }
                 if n == 4 {
-                    a.previous = u.window().size().to_logical(u.window().scale_factor());
                     let w = u.as_weak();
                     u.window().set_maximized(false);
                     Timer::single_shot(Duration::from_millis(30), move || {
@@ -391,7 +397,19 @@ fn dispatch(u: &Studio, k: &str, n: i32) {
                         }
                     });
                 } else if prev == 4 {
-                    u.window().set_size(a.previous)
+                    u.window().set_size(a.previous);
+                    if a.return_zoomed {
+                        // First restore the regular bounds, or unmaximizing
+                        // later would return to the mini player's geometry.
+                        let w = u.as_weak();
+                        Timer::single_shot(Duration::from_millis(40), move || {
+                            if let Some(u) = w.upgrade()
+                                && u.get_page() != 4
+                            {
+                                u.window().set_maximized(true);
+                            }
+                        });
+                    }
                 }
             }
             "folder" | "lyric-dir" => folder(u, k.into(), None),
@@ -584,6 +602,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Err(std::fs::TryLockError::Error(e)) => return Err(e.into()),
     }
     let u = Studio::new()?;
+    // Native macOS already supplies the traffic lights and desktop gestures.
+    u.set_custom_frame(!cfg!(target_os = "macos"));
+    #[cfg(windows)]
+    {
+        use slint::winit_030::WinitWindowAccessor;
+        let weak = u.as_weak();
+        u.set_direct_drag(true);
+        u.on_drag_window(move || {
+            if let Some(u) = weak.upgrade()
+                && !u.window().is_fullscreen()
+            {
+                u.window().with_winit_window(|w| {
+                    let _ = w.drag_window();
+                });
+            }
+        });
+    }
     let (loader, requests) = std::sync::mpsc::channel::<side_b::audio::Open>();
     let w = u.as_weak();
     std::thread::spawn(move || {
@@ -666,7 +701,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             u.invoke_action("nav".into(), 1);
             assert_eq!(u.get_page(), 10);
             u.invoke_action("nav".into(), 3);
-            assert_eq!(u.get_songs().row_count(), 38);
+            let (track_count, ncm_count) = APP.with_borrow(|a| {
+                let tracks = a.d.tracks.iter().filter(|t| !t.offline);
+                (
+                    tracks.clone().count(),
+                    tracks
+                        .filter(|t| t.path.to_ascii_lowercase().ends_with(".ncm"))
+                        .count(),
+                )
+            });
+            assert!(track_count > 1 && ncm_count > 0);
+            assert_eq!(u.get_songs().row_count(), track_count);
             if APP.with_borrow(|a| a.d.s.lists.contains_key("Empty")) {
                 u.invoke_named("list".into(), "Empty".into());
             } else {
@@ -680,7 +725,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             assert_eq!(u.get_songs().row_count(), 1);
             u.invoke_named("list".into(), ALL.into());
             u.invoke_named("search".into(), "ext:ncm".into());
-            assert_eq!(u.get_count().as_str(), "001  /  033");
+            assert_eq!(u.get_count().as_str(), format!("001  /  {ncm_count:03}"));
             u.invoke_named("search".into(), "".into());
             u.invoke_action("eq".into(), 502);
             u.invoke_action("flat".into(), 0);
@@ -691,7 +736,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             APP.with_borrow_mut(|a| a.d.volume(0.));
             u.invoke_action("enter".into(), 0);
             u.invoke_action("panel".into(), 0);
-            assert_eq!(u.get_upcoming().row_count(), 38);
+            assert_eq!(u.get_queue_count() as usize, track_count);
+            assert!(u.get_upcoming().row_count() > 0);
             u.invoke_action("queued".into(), 0);
             u.invoke_action("panel".into(), 0);
             let before = APP.with_borrow(|a| a.d.current());

@@ -1,5 +1,6 @@
 slint::slint! {
 #[edition = "1.19"]
+import { WindowLights, TitleStrip } from "window.slint";
 import { ScrollView, AboutSlint } from "std-widgets.slint";
 export struct VerseImage {pic:image,left:float,top:float,span:float,extent:float}
 export struct Widget {key:string,title:string,badge:string}
@@ -164,7 +165,15 @@ component Rail inherits Rectangle {
 
 export component Studio inherits Window {
  title:"Side B Studio";icon:@image-url("icons/app.svg");preferred-width:1180px;preferred-height:758px;
- min-width:page==4 ? 520px : 930px;min-height:page==4 ? 114px : 610px;background:#fff;
+ min-width:page==4 ? 520px : 930px;min-height:page==4 ? 138px : 610px;background:#fff;
+ in property<bool> custom-frame:true;
+ in property<bool> direct-drag;
+ callback drag-window();
+ in property<bool> window-focused:true;
+ no-frame:root.custom-frame;
+ resize-border-width:root.custom-frame && !root.full-screen && !root.maximized ? 6px : 0px;
+ property<bool> chrome:root.custom-frame && !root.full-screen;
+ function zoom-window() { if root.page==4 {root.action("restore",0);} else if !root.full-screen {root.maximized=!root.maximized;} }
  in property<float> probe-scroll;
  property<float> scroll-test:root.probe-scroll;
  animate scroll-test{duration:1320ms;easing:ease-in-out;}
@@ -350,8 +359,9 @@ export component Studio inherits Window {
  Rectangle{visible:root.underlay;x:0;y:0;width:root.side;height:100%;background:#f4f4f6;
  Image{source:root.ambient;width:100%;height:100%;image-fit:ImageFit.cover;opacity:0.085;}
  Rectangle{x:parent.width - 1px;width:1px;background:#dedee0;}
- Image{x:21px;y:21px;width:29px;height:29px;source:@image-url("icons/app.svg");}
- T{x:59px;y:17px;height:36px;text:"Side B";font-weight:800;font-size:22px;letter-spacing:-0.6px;}
+ Image{x:root.chrome ? root.side - 97px : 21px;y:root.chrome ? 19px : 21px;width:root.chrome ? 22px : 29px;height:self.width;source:@image-url("icons/app.svg");}
+ T{x:root.chrome ? root.side - 68px : 59px;y:root.chrome ? 12px : 17px;height:36px;text:"Side B";font-weight:800;font-size:root.chrome ? 17px : 22px;letter-spacing:-0.6px;}
+ if root.chrome:TitleStrip{immediate:root.direct-drag;grab=>{root.drag-window();}x:6px;y:6px;height:55px;width:parent.width - 6px;zoom=>{root.zoom-window();}}
  Field{x:15px;y:69px;width:parent.width - 30px;search:true;hint:"搜索";focused=>{if root.query==""{root.action("nav",8);}}text <=> root.query;edited(s)=>{root.named("search",s);}accepted=>{root.action("enter",0);keys.focus();}}
  Nav{x:11px;y:111px;width:parent.width - 24px;title:"主页";active:root.browser==12;icon:"grid";fire=>{keys.focus();root.action("nav",7);}}
  ScrollView{x:8px;y:158px;width:parent.width - 16px;height:parent.height - 219px;content-height:403px + max(0,root.lists.length - 7)*37px + (root.widgets-side.length>0 ? 41px + root.widgets-side.length*37px : 0px);horizontal-scrollbar-policy:always-off;
@@ -381,6 +391,7 @@ export component Studio inherits Window {
  Nav{x:11px;y:parent.height - 47px;width:parent.width - 23px;title:"设置";icon:"settings";active:root.browser==15 || root.browser==3 || (root.browser>=5 && root.browser<=8);fire=>{root.action("page",3);}}
  }
  Rectangle{visible:root.underlay;cache-rendering-hint:root.expansion>0 && root.underlay;x:root.side + 31px;y:24px + (1 - root.reveal)*15px;width:parent.width - root.side - 62px;height:parent.height - (root.grid || root.table || root.browser==12 ? 30px : 115px);
+ if root.chrome:TitleStrip{immediate:root.direct-drag;grab=>{root.drag-window();}x: -31px;y: -18px;height:57px;width:parent.width + 56px;zoom=>{root.zoom-window();}}
  if root.browser==13:Rectangle{
  T{x:0;y:0;height:46px;text:"搜索";font-size:30px;font-weight:800;}
  T{x:0;y:55px;height:24px;text:"浏览分类";font-size:19px;font-weight:700;}
@@ -556,7 +567,7 @@ export component Studio inherits Window {
  TouchArea{moved=>{if self.pressed{root.action("eq",i*100+round(24*clamp((self.mouse-y - 38px)/(self.height - 82px),0,1)));}}clicked=>{root.action("eq",i*100+round(24*clamp((self.mouse-y - 38px)/(self.height - 82px),0,1)));}}
  }}
  if root.browser==5:Rectangle{x:0;y:136px;width:100%;height:parent.height - 140px;
- T{x:0;y:0;height:36px;text:"Side B Studio   0.6.0";font-size:22px;font-weight:700;}
+ T{x:0;y:0;height:36px;text:"Side B Studio   0.6.1";font-size:22px;font-weight:700;}
  T{x:0;y:45px;width:100%;height:98px;text:"本地资料库 · 独立播放器" + (root.display-hz>0 ? "   ·   跟随屏幕 " + root.display-hz + " Hz" : "") + "\n空格键播放或暂停，左右方向键切歌\n搜索支持 artist:、album:、ext:、plays>=、sec>=，用 & 和 | 组合条件。";}
  Btn{x:0;y:163px;width:136px;text:"添加音乐文件夹";fire=>{root.action("folder",0);}}
  Btn{x:148px;y:163px;text:"重新扫描";fire=>{root.action("scan",0);}}
@@ -648,8 +659,9 @@ export component Studio inherits Window {
   fire=>{root.action(["shuffle","next","toggle","next","repeat"][i],i==1 ? -1 : 1);}
  }
  }
- corner:=TouchArea{x:0;y:0;width:195px;height:93px;}
- Frost{x:16px;y:15px;width:132px;height:42px;opacity:(!root.darken || corner.has-hover || backbtn.over || expandbtn.over || minibtn.over) ? root.expansion : 0;
+ corner:=TouchArea{x:0;y:0;width:root.chrome ? 256px : 195px;height:93px;}
+ deck-grip:=TitleStrip{immediate:root.direct-drag;grab=>{root.drag-window();}visible:root.chrome;x:6px;y:6px;height:42px;width:parent.width - 12px;zoom=>{root.zoom-window();}}
+ Frost{x:root.chrome ? 87px : 16px;y:root.chrome ? 9px : 15px;width:132px;height:42px;opacity:(!root.darken || corner.has-hover || deck-grip.hovering || backbtn.over || expandbtn.over || minibtn.over) ? root.expansion : 0;
  animate opacity {duration:root.still ? 0ms : 220ms;easing:ease-out;}
  backbtn:=Transport{x:3px;icon:"back";fire=>{root.action("listen",0);}}
  expandbtn:=Transport{x:45px;icon:"expand";size:17px;fire=>{root.action("full",0);}}
@@ -750,7 +762,8 @@ export component Studio inherits Window {
 if page==4:Rectangle{
  Image{source:root.ambient;width:100%;height:100%;image-fit:ImageFit.cover;}
  Rectangle{background:#ffffffca;}
- Art{x:16px;width:98px;height:98px;pic:root.cover;}
+ Art{x:16px;y:root.chrome ? 41px : (parent.height - self.height)/2;width:root.chrome ? min(98px,parent.height - 54px) : 98px;height:self.width;pic:root.cover;}
+ if root.chrome:TitleStrip{immediate:root.direct-drag;grab=>{root.drag-window();}x:6px;y:6px;width:parent.width - 53px;height:54px;zoom=>{root.zoom-window();}}
  T{x:130px;y:12px;height:25px;width:parent.width - 178px;text:root.actual;font-size:16px;font-weight:700;}
  T{x:130px;y:39px;height:21px;width:parent.width - 179px;text:root.actual-sub;color:#858589;}
  Bar{x:130px;y:64px;width:parent.width - 158px;ratio:root.position;seek(v)=>{root.action("seek",round(v*1000));}}
@@ -817,6 +830,11 @@ if page==4:Rectangle{
    }
    for action[i] in root.widget-actions:Btn{x:24px+i*145px;y:parent.height - 59px;width:136px;red:i==0;text:action;fire=>{root.choose-widget(i);}}
   }
+ }
+ if root.chrome:WindowLights {
+  x:13px; y:root.page==4 ? 9px : 17px;
+  focused:root.window-focused; zoomed:root.maximized; mini:root.page==4; reduced:root.still;
+  dismiss=>{root.close();} minimize=>{root.minimized=true;} zoom=>{root.zoom-window();}
  }
 }
 }

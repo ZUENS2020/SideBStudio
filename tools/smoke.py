@@ -14,7 +14,7 @@ with tempfile.TemporaryDirectory() as d:
     catalog = provision(d)
     if not os.environ.get("SIDEB_TEST_LIBRARY"):
         raise SystemExit(
-            "Provide SIDEB_TEST_LIBRARY with the 38-song comparison library"
+            "Provide SIDEB_TEST_LIBRARY with a small comparison library with NCM and multiple albums"
         )
     for trial in range(3):
         p = subprocess.Popen(

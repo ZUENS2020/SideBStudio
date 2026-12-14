@@ -1,5 +1,6 @@
 //! Optional real-window probes. Only compiled with --features view-tests.
 //! Caller supplies a temporary SIDEB_HOME with a muted, local queue.
+mod window;
 use super::*;
 use std::{io::Write, process::Stdio, rc::Rc, time::Instant};
 thread_local! {static COST:RefCell<Vec<(Instant,Duration)>>=const{RefCell::new(Vec::new())};}
@@ -490,6 +491,14 @@ fn scenario(u: &Studio) {
         // Set the level only on our short-lived, instrumented child.
         u.window()
             .with_winit_window(|w| w.set_window_level(WindowLevel::AlwaysOnTop));
+    }
+    if matches!(mode.as_str(), "drag" | "drag-mini") {
+        window::manual_drag(u, mode == "drag-mini");
+        return;
+    }
+    if mode == "chrome" {
+        window::run(u);
+        return;
     }
     if library(u, &mode) {
         return;

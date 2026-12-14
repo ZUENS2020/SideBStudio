@@ -74,6 +74,26 @@ impl Typesetter {
         b.push_default(StyleProperty::OverflowWrap(OverflowWrap::Anywhere));
         let mut layout = b.build(text);
         layout.break_all_lines(Some(w));
+        // Keep a trailing kana or short word with its neighbours. Reflow
+        // already-shaped clusters, so karaoke byte ranges and sizes survive.
+        // Leave explicit lines and end-aligned duet voices anchored as written.
+        if !right
+            && !layout.is_rtl()
+            && (2..=3).contains(&layout.len())
+            && !text.contains(['\r', '\n'])
+            && layout
+                .lines()
+                .next_back()
+                .is_some_and(|line| line.metrics().advance < w * 0.32)
+        {
+            let n = layout.len();
+            let total: f32 = layout.lines().map(|l| l.metrics().advance).sum();
+            let balanced = (total / n as f32 + fs * 0.72).min(w);
+            layout.break_all_lines(Some(balanced));
+            if layout.len() != n {
+                layout.break_all_lines(Some(w));
+            }
+        }
         layout.align(
             if right {
                 Alignment::Right
@@ -413,6 +433,19 @@ impl Ink {
 mod tests {
     use super::*;
     use lyric_format::parse;
+    #[test]
+    fn a_short_japanese_tail_stays_with_the_phrase() {
+        let mut t = Typesetter::new();
+        let text = "あいうえおかきくけこさ";
+        let wide = t.shape(text, 1400., 44., false, false);
+        let width = wide.width() * 0.94;
+        assert!(width > 0.);
+        let wrapped = t.shape(text, width, 44., false, false);
+        assert_eq!(wrapped.len(), 2);
+        let last = wrapped.lines().next_back().unwrap();
+        assert!(text[last.text_range()].chars().count() >= 3);
+        assert_eq!(last.text_range().end, text.len());
+    }
     #[test]
     fn singing_changes_light_without_moving_glyphs() {
         let mut t = Typesetter::new();

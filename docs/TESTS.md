@@ -1,4 +1,4 @@
-# Side B 0.6.0 构建与验证
+# Side B 0.6.1 构建与验证
 
 记录于 2026 年 12 月 14 日。历史数据见 [0.5 验收记录](history/TESTS-0.5.md)。0.6 的主程序直接打开完整界面，以前测得的目录小播放器启动和内存数据不适用于此版本。
 
@@ -12,7 +12,7 @@ cargo test --workspace --release --locked
 cargo build --workspace --release --bins --locked
 python tools/package_tests.py
 python tools/package.py
-python tools/verify_release.py dist/0.6.0
+python tools/verify_release.py dist/0.6.1
 ```
 
 - Windows x64 使用 Visual C++ 与 Windows SDK。完整构建请在 PowerShell 里用 `./tools/build.ps1`，会构建 Python、VST3 可选宿主，执行隔离测试并生成安装包。对应的 Node 测试使用 `C:\Program Files\nodejs\node.exe`。跳过可选宿主时用 `-WithoutSandbox`，单独执行 Python 打包与集成测试命令时给它们都加上 `--without-sandbox`。
@@ -55,7 +55,13 @@ python tools/listen_probe.py "library.sqlite" --song "曲名片段" --stage out/
 | `layers.csv` | 动态背景更新、歌词工作线程完成和返回耗时。静态字形可直接复用 |
 | `tiles.csv`、`composed.csv` | 生成和采到的测试序号，只有显式桌面测帧才会产生 |
 
-## 本机结果
+## 0.6.1 窗口与歌词
+
+- 在 Windows 上测试左上角三色按钮、双击顶部、拖动边缘、关闭到托盘和唤回同一窗口。测试程序通过 `SIDEB_PROBE=chrome` 在窗口绘制完成后检查按钮颜色与位置，点击实际区域，依次经过普通窗口、迷你、普通窗口、最小化、恢复、最大化、迷你、回到最大化、回到原尺寸。在 100%、125%、150% 逻辑缩放下运行。540×146 迷你窗口第一枚按钮与封面左缘都距左侧约 16 个逻辑像素。macOS 保留系统标题栏，不执行自绘控件测试。
+- 用同一首歌验证了 38 组日语和中文同步歌词。分别测试两份 LRC、单独使用 MP3 中的原始 SYLT、同目录有占位歌词，以及剔除混排标签的 MP3 副本。逐行比对上、下两行的文字和时间。该文件每行只有一个时间点。用逐字夹具另测换行时的高亮边界。实际歌曲和文字不写入源码包。
+- 歌词来源插件负责选择不同语言的时间轴。译文插件依旧按时间对齐，未启用时只显示原文。多语言帧选择测试覆盖六种帧顺序、没有描述的语言标记、含斜杠的普通文本以及无歌词占位符。
+
+## 0.6.0 本机基线
 
 ### Windows 2560×1440，200 Hz
 
@@ -95,16 +101,16 @@ python tools/listen_probe.py "library.sqlite" --song "曲名片段" --stage out/
 ## 发行与升级复验
 
 ```sh
-python tools/verify_release.py dist/0.6.0
-python tools/archive_probe.py dist/0.6.0 --library "音乐目录" --ncm 33
+python tools/verify_release.py dist/0.6.1
+python tools/archive_probe.py dist/0.6.1 --library "音乐目录" --ncm 33
 ```
 
 后一条命令仅对自己构建且可信的 Windows 或 Linux 发行包执行，解压至临时目录，分别用空插件和只启用 NCM 的配置启动正式程序。在设置测帧变量和测试参数的情况下，检查没有测试标记文件并验证首页、歌曲、播放页与迷你窗口快照。安装器另在临时目录验证首次安装、覆盖和备份，不写入真实开始菜单。
 
-旧版 Windows 便携用户可以退出旧播放器后，用以下命令把 0.5 的 SQLite 资料库复制到**还没有 Data 的新版目录**。新目录需有本次构建的程序、清单、便携标记和解压的 Plugins 目录。
+旧版 Windows 便携用户可以退出旧播放器后，用以下命令把 0.5 或 0.6.0 的 SQLite 资料库复制到**还没有 Data 的新版目录**。新目录需有本次构建的程序、清单、便携标记和解压的 Plugins 目录。
 
 ```sh
-cargo run --release --locked --example upgrade_portable -- dist/0.5.0/Windows dist/0.6.0/Windows
+cargo run --release --locked --example upgrade_portable -- dist/0.6.0/Windows dist/0.6.1/Windows
 ```
 
 工具只读旧库，复制歌曲、会话、偏好、队列和歌单。在新目录内按原状态重新安装可识别的本地包，跳过旧界面、未知扩展、变化的第三方脚本、在线来源和授权。已有目标资料库时拒绝覆盖。

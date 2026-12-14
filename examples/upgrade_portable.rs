@@ -1,4 +1,4 @@
-//! Copy a portable 0.5 library to a *fresh* Windows portable release.
+//! Copy a portable 0.5 or 0.6 library to a *fresh* Windows portable release.
 //! No services, old executables, plug-in payloads or grants are copied.
 use rusqlite::{Connection, OpenFlags, params};
 use side_b::{
