@@ -345,6 +345,8 @@ pub fn connect(u: &Studio, validating: bool) {
     let mut occluded = false;
     let mut pointer = None;
     let mut pressed = false;
+    let mut last_resize = None;
+    let resize_end = Timer::default();
     u.window().on_winit_window_event(move |window, event| {
         if let Some(u) = weak.upgrade() {
             file_drop.handle(&u, event);
@@ -376,22 +378,54 @@ pub fn connect(u: &Studio, validating: bool) {
                     window.request_redraw();
                 }
             }
-            if let WindowEvent::Resized(size) = event
-                && u.get_page() != 4
-                && !window.is_fullscreen()
-                && !window.is_maximized()
-                && !window.is_minimized()
-                && window.with_winit_window(|w| !w.is_maximized() && w.fullscreen().is_none())
-                    == Some(true)
-            {
-                let normal = slint::PhysicalSize::new(size.width, size.height)
-                    .to_logical(window.scale_factor());
-                if normal.width >= 929. && normal.height >= 609. {
-                    APP.with(|a| {
-                        if let Ok(mut a) = a.try_borrow_mut() {
-                            a.previous = normal;
+            if let WindowEvent::Resized(size) = event {
+                let regular = u.get_page() != 4
+                    && !window.is_fullscreen()
+                    && !window.is_maximized()
+                    && !window.is_minimized()
+                    && window.with_winit_window(|w| !w.is_maximized() && w.fullscreen().is_none())
+                        == Some(true);
+                if regular {
+                    let normal = slint::PhysicalSize::new(size.width, size.height)
+                        .to_logical(window.scale_factor());
+                    if normal.width >= 929. && normal.height >= 609. {
+                        APP.with(|a| {
+                            if let Ok(mut a) = a.try_borrow_mut() {
+                                a.previous = normal;
+                            }
+                        });
+                    }
+                    // A burst of distinct normal-window bounds is a live resize;
+                    // a single startup/restore event should keep the old behavior.
+                    if !u.get_still() {
+                        let now = Instant::now();
+                        if let Some((previous, at)) = last_resize
+                            && *size != previous
+                            && now.duration_since(at) <= Duration::from_millis(150)
+                        {
+                            u.set_resize_motion(true);
+                            if resize_end.running() {
+                                resize_end.restart();
+                            } else {
+                                let weak = u.as_weak();
+                                resize_end.start(
+                                    slint::TimerMode::SingleShot,
+                                    Duration::from_millis(200),
+                                    move || {
+                                        if let Some(u) = weak.upgrade() {
+                                            u.set_resize_motion(false);
+                                        }
+                                    },
+                                );
+                            }
                         }
-                    });
+                        last_resize = Some((*size, now));
+                    }
+                }
+                if !regular || u.get_still() {
+                    last_resize = None;
+                    resize_end.stop();
+                    u.set_resize_motion(false);
                 }
             }
             if let WindowEvent::Focused(active) = event {

@@ -366,12 +366,19 @@ export component Studio inherits Window {
    else if root.can-read{root.action("attach",0);}
  }
  changed show-words=>{root.reader("reset",0);}
- property<length> deck-w:min(self.width*0.37,self.height*0.42);
- // Animate the split, never the native window's changing pixel width.
+ in property<bool> resize-motion;
+ property<bool> ease-resize:root.resize-motion && !root.still && !root.maximized && !root.full-screen && root.page!=4;
+ // Only ease the content bounds. The native frame, hit targets and clips stay live.
+ property<length> eased-width:root.width;
+ property<length> eased-height:root.height;
+ animate eased-width, eased-height{duration:root.ease-resize ? 85ms : 0ms;easing:cubic-bezier(0.18,0.8,0.24,1);}
+ property<length> visual-width:root.ease-resize ? clamp(root.eased-width,root.width - 18px,root.width + 18px) : root.width;
+ property<length> visual-height:root.ease-resize ? clamp(root.eased-height,root.height - 18px,root.height + 18px) : root.height;
+ property<length> deck-w:min(root.visual-width*0.37,root.visual-height*0.42);
  property<float> artwork-column:(root.has-lyrics && root.show-words) || root.panel ? 0.25 : 0.5;
- property<length> center-x:root.width*root.artwork-column;
- property<length> artwork-y:root.height*0.38;
- property<length> meta-y:root.height*0.634;
+ property<length> center-x:root.visual-width*root.artwork-column;
+ property<length> artwork-y:root.visual-height*0.38;
+ property<length> meta-y:root.visual-height*0.634;
  property<length> text-w:min(self.width*0.4375,self.height*0.84);
  out property<float> column-width:text-w/1px;
  out property<float> song-size:clamp(29px,min(self.width*0.038,self.height*0.054),76px)/1px;
@@ -389,7 +396,10 @@ export component Studio inherits Window {
  // media. The surrounding page stays unchanged. A plain list needs neither.
  out property<length> home-scroll;
  property<int> home-cols:clamp(floor((root.width - root.side - 62px)/208px),3,6);
- property<length> home-tile:(root.width - root.side - 76px - (root.home-cols - 1)*18px)/root.home-cols;
+ property<length> home-target-tile:(root.width - root.side - 76px - (root.home-cols - 1)*18px)/root.home-cols;
+ property<length> home-eased-tile:root.home-target-tile;
+ animate home-eased-tile{duration:root.ease-resize ? 105ms : 0ms;easing:cubic-bezier(0.20,0.8,0.24,1);}
+ property<length> home-tile:root.ease-resize ? clamp(root.home-eased-tile,root.home-target-tile - 44px,root.home-target-tile + 44px) : root.home-target-tile;
  property<length> home-height:root.home-tile*1.18;
  property<length> recent-height:ceil(min(root.albums.length,root.columns*2)/root.columns)*(root.w + 67px);
  property<length> home-end:82px + root.home-scroll + root.home-height + 125px + root.recent-height - 67px;
@@ -407,7 +417,7 @@ export component Studio inherits Window {
  // Avoid a GPU backdrop blend per glyph on tall windows.
  property<bool> on-paper:(root.browser==12 || (root.grid && root.chunks<=1)) && root.albums.length>0 && root.art-end + 78px<root.dock-y && root.art-coverage<0.001;
  property<length> dock-w:min(846px,root.width - root.side - 38px);
- property<length> dock-x:root.side + (root.width - root.side - dock-w)/2;
+ property<length> dock-x:clamp(root.side + (root.visual-width - root.side - dock-w)/2,root.side,root.width - root.dock-w);
  property<length> dock-y:root.height - 90px;
  callback refract();
  changed width=>{root.refract();}
@@ -458,7 +468,10 @@ export component Studio inherits Window {
 
  property<length> side:page==4 ? 0px : clamp(self.width*0.19,197px,238px);
  out property<int> columns:max(3,round((self.width - self.side - 42px)/185px));
- property<length> w:floor((self.width - self.side - 62px - (columns - 1)*20px - 12px)/columns / 1px)*1px;
+ property<length> target-tile:floor((self.width - self.side - 62px - (columns - 1)*20px - 12px)/columns / 1px)*1px;
+ property<length> eased-tile:root.target-tile;
+ animate eased-tile{duration:root.ease-resize ? 105ms : 0ms;easing:cubic-bezier(0.20,0.8,0.24,1);}
+ property<length> w:root.ease-resize ? clamp(root.eased-tile,root.target-tile - 44px,root.target-tile + 44px) : root.target-tile;
  property<bool> grid:browser==0 || browser==9 || browser==10;
  property<bool> table:browser==1 || browser==11;
  callback action(string,int);
@@ -602,7 +615,10 @@ export component Studio inherits Window {
  T{x:0;y:0;height:42px;text:"为你精选";font-size:21px;font-weight:700;}
  for idx[i] in root.picks:Rectangle{
  property<Tile> a:root.albums[idx];
- visible:i<root.home-cols;
+ property<bool> in-layout:i<root.home-cols;
+ opacity:self.in-layout ? 1 : 0;
+ visible:self.opacity>0.001;
+ animate opacity{duration:root.ease-resize ? 105ms : 0ms;easing:ease-out;}
  cache-rendering-hint:root.cache-covers;
  x:i*(root.home-tile + 18px);y:50px;width:root.home-tile;height:root.home-height;
  border-radius:14px;clip:true;background:#eeeef0;
@@ -612,8 +628,8 @@ export component Studio inherits Window {
  Rectangle{background:@linear-gradient(180deg,#0000 30%,#00000018 52%,#000000ce 100%);}
  T{x:15px;y:parent.height - 63px;width:parent.width - 26px;height:30px;font-size:18px;font-weight:650;color:white;text:a.name;}
  T{x:15px;y:parent.height - 34px;width:parent.width - 26px;height:20px;font-size:13px;color:#ffffffdc;text:a.sub;}
- featurehit:=TouchArea{mouse-cursor:pointer;clicked=>{root.action("album",idx);}}
- play:=TouchArea{x:parent.width - 50px;y:12px;width:38px;height:38px;mouse-cursor:pointer;clicked=>{root.action("tile-play",idx);}
+ featurehit:=TouchArea{enabled:parent.in-layout;mouse-cursor:pointer;clicked=>{root.action("album",idx);}}
+ play:=TouchArea{enabled:parent.in-layout;x:parent.width - 50px;y:12px;width:38px;height:38px;mouse-cursor:pointer;clicked=>{root.action("tile-play",idx);}
  Rectangle{opacity:featurehit.has-hover || play.has-hover ? 1 : 0;animate opacity{duration:160ms;}border-radius:19px;background:#ffffffda;Icon{name:"play";}}}
  }
  T{x:0;y:root.home-height + 77px;height:40px;text:"最近添加";font-size:21px;font-weight:700;}
@@ -621,7 +637,10 @@ export component Studio inherits Window {
  Rectangle{x:0;y:root.home-height + 125px;width:100%;height:root.recent-height;cache-rendering-hint:root.cache-covers;
  for a[i] in root.albums:Rectangle{
  visible:i<root.columns*2;
- x:mod(i,root.columns)*(root.w + 20px);y:floor(i/root.columns)*(root.w + 67px);width:root.w;height:root.w + 54px;
+ property<float> motion-col:mod(i,root.columns);
+ property<float> motion-row:floor(i/root.columns);
+ animate motion-col, motion-row{duration:root.ease-resize && i<12 ? 145ms : 0ms;easing:cubic-bezier(0.20,0.8,0.24,1);}
+ x:self.motion-col*(root.w + 20px);y:self.motion-row*(root.w + 67px);width:root.w;height:root.w + 54px;
  Art{x:0;y:0;width:root.w;height:root.w;pic:a.art;}
  T{x:0;y:root.w + 6px;height:20px;width:100%;text:a.name;font-weight:600;}
  T{x:0;y:root.w + 26px;height:20px;width:100%;text:a.sub;font-size:13px;color:#77777d;}
@@ -656,7 +675,13 @@ export component Studio inherits Window {
  Rectangle{visible:root.grid;x:0;y:101px;width:parent.width;height:parent.height - (root.chunks>1 ? 142px : 101px);
  gridview:=ScrollView{x:0;y:0;height:100%;width:100%;horizontal-scrollbar-policy:always-off;content-height:102px + ceil(root.albums.length/root.columns)*(root.w + 73px);
  for a[i] in root.albums:Rectangle{
- x:mod(i,root.columns)*(root.w + 20px);y:floor(i/root.columns)*(root.w + 73px);
+ property<float> motion-col:mod(i,root.columns);
+ property<float> target-row:floor(i/root.columns);
+ property<float> motion-row:self.target-row;
+ property<length> target-y:gridview.content-y + self.target-row*(root.w + 73px);
+ property<bool> near-view:self.target-y >= -(root.w + 73px) && self.target-y <= gridview.height + root.w + 73px;
+ animate motion-col, motion-row{duration:root.ease-resize && self.near-view ? 145ms : 0ms;easing:cubic-bezier(0.20,0.8,0.24,1);}
+ x:self.motion-col*(root.w + 20px);y:self.motion-row*(root.w + 73px);
  width:root.w;height:self.width + 64px;
  Art{x:0;y:0;width:parent.width;height:parent.width;pic:a.art;round:root.browser==10;}
  T{x:1px;y:parent.width + 7px;width:parent.width - 2px;height:20px;text:a.name;font-weight:600;font-size:14px;horizontal-alignment:root.browser==10 ? center : left;}
