@@ -6,3 +6,16 @@
 *.sqlite*
 /dist
 __pycache__/
+/.ruff_cache/
+/.venv/
+*.pyc
+.env
+.env.*
+!.env.example
+*.pfx
+*.p12
+*.pem
+*.key
+/Data/
+.DS_Store
+Thumbs.db
