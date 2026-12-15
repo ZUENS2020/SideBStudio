@@ -135,7 +135,6 @@ component TrackLabel inherits Rectangle {
   font-weight:root.primary ? 700 : 500;letter-spacing: -0.4px;
   color:root.primary ? #ffffffef : #ffffff96;
   animate x {duration:root.still ? 0ms : hit.has-hover ? clamp(900ms,22ms*(root.excess/1px),12000ms) : 180ms;easing:ease-in-out;}
-  animate width {duration:root.still || hit.has-hover ? 0ms : 180ms;}
  }
  hit:=TouchArea{}
 }
@@ -368,7 +367,9 @@ export component Studio inherits Window {
  }
  changed show-words=>{root.reader("reset",0);}
  property<length> deck-w:min(self.width*0.37,self.height*0.42);
- property<length> center-x:(root.has-lyrics && root.show-words) || root.panel ? root.width*0.25 : root.width*0.5;
+ // Animate the split, never the native window's changing pixel width.
+ property<float> artwork-column:(root.has-lyrics && root.show-words) || root.panel ? 0.25 : 0.5;
+ property<length> center-x:root.width*root.artwork-column;
  property<length> artwork-y:root.height*0.38;
  property<length> meta-y:root.height*0.634;
  property<length> text-w:min(self.width*0.4375,self.height*0.84);
@@ -378,7 +379,7 @@ export component Studio inherits Window {
  property<length> menu-height:(root.can-read ? 422px : 155px) + (root.widgets-player ? 46px : 0px);
  property<length> menu-x:root.center-x + root.deck-w/2 - 34px;
  property<length> menu-y:min(root.meta-y + 9px,root.height - root.menu-height - 24px);
- animate center-x{duration:root.still ? 0ms : 490ms;easing:cubic-bezier(0.2,0.82,0.16,1);}
+ animate artwork-column{duration:root.still || root.page!=2 ? 0ms : 490ms;easing:cubic-bezier(0.2,0.82,0.16,1);}
  property<float> show-sheet:root.song-menu ? 1 : 0;
  animate show-sheet{duration:root.still ? 0ms : 250ms;easing:cubic-bezier(0.18,0.9,0.28,1);}
 

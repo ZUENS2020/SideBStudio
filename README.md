@@ -1,6 +1,6 @@
 # Side B 0.6.2
 
-[下载最新版本](https://github.com/ZUENS2020/SideBStudio/releases/latest) · [更新记录](CHANGELOG.md) · [插件开发](sdk/README.md) · [构建与测试](docs/TESTS.md)
+[下载最新版本](https://github.com/ZUENS2020/SideBStudio/releases/latest) · [更新记录](https://github.com/ZUENS2020/SideBStudio/blob/main/CHANGELOG.md) · [插件开发](https://github.com/ZUENS2020/SideBStudio/blob/main/sdk/README.md) · [构建与测试](https://github.com/ZUENS2020/SideBStudio/blob/main/docs/TESTS.md)
 
 Side B 是一款本地桌面音乐播放器。打开程序直接进入完整资料库。首页、专辑、艺人、歌曲、喜欢、最近播放、普通和智能播放列表、队列、十段均衡器、迷你模式与沉浸播放页都在同一个窗口中。播放独立于壁纸和系统播放器。默认离线，重新打开时恢复位置并保持暂停。
 
