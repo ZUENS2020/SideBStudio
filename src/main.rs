@@ -305,6 +305,7 @@ fn dispatch(u: &Studio, k: &str, n: i32) {
     if k == "page" && n == 4 && u.get_page() != 4 {
         APP.with_borrow_mut(|a| {
             a.mini_from = u.get_page();
+            u.set_mini_playback(a.mini_from == 2);
             a.return_zoomed = u.window().is_maximized();
             if !a.return_zoomed && !u.window().is_fullscreen() {
                 a.previous = u.window().size().to_logical(u.window().scale_factor());

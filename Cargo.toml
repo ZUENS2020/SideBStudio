@@ -8,7 +8,7 @@ default-members = ["."]
 i-slint-renderer-skia = { path = "vendor/i-slint-renderer-skia" }
 
 [workspace.package]
-version = "0.6.1"
+version = "0.6.2"
 edition = "2024"
 
 [workspace.dependencies]

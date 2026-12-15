@@ -36,6 +36,53 @@ fn lights(u: &Studio, name: &str, y: f32) {
 }
 
 pub(super) fn run(u: &Studio) {
+    // Keep animations enabled here. The old test disabled the very transition
+    // that exposed the library on the first frames after leaving mini.
+    u.set_still(false);
+    dispatch(u, "listen", 0);
+    after(u, 600, |u| mini_roundtrip(u, 0));
+}
+
+fn mini_roundtrip(u: &Studio, round: u32) {
+    assert_eq!(u.get_page(), 2);
+    dispatch(u, "page", 4);
+    after(u, 240, move |u| {
+        assert_eq!(u.get_page(), 4);
+        assert!(!u.get_underlay());
+        assert_eq!(u.get_expansion(), 0.);
+        if round == 0 {
+            press(u, 63., 22.);
+        } else {
+            press(u, size(u).width - 26., 28.);
+        }
+        check_player(u, round, 0);
+    });
+}
+
+fn check_player(u: &Studio, round: u32, frame: u32) {
+    assert_eq!(u.get_page(), 2);
+    assert!(
+        !u.get_underlay(),
+        "library visible in round {round} frame {frame}"
+    );
+    assert_eq!(u.get_expansion(), 1.);
+    if matches!(frame, 1 | 8 | 28) {
+        shot(u, &format!("restore-{round}-{frame}"));
+    }
+    if frame < 32 {
+        after(u, 14, move |u| check_player(u, round, frame + 1));
+    } else if round == 0 {
+        mini_roundtrip(u, 1);
+    } else {
+        dispatch(u, "listen", 0);
+        after(u, 500, |u| {
+            assert!(u.get_underlay());
+            library_controls(u);
+        });
+    }
+}
+
+fn library_controls(u: &Studio) {
     assert!(u.get_custom_frame());
     u.set_still(true);
     after(u, 330, |u| {

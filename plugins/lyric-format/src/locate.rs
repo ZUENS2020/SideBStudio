@@ -44,7 +44,8 @@ pub fn candidates(track: &Path, info: &Lookup, suffixes: &[&str]) -> Vec<PathBuf
     if !info.directory.is_empty() {
         let dir = PathBuf::from(&info.directory);
         if dir != parent && dir.symlink_metadata().is_ok_and(|m| m.is_dir()) {
-            dirs.push((dir, true, 0))
+            // The stack visits album-local directories before an overlapping export.
+            dirs.insert(0, (dir, true, 0))
         }
     }
     let mut seen = std::collections::HashSet::new();
@@ -53,6 +54,17 @@ pub fn candidates(track: &Path, info: &Lookup, suffixes: &[&str]) -> Vec<PathBuf
         if budget == 0 {
             break;
         }
+        // macOS volumes can be case sensitive or insensitive. Lyrics and
+        // lyrics may name one directory, which must only be scored once.
+        #[cfg(unix)]
+        let key = {
+            use std::os::unix::fs::MetadataExt;
+            let Ok(meta) = folder.metadata() else {
+                continue;
+            };
+            (meta.dev(), meta.ino())
+        };
+        #[cfg(not(unix))]
         let key = if cfg!(windows) {
             folder.to_string_lossy().to_lowercase()
         } else {

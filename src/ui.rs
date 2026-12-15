@@ -315,7 +315,7 @@ export component Studio inherits Window {
  // The backdrop finishes before the cover, avoiding a full rebuild
  // of the library beneath an almost opaque surface on high-DPI displays.
  property<float> blend: min(1,root.expansion*1.15);
- property<bool> underlay:root.page!=4 && root.blend<1;
+ out property<bool> underlay:root.page!=4 && root.blend<1;
  in property<image> ambient;
  in property<bool> cover-pending;
  in-out property<bool> panel;
@@ -335,8 +335,12 @@ export component Studio inherits Window {
  in property<image> outgoing;
  in property<bool> changing;
  in property<float> duration-s;
- out property<float> expansion:root.page==2 ? 1 : 0;
- animate expansion {duration:root.still ? 0ms : root.page==2 ? 420ms : 380ms;easing:cubic-bezier(0.21,0.78,0.22,1);}
+ // Mini is a different layout of the current player. Keep its navigation
+ // progress, but do not draw the large player or retain its textures in mini.
+ in property<bool> mini-playback;
+ property<float> deck-progress:root.page==2 || (root.page==4 && root.mini-playback) ? 1 : 0;
+ out property<float> expansion:root.page==4 ? 0 : root.deck-progress;
+ animate deck-progress {duration:root.still || root.page==4 ? 0ms : root.page==2 ? 420ms : 380ms;easing:cubic-bezier(0.21,0.78,0.22,1);}
  out property<float> dissolve:root.changing ? 0 : 1;
  animate dissolve {duration:root.changing || root.still ? 0ms : 360ms;easing:ease-out;}
  property<bool> controls:true;
