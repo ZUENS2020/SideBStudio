@@ -4,6 +4,15 @@ on:
     branches: ['**']
   pull_request:
   workflow_dispatch:
+    inputs:
+      host:
+        description: Build a single platform or the full matrix
+        type: choice
+        default: all
+        options: [all, windows-2022, ubuntu-22.04, macos-15, macos-15-intel]
+      source:
+        description: Optional source tag or commit to rebuild
+        type: string
 
 permissions:
   contents: read
@@ -13,13 +22,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        host: [windows-2022, ubuntu-22.04, macos-15, macos-15-intel]
+        host: ${{ fromJSON(inputs.host && inputs.host != 'all' && format('["{0}"]', inputs.host) || '["windows-2022","ubuntu-22.04","macos-15","macos-15-intel"]') }}
     runs-on: ${{ matrix.host }}
     timeout-minutes: 100
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          ref: ${{ inputs.source || github.sha }}
       - uses: actions/setup-python@v5
         with:
           python-version: '3.14'
@@ -31,7 +41,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libasound2-dev libfontconfig1-dev libasound2-plugins pkg-config ffmpeg xvfb xauth pulseaudio pulseaudio-utils fonts-noto-cjk
+          sudo apt-get install -y libasound2-dev libfontconfig1-dev libasound2-plugins libxkbcommon-x11-dev libxcb-xkb-dev libx11-xcb1 libxcursor1 libxi6 libxrandr2 pkg-config ffmpeg xvfb xauth pulseaudio pulseaudio-utils fonts-noto-cjk
       - name: Rust
         run: rustup toolchain install stable --profile minimal --component rustfmt
       - run: rustup default stable
