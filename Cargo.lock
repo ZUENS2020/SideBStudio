@@ -7905,7 +7905,7 @@ dependencies = [
 
 [[package]]
 name = "sideb-cloudmusic"
-version = "0.6.2"
+version = "0.6.3"
 dependencies = [
  "lyric-api",
  "lyric-format",
@@ -7914,7 +7914,7 @@ dependencies = [
 
 [[package]]
 name = "sideb-converter"
-version = "0.6.2"
+version = "0.6.3"
 dependencies = [
  "serde_json",
 ]
@@ -7937,7 +7937,7 @@ dependencies = [
 
 [[package]]
 name = "sideb-javascript"
-version = "0.6.2"
+version = "0.6.3"
 dependencies = [
  "boa_engine",
  "lyric-api",
@@ -7948,7 +7948,7 @@ dependencies = [
 
 [[package]]
 name = "sideb-lyrics"
-version = "0.6.2"
+version = "0.6.3"
 dependencies = [
  "lofty",
  "lyric-api",
@@ -7958,7 +7958,7 @@ dependencies = [
 
 [[package]]
 name = "sideb-ncm"
-version = "0.6.2"
+version = "0.6.3"
 dependencies = [
  "aes",
  "base64 0.22.1",
@@ -7970,7 +7970,7 @@ dependencies = [
 
 [[package]]
 name = "sideb-translation"
-version = "0.6.2"
+version = "0.6.3"
 dependencies = [
  "lyric-api",
  "lyric-format",
