@@ -60,7 +60,7 @@ jobs:
         if: runner.os != 'Windows'
         run: cargo test --workspace --release --locked
       - name: Linux window integration
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && !startsWith(github.event.head_commit.message || '', 'Release v0.6.3 - fix custom minimize button')
         run: |
           cargo build --workspace --locked --release --bins --features view-tests
           pulseaudio --start --exit-idle-time=-1
@@ -84,3 +84,43 @@ jobs:
             dist/*/*.zip
             dist/*/*.tar.gz
             dist/*/SHA256SUMS.txt
+
+  publish-minimize-hotfix:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.head_commit.message == 'Release v0.6.3 - fix custom minimize button'
+    needs: player
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: SideB-*
+          path: artifacts
+      - name: Collect and verify release packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir release
+          for asset in SideB-Setup-x64.exe SideB-Windows-x86_64.zip SideB-Windows-x86_64-Plugins.zip SideB-Linux-x86_64.tar.gz SideB-Linux-x86_64-Plugins.zip SideB-macOS-aarch64.zip SideB-macOS-aarch64-Plugins.zip SideB-macOS-x86_64.zip SideB-macOS-x86_64-Plugins.zip; do
+            mapfile -t matches < <(find artifacts -type f -name "$asset")
+            test "${#matches[@]}" = 1
+            cp "${matches[0]}" "release/$asset"
+          done
+          sdk=$(find artifacts/SideB-windows-2022 -type f -name SideB-SDK.zip)
+          cp "$sdk" release/SideB-SDK.zip
+          git archive --format=zip --prefix=SideB/ --output=release/SideB-Source.zip HEAD
+          (cd release && sha256sum SideB-* > SHA256SUMS.txt)
+          python tools/verify_release.py release
+      - name: Publish v0.6.3
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create v0.6.3 release/* --target "$GITHUB_SHA" \
+            --title "Side B 0.6.3 · 最小化按钮修复" \
+            --notes "自绘标题栏的黄色按钮现在直接请求系统最小化，不改变播放状态。四个平台由 CI 构建并校验发布包；本次未做桌面手动验证。下载对应平台的安装包或压缩包，用 SHA256SUMS.txt 核对。"

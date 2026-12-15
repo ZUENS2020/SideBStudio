@@ -1,4 +1,4 @@
-# Side B 0.6.2
+# Side B 0.6.3
 
 [下载最新版本](https://github.com/ZUENS2020/SideBStudio/releases/latest) · [更新记录](https://github.com/ZUENS2020/SideBStudio/blob/main/CHANGELOG.md) · [插件开发](https://github.com/ZUENS2020/SideBStudio/blob/main/sdk/README.md) · [构建与测试](https://github.com/ZUENS2020/SideBStudio/blob/main/docs/TESTS.md)
 

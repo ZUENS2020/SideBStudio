@@ -288,6 +288,11 @@ fn folder(u: &Studio, mode: String, for_track: Option<String>) {
     });
 }
 fn dispatch(u: &Studio, k: &str, n: i32) {
+    if k == "minimize" {
+        // Apply window properties immediately rather than waiting for a UI update.
+        u.window().set_minimized(true);
+        return;
+    }
     if k == "settings-back" {
         // Restore the exact collection, search or album, including the selection.
         APP.with_borrow_mut(|a| {

@@ -1108,7 +1108,7 @@ if page==4:Rectangle{
  if root.chrome:WindowLights {
   x:13px; y:root.page==4 ? 9px : 17px;
   focused:root.window-focused; zoomed:root.maximized; mini:root.page==4; reduced:root.still;
-  dismiss=>{root.close();} minimize=>{root.minimized=true;} zoom=>{root.zoom-window();}
+  dismiss=>{root.close();} minimize=>{root.action("minimize",0);} zoom=>{root.zoom-window();}
  }
 }
 }
