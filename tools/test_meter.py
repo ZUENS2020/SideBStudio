@@ -41,6 +41,28 @@ class MeterTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             composition(self.trace(200, 6), 12000)
 
+    def test_marker_aliasing_is_rejected(self):
+        lost = {i for i in range(120 * 16) if 9 <= (i & 15) <= 13}
+        with self.assertRaisesRegex(RuntimeError, "Missing bands"):
+            composition(self.trace(120, 16, lost), 12000)
+
+    def test_120_fps_composited_at_200_hz(self):
+        # A 200 Hz display presents 120 fps as a mix of 5 and 10 ms gaps.
+        # The median gap by itself would report the wrong frame rate.
+        dst = self.trace(120, 16)
+        log = dst / "composed.csv"
+        rows = []
+        for line in log.read_text().splitlines():
+            t, code, count = line.split(",")
+            rows.append(f"{round(float(t) * 200) / 200},{code},{count}\n")
+        log.write_text("".join(rows))
+        with contextlib.redirect_stdout(io.StringIO()):
+            out = composition(dst, 12000)
+        self.assertEqual(len(out), 1440)
+        self.assertEqual(
+            {round(b[0] - a[0]) for a, b in zip(out, out[1:])}, {5, 10}
+        )
+
     def test_release_blocks_test_builds(self):
         for marker in ("SIDEB_DESKTOP_METER", "--view-test", "SIDEB_GPU_PREVIEW"):
             for enc in ("ascii", "utf-16-le"):

@@ -189,6 +189,12 @@ pub fn enrich(tracks: &mut [Track], changed: &[usize], cancel: impl Fn() -> bool
 }
 
 pub fn cover(path: &str) -> Option<image::RgbImage> {
+    cover_at(path, 640)
+}
+
+/// Fit the decoded image once, off the UI thread. Never invent pixels in a
+/// small embedded thumbnail. Only the listening view requests a large texture.
+pub fn cover_at(path: &str, limit: u32) -> Option<image::RgbImage> {
     let p = Path::new(path);
     let bytes = lofty::read_from_path(p)
         .ok()
@@ -224,7 +230,13 @@ pub fn cover(path: &str) -> Option<image::RgbImage> {
             .iter()
             .find_map(|x| image::open(x).ok())
         })?;
-    Some(img.thumbnail(640, 640).to_rgb8())
+    let limit = limit.max(1);
+    Some(if img.width().max(img.height()) > limit {
+        img.resize(limit, limit, image::imageops::FilterType::Triangle)
+            .into_rgb8()
+    } else {
+        img.into_rgb8()
+    })
 }
 
 pub fn files(root: &str) -> Vec<String> {

@@ -5,6 +5,7 @@ import hashlib
 import io
 import json
 import tarfile
+import tomllib
 import zipfile
 from pathlib import Path, PurePosixPath
 
@@ -68,6 +69,12 @@ def core(archive):
     for name in files:
         clean(name)
         assert not name.endswith(".sbp") and "Plugins" not in PurePosixPath(name).parts
+    notice = files["SideB/NOTICE.txt"]
+    assert b"Local changes to the Skia renderer" in notice
+    assert any(
+        line.startswith(b"i-slint-renderer-skia-") and b"/LICENSES/" in line
+        for line in notice.splitlines()
+    )
     for key, data in files.items():
         if key.endswith(("/SideB", "/SideB.exe")):
             require_shipping_player(data)
@@ -153,10 +160,24 @@ def verify(folder):
                 assert z.testzip() is None
                 for f in z.namelist():
                     clean(f)
+                if name == "SideB-Source.zip":
+                    assert {
+                        "SideB/src/controls.slint",
+                        "SideB/src/preferences.slint",
+                        "SideB/vendor/i-slint-renderer-skia/Cargo.toml",
+                        "SideB/vendor/i-slint-renderer-skia/liquid.rs",
+                        "SideB/vendor/i-slint-renderer-skia/contrast.sksl",
+                        "SideB/vendor/i-slint-renderer-skia/lens.sksl",
+                    } <= set(z.namelist())
     print(len(hashes), "archive checksums OK")
 
 
 if __name__ == "__main__":
     cli = argparse.ArgumentParser()
-    cli.add_argument("folder", type=Path)
-    verify(cli.parse_args().folder)
+    cli.add_argument("folder", type=Path, nargs="?")
+    folder = cli.parse_args().folder
+    if folder is None:
+        root = Path(__file__).resolve().parents[1]
+        manifest = tomllib.loads((root / "Cargo.toml").read_text(encoding="utf-8"))
+        folder = root / "dist" / manifest["workspace"]["package"]["version"]
+    verify(folder)

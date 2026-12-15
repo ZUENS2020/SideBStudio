@@ -64,8 +64,54 @@ fn publish(u: &Studio, tiles: Vec<Tile>) {
         }
     }
 }
+// Equal visual state means there is no work to send to the layout thread.
+// Test the whole overlapping voice window, including gaps before a start.
+#[derive(Clone, Copy, PartialEq)]
+struct StillLine {
+    active: usize,
+    voices: u8,
+    width: usize,
+    height: usize,
+    scale: f32,
+    fs: f32,
+    clear: bool,
+    bilingual: bool,
+    playing: bool,
+    still: bool,
+}
+impl StillLine {
+    fn at(sheet: &Sheet, job: &Sample) -> Option<Self> {
+        let active = sheet.active(job.time);
+        let mut voices = 0u8;
+        if !sheet.plain && !sheet.cues.is_empty() {
+            for i in active.saturating_sub(5)..=active {
+                let cue = &sheet.cues[i];
+                if cue.start <= job.time && job.time < cue.end {
+                    if cue.dots || !cue.words.is_empty() {
+                        return None;
+                    }
+                    voices |= 1 << (active - i);
+                }
+            }
+        }
+        Some(Self {
+            active,
+            voices,
+            width: job.width,
+            height: job.height,
+            scale: job.scale,
+            fs: job.fs,
+            clear: job.clear,
+            bilingual: job.bilingual,
+            playing: job.playing,
+            still: job.still,
+        })
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Pipe {
+    last_line: Option<StillLine>,
     sender: Option<mpsc::Sender<Sample>>,
     instance: u64,
     revision: Option<u64>,
@@ -196,6 +242,11 @@ impl Pipe {
         };
         let motion =
             self.busy || sample.redraw || !sample.inputs.is_empty() || sample.update.is_some();
+        let line = StillLine::at(&d.sheet, &sample);
+        if !motion && line.is_some() && self.last_line == line {
+            return false;
+        }
+        self.last_line = line;
         if self.sender.as_ref().unwrap().send(sample).is_err() {
             *self = Self::default();
             return true;
@@ -497,5 +548,61 @@ impl Reader {
         out.moving = animating;
         out.tiles = Some(layers);
         animating || dynamic || self.hold > 0. && !sheet.plain
+    }
+}
+
+#[cfg(test)]
+mod idle_tests {
+    use super::*;
+    #[test]
+    fn skip_unchanged_lines_but_observe_each_onset_overlap_end_and_animation() {
+        let mut sheet = Sheet::default();
+        sheet.cues.resize_with(2, Default::default);
+        sheet.cues[0].start = 1.;
+        sheet.cues[0].end = 3.;
+        sheet.cues[1].start = 2.;
+        sheet.cues[1].end = 5.;
+        let mut job = Sample {
+            update: None,
+            rev: 1,
+            time: 0.,
+            dt: 0.005,
+            scale: 1.,
+            width: 550,
+            height: 768,
+            fs: 44.,
+            still: false,
+            playing: true,
+            clear: false,
+            bilingual: true,
+            redraw: false,
+            inputs: vec![],
+        };
+        let mut check = |t, mask| {
+            job.time = t;
+            let line = StillLine::at(&sheet, &job).unwrap();
+            assert_eq!(line.voices, mask);
+            line
+        };
+        check(0., 0);
+        let early = check(1., 1);
+        assert!(check(1.997, 1) == early);
+        let overlap = check(2., 3);
+        assert!(overlap != check(3., 1));
+        check(5., 0);
+        sheet.cues[0].dots = true;
+        job.time = 2.5;
+        assert!(StillLine::at(&sheet, &job).is_none());
+        sheet.cues[0].dots = false;
+        sheet.cues[0].words.push(side_b::lyrics::Word {
+            bytes: 0..1,
+            start: 1.,
+            end: 3.,
+        });
+        assert!(StillLine::at(&sheet, &job).is_none());
+        job.time = 3.5;
+        let clean = StillLine::at(&sheet, &job);
+        job.width += 1;
+        assert!(clean.is_some() && StillLine::at(&sheet, &job) != clean);
     }
 }

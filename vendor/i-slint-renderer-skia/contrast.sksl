@@ -1,0 +1,7 @@
+// Select the foreground from the already filtered local backdrop. This
+// pass writes only inside a glyph's mask. Do not paint a veil over the lens.
+half4 main(half4 src, half4 dst) {
+    half level = dot(dst.rgb,half3(0.2126,0.7152,0.0722));
+    half3 ink = level < 0.475 ? half3(1.0) : half3(0.052,0.054,0.069);
+    return half4(mix(dst.rgb,ink,src.a),src.a + dst.a*(1.0-src.a));
+}

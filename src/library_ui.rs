@@ -12,6 +12,7 @@ pub struct Shelf {
     waiting: HashSet<usize>,
     pub last_vol: f32,
     pub detail_ids: Vec<usize>,
+    pub keyboard_focus: bool,
 }
 impl Shelf {
     #[cfg(feature = "view-tests")]
@@ -108,9 +109,10 @@ fn load_art(u: &Studio, a: &mut App, ids: Vec<usize>) {
         return;
     }
     let weak = u.as_weak();
+    let limit = (304. * u.window().scale_factor()).round().clamp(304., 480.) as u32;
     std::thread::spawn(move || {
         for (id, path) in jobs {
-            let pix = media::cover(&path).map(|p| {
+            let pix = media::cover_at(&path, limit).map(|p| {
                 let size = p.width().min(p.height());
                 let square = image::imageops::crop_imm(
                     &p,
@@ -119,8 +121,8 @@ fn load_art(u: &Studio, a: &mut App, ids: Vec<usize>) {
                     size,
                     size,
                 );
-                let rgb = image::imageops::thumbnail(&*square, 304, 304);
-                SharedPixelBuffer::<slint::Rgb8Pixel>::clone_from_slice(rgb.as_raw(), 304, 304)
+                let rgb = square.to_image();
+                SharedPixelBuffer::<slint::Rgb8Pixel>::clone_from_slice(rgb.as_raw(), size, size)
             });
             if weak
                 .upgrade_in_event_loop(move |u| {
@@ -261,7 +263,7 @@ pub fn rebuild(u: &Studio, a: &mut App) {
     }
     crate::listen::request(u);
     u.set_now_fav(actual.is_some_and(|id| d.s.lists.get(FAV).is_some_and(|g| g.contains(&id))));
-    if pg == 2 {
+    if pg == 2 || crate::preferences::is_pane(pg) {
         load_art(u, a, pending);
         return;
     }
@@ -277,8 +279,10 @@ pub fn rebuild(u: &Studio, a: &mut App) {
         _ => {
             if !d.query.is_empty() {
                 "搜索结果"
+            } else if let Some(root) = d.collection.and_then(|i| d.s.roots.get(i)) {
+                side_b::collections::name(root)
             } else if d.kind == ALL {
-                "歌曲"
+                ALL
             } else if d.kind == "播放队列" {
                 "待播清单"
             } else if d.kind == FAV {
@@ -369,13 +373,15 @@ pub fn rebuild(u: &Studio, a: &mut App) {
             pending.push(id);
             rows.push(Row {
                 num: (i + 1).to_string().into(),
+                id: id as i32,
                 words: d.listed_lyrics(t),
                 art: img(&id),
                 title: t.title.as_str().into(),
                 artist: artist(t).into(),
                 album: album(t).into(),
                 idx: i as i32,
-                selected: i == d.focus,
+                selected: a.files.marked.contains(&id),
+                focused: shelf.keyboard_focus && i == d.focus && a.files.marked.is_empty(),
                 active: d.current() == Some(id),
                 fav: d.s.lists.get(FAV).is_some_and(|l| l.contains(&id)),
                 sub: clock(t.seconds).into(),
@@ -386,6 +392,14 @@ pub fn rebuild(u: &Studio, a: &mut App) {
         match pg {
             0 | 9 => format!("{} 张专辑  ·  {} 首歌曲", length, d.view.len()),
             10 => format!("{length} 位艺人"),
+            1 if d.collection.is_some() => {
+                format!("{length} 首歌曲  ·  {}", d.s.roots[d.collection.unwrap()])
+            }
+            1 if d.kind == ALL && d.query.is_empty() => format!(
+                "{length} 首歌曲  ·  {} 个文件夹  ·  {} 分钟",
+                d.s.roots.len(),
+                (d.view.iter().map(|i| d.tracks[*i].seconds).sum::<f32>() / 60.).round()
+            ),
             _ => format!(
                 "{length} 首歌曲  ·  {} 分钟",
                 (d.view.iter().map(|i| d.tracks[*i].seconds).sum::<f32>() / 60.).round()
@@ -404,6 +418,7 @@ pub fn rebuild(u: &Studio, a: &mut App) {
     load_art(u, a, pending);
 }
 pub fn navigate(u: &Studio, a: &mut App, n: i32) {
+    a.files.clear_selection();
     a.shelf.chunk = 0;
     u.set_query("".into());
     u.set_target("".into());

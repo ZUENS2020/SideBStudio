@@ -1,5 +1,8 @@
 //! Optional real-window probes. Only compiled with --features view-tests.
 //! Caller supplies a temporary SIDEB_HOME with a muted, local queue.
+mod folders;
+mod material;
+mod panes;
 mod window;
 use super::*;
 use std::{io::Write, process::Stdio, rc::Rc, time::Instant};
@@ -109,7 +112,8 @@ fn after(u: &Studio, ms: u64, f: impl FnOnce(&Studio) + 'static) {
 }
 #[cfg(windows)]
 mod recorder;
-const MOVIE_FRAMES: u64 = 510;
+const BAR_SECONDS: u64 = 6;
+const MOVIE_FRAMES: u64 = 510 + BAR_SECONDS * 30;
 fn movie(u: &Studio) {
     #[cfg(windows)]
     if std::env::var_os("SIDEB_GPU_PREVIEW").is_some() {
@@ -161,7 +165,11 @@ fn movie(u: &Studio) {
         let tx = send.clone();
         let job = worker.clone();
         after(u, 1100 + frame * 1000 / 30, move |u| {
-            movie_action(u, frame);
+            if let Some(frame) = frame.checked_sub(BAR_SECONDS * 30) {
+                movie_action(u, frame);
+            } else {
+                material::preview_bar(u, frame, 30);
+            }
             let s = u.window().take_snapshot().unwrap();
             tx.send(s).unwrap();
             if frame + 1 == MOVIE_FRAMES {
@@ -496,6 +504,22 @@ fn scenario(u: &Studio) {
         window::manual_drag(u, mode == "drag-mini");
         return;
     }
+    if matches!(mode.as_str(), "folders" | "manual-folders") {
+        folders::run(u, mode == "manual-folders");
+        return;
+    }
+    if mode == "hover" {
+        after(u, 350, material::hover);
+        return;
+    }
+    if mode == "settings" {
+        after(u, 410, panes::run);
+        return;
+    }
+    if mode == "material" {
+        after(u, 300, material::run);
+        return;
+    }
     if mode == "chrome" {
         window::run(u);
         return;
@@ -571,6 +595,35 @@ fn scenario(u: &Studio) {
             shot(u, "still");
             report();
             let _ = slint::quit_event_loop();
+        });
+        return;
+    }
+    if mode == "bar" {
+        // Replay the glass demo at the window refresh rate without readback
+        // or video encoding. Keep pointer, wheel and idle intervals separate.
+        after(u, 600, |u| {
+            let hz = u.get_display_hz().clamp(60, 360) as u64;
+            for (ms, label) in [(430, "reflection"), (3360, "grid_down"), (4660, "grid_up")] {
+                after(u, ms, move |_| mark(label, Duration::ZERO));
+            }
+            for n in 0..BAR_SECONDS * hz {
+                after(u, (n * 1000 + hz / 2) / hz, move |u| {
+                    let t = Instant::now();
+                    material::preview_bar(u, n, hz);
+                    mark("handler", t.elapsed());
+                });
+            }
+            after(u, 4520, |u| {
+                std::fs::write(
+                    home().join("home-shift.csv"),
+                    u.get_home_scroll().to_string(),
+                )
+                .unwrap();
+            });
+            after(u, BAR_SECONDS * 1000 + 350, |_| {
+                report();
+                let _ = slint::quit_event_loop();
+            });
         });
         return;
     }
@@ -699,11 +752,18 @@ fn scenario(u: &Studio) {
         after(u, 2640, |u| {
             assert!(!u.get_translation());
             shot(u, "solo");
-            dispatch(u, "seek", 61);
+            // The TTML fixture has an 11.0–19.3 s interlude. Its clock is
+            // absolute even though the transport takes thousandths of whatever
+            // local audio file the probe is using.
+            let seconds = u.get_duration_s();
+            assert!(seconds > 15., "voices needs at least 15 s of audio");
+            dispatch(u, "seek", (15_000. / seconds).round() as i32);
         });
         after(u, 3480, |u| {
             APP.with_borrow(|a| {
-                assert!(a.d.sheet.cues[a.d.sheet.active(a.d.playback_time())].dots);
+                let t = a.d.playback_time();
+                assert!((11.0..19.3).contains(&t), "interlude seek at {t}");
+                assert!(a.d.sheet.cues[a.d.sheet.active(t)].dots);
             });
             shot(u, "interlude");
             dispatch(u, "seek", 0);
@@ -835,6 +895,23 @@ fn scenario(u: &Studio) {
     after(u, 5320, |u| {
         assert!(!u.get_playing());
         shot(u, "paused");
+        // The right end stays fixed through collapse / expansion, including
+        // in the smallest window. Exercise the live rail only while paused.
+        let size = u.window().size().to_logical(u.window().scale_factor());
+        let x = size.width;
+        let y = 33.;
+        assert!(u.get_volume_menu());
+        folders::click(u, x - 126., y);
+        assert!((u.get_volume() - 0.5).abs() < 0.02);
+        shot(u, "volume");
+        dispatch(u, "volume", 0);
+        folders::click(u, x - 37., y);
+        assert!(!u.get_volume_menu());
+        after(u, 285, move |u| {
+            shot(u, "volume-compact");
+            folders::click(u, x - 37., y);
+            assert!(u.get_volume_menu() && u.get_volume() == 0.);
+        });
         u.set_show_words(false);
     });
     after(u, 5940, |u| {

@@ -127,8 +127,15 @@ pub fn start(u: &Studio) {
             }
         })
         .unwrap();
+    for n in 0..BAR_SECONDS * FPS {
+        after(u, 1100 + n * 1000 / FPS, move |u| {
+            material::preview_bar(u, n, FPS)
+        });
+    }
     for index in [0, 20, 166, 202, 237, 270, 282, 316, 350, 417, 448, 483] {
-        after(u, 1100 + index * 1000 / 30, move |u| movie_action(u, index))
+        after(u, 1100 + BAR_SECONDS * 1000 + index * 1000 / 30, move |u| {
+            movie_action(u, index)
+        })
     }
     after(u, 1100 + COUNT * 1000 / FPS + 100, move |_| {
         gate.borrow_mut().take();

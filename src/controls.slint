@@ -1,0 +1,98 @@
+export component T inherits Text {
+ color:#202023; font-size:14px; vertical-alignment:center;overflow:elide;
+}
+export component Icon inherits Image {
+ in property<string> name;
+ in property<color> ink:#242428;
+ width:18px;height:18px;colorize:ink;image-fit:contain;
+ source:name=="check" ? @image-url("icons/check.svg") :
+ name=="edit" ? @image-url("icons/edit.svg") :
+ name=="up" ? @image-url("icons/up.svg") :
+ name=="down" ? @image-url("icons/down.svg") :
+ name=="minus" ? @image-url("icons/minus.svg") :
+ name=="eq" ? @image-url("icons/eq.svg") :
+ name=="code" ? @image-url("icons/code.svg") :
+ name=="info" ? @image-url("icons/info.svg") :
+ name=="folder" ? @image-url("icons/folder.svg") :
+ name=="music" ? @image-url("icons/music.svg") :
+ name=="expand" ? @image-url("icons/expand.svg") :
+ name=="translate" ? @image-url("icons/translate.svg") :
+ name=="time" ? @image-url("icons/time.svg") :
+ name=="album" ? @image-url("icons/album.svg") :
+ name=="artist" ? @image-url("icons/artist.svg") :
+ name=="heart" ? @image-url("icons/heart.svg") :
+ name=="list" ? @image-url("icons/list.svg") :
+ name=="search" ? @image-url("icons/search.svg") :
+ name=="plus" ? @image-url("icons/plus.svg") :
+ name=="plugin" ? @image-url("icons/plugin.svg") :
+ name=="settings" ? @image-url("icons/settings.svg") :
+ name=="queue" ? @image-url("icons/queue.svg") :
+ name=="lyrics" ? @image-url("icons/lyrics.svg") :
+ name=="mini" ? @image-url("icons/mini.svg") :
+ name=="vol" ? @image-url("icons/vol.svg") :
+ name=="mute" ? @image-url("icons/mute.svg") :
+ name=="shuffle" ? @image-url("icons/shuffle.svg") :
+ name=="repeat" ? @image-url("icons/repeat.svg") :
+ name=="back" ? @image-url("icons/back.svg") :
+ name=="close" ? @image-url("icons/close.svg") :
+ name=="play" ? @image-url("icons/play.svg") :
+ name=="pause" ? @image-url("icons/pause.svg") :
+ name=="prev" ? @image-url("icons/prev.svg") :
+ name=="next" ? @image-url("icons/next.svg") :
+ name=="star" ? @image-url("icons/star.svg") :
+ name=="more" ? @image-url("icons/more.svg") :
+ name=="grid" ? @image-url("icons/grid.svg") : @image-url("icons/music.svg");
+}
+// Pointer targets never scale. Only the artwork inside a fixed, centered
+// box receives a composited transform, including during a rapid reversal.
+export component Btn inherits Rectangle {
+ in property<string> text;
+ in property<string> icon;
+ in property<bool> red;
+ in property<bool> adaptive;
+ in property<bool> light-ink;
+ in property<bool> accent;
+ in property<bool> chosen;
+ in property<bool> muted;
+ in property<bool> plain;
+ in property<bool> white;
+ in property<length> sz:17px;
+ callback fire();
+ accessible-role:button;
+ accessible-label:root.text!="" ? root.text : root.icon;
+ accessible-action-default=>{root.fire();}
+ width: text=="" ? 32px : 92px;
+ height:32px;
+ border-radius:self.height/2;
+ property<float> magnification:hit.pressed ? 0.93 : hit.has-hover ? 1.065 : 1.0;
+ animate magnification {duration:hit.pressed ? 75ms : 148ms;easing:cubic-bezier(0.2,0.7,0.28,1);}
+ background:root.red ? (hit.pressed ? #c91b3d : hit.has-hover ? #e52947 : #f13151) : root.chosen ? #e9e9ee : hit.pressed ? (root.white ? #ffffff34 : #20203320) : hit.has-hover ? (root.white ? #ffffff21 : #1e203312) : root.plain || root.text=="" ? transparent : #efeff2;
+ animate background{duration:115ms;easing:ease-out;}
+ if icon!="":Icon{
+  x:root.text=="" ? (parent.width - self.width)/2 : 12px;
+  y:(parent.height - self.height)/2;
+  width:ceil(root.sz/2px)*2px;height:self.width;
+  transform-origin:{x:self.width/2,y:self.height/2};
+  transform-scale-x:root.magnification*100%;transform-scale-y:root.magnification*100%;
+  name:root.icon;
+  // #15161b is a readable charcoal fallback. On Skia the compositor
+  // chooses monochrome foreground ink using the local backdrop contrast.
+  ink:root.light-ink ? (root.muted ? #ffffffbd : root.plain ? #ffbcc8 : #fff) : root.adaptive && !(root.plain && !root.muted) ? (root.muted ? #15161bbf : #15161b) : root.red || root.white ? #fff : root.muted ? #777781 : root.plain || root.accent ? #e52346 : #242427;
+ }
+ if text!="":T{x:root.icon=="" ? 0px : 21px;width:parent.width - self.x;text:root.text;font-size:13px;font-weight:root.chosen || root.red ? 600 : 500;horizontal-alignment:center;color:root.red || root.white ? #fff : (root.plain || root.accent) && !root.chosen ? #dc2045 : #25252a;}
+ hit:=TouchArea{mouse-cursor:pointer;clicked=>{root.fire();}}
+}
+
+// A single refracting surface. The specular line is shaded along the
+// perimeter in Skia. No white fill, tint ramp or center highlight.
+export component GlassPill inherits Rectangle {
+ in property<float> media-coverage;
+ in property<bool> flat;
+ // 13..14 logical px encode the continuous transition between list and
+ // album backgrounds. A single backdrop remains live throughout scrolling.
+ height:64px;border-radius:32px;
+ backdrop-blur:root.flat ? 0px : 13px + clamp(root.media-coverage,0,1)*1px;
+ background:root.flat ? (root.media-coverage>=0.91 ? #202128fa : #f6f6f8fb) : transparent;
+ drop-shadow-blur:root.flat ? 19px : 0px;drop-shadow-color:root.flat ? #11122629 : transparent;drop-shadow-offset-y:5px;
+ border-width:root.flat ? 0.65px : 0px;border-color:#ffffff54;
+}

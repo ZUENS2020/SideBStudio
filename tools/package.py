@@ -43,12 +43,18 @@ def notices():
         for dep in tomllib.loads((HERE / "Cargo.lock").read_text(encoding="utf8"))[
             "package"
         ]:
-            if not dep.get("source", "").startswith("registry+"):
-                continue
             name = dep["name"] + "-" + dep["version"]
-            source = next(
-                (r / name for r in roots if (r / name / "Cargo.toml").is_file()), None
-            )
+            if dep.get("source", "").startswith("registry+"):
+                source = next(
+                    (r / name for r in roots if (r / name / "Cargo.toml").is_file()),
+                    None,
+                )
+            elif dep["name"] == "i-slint-renderer-skia":
+                source = HERE / "vendor" / dep["name"]
+                print("\nLocal changes to the Skia renderer", file=f)
+                print((source / "SIDE-B.md").read_text(encoding="utf8"), file=f)
+            else:
+                continue
             if not source:
                 print("\n---", name, "(not in the local build registry)", file=f)
                 continue
@@ -225,7 +231,8 @@ def main():
             .read_text(encoding="utf8")
             .replace("[SDK](sdk/README.md)", "SideB-SDK.zip 内的 sdk/README.md")
             .replace("[构建与验证](docs/TESTS.md)", "源码包中的 docs/TESTS.md")
-            .replace("[设计记录](docs/PLAN.md)", "源码包中的 docs/PLAN.md"),
+            .replace("[设计记录](docs/PLAN.md)", "源码包中的 docs/PLAN.md")
+            .replace("[材质与对照图](docs/GLASS.md)", "源码包中的 docs/GLASS.md"),
             encoding="utf8",
         )
         files = {

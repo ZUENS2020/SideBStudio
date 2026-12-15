@@ -138,6 +138,7 @@ impl Deck {
             .tracks
             .iter()
             .enumerate()
+            .filter(|(_, t)| !t.offline)
             .map(|(i, t)| (key(Path::new(&t.path)), i))
             .collect();
         let mut entries = vec![];

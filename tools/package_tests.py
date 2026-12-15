@@ -1,6 +1,7 @@
 """Isolated integration checks for the staged host and its actual .sbp files."""
 
 import argparse
+import csv
 import hashlib
 import json
 import math
@@ -172,6 +173,8 @@ def run(args, data):
             SIDEB_H=str(size[1]),
             SIDEB_NCM_COUNT=str(ncm),
         )
+        if mode == "material" and sys.platform == "win32":
+            ctx["SIDEB_REQUIRE_LENS"] = "1"
         if folder:
             ctx["SIDEB_TEST_LIBRARY"] = str(folder)
         else:
@@ -209,6 +212,34 @@ def run(args, data):
 
     if sys.platform != "darwin":
         invoke("chrome", "chrome")
+    invoke("folders", "folders")
+    # Detach was completed through the real confirmation button. The two
+    # original directories and all five imported tracks must still be intact.
+    copy_home = data / "folders"
+    original = song.read_bytes()
+    for name, count in [("日常", 4), ("待选", 2), ("收藏", 5)]:
+        tracks = list((copy_home / name).glob("*.wav"))
+        assert len(tracks) == count, (name, tracks)
+        assert all(p.read_bytes() == original for p in tracks)
+    assert (copy_home / "日常/晨光.lrc").read_bytes() == b"[00:03]morning"
+    assert (copy_home / "日常/cover.jpg").read_bytes() == b"cover"
+    invoke("settings", "settings")
+    if "software" not in env.get("SLINT_BACKEND", "").lower():
+        invoke("material", "material")
+        if (data / "material/pill.txt").exists():
+            invoke("hover", "hover")
+            with (data / "hover/hover.csv").open(encoding="utf-8") as samples:
+                rows = list(csv.DictReader(samples))
+            assert len(rows) == 71
+            for axis in ("x", "y"):
+                centers = [float(row[axis]) for row in rows]
+                assert max(centers) - min(centers) < 0.65, (axis, centers)
+                assert abs(centers[-1] - centers[0]) < 0.06, (axis, centers)
+                hold = centers[47:50]
+                assert max(hold) - min(hold) < 0.04, (axis, hold)
+            weights = [float(row["weight"]) for row in rows]
+            assert min(weights[47:50]) > 1.05 * weights[0], weights
+            print((data / "material/pill.txt").read_text(encoding="utf-8"))
     invoke("empty", "empty")
     invoke("large", "large", size=(960, 635))
     invoke("watch", "watch", lib)

@@ -70,7 +70,7 @@ def seed(src, root, track, fixture, full_queue=False, duet=False, search=False):
         "pos": 6.05 if fixture else 49.0,
         "roots": [str(root)],
     }
-    if search:
+    if search or full_queue:
         settings["roots"] = [str(Path(songs[first]["path"]).parent)]
     if full_queue:
         settings["queue"] = [first] + [i for i in range(len(songs)) if i != first]
@@ -98,12 +98,22 @@ def timing(dst, length=3200):
     ]
     origin = next((t for t, k, c in rows if k == "begin"), 0)
     bounds = [(t, k) for t, k, c in rows if k not in ("handler", "draw", "begin")]
+    offset = dst / "home-shift.csv"
+    if offset.exists():
+        displacement = abs(float(offset.read_text()))
+        print("home wheel displacement", round(displacement, 2), "logical px")
+        if displacement < 1:
+            # At a tall window size the complete home page fits without scrolling.
+            bounds = [(t, k) for t, k in bounds if not k.startswith("grid_")]
     if not bounds:
         bounds = [(origin + 2600, "playing")]
     for t, k in bounds:
         # Match each Slint transition. Unrelated thumbnail arrivals after a page
         # settles are not gaps in the animation. First frame time is kept separately.
         span = {
+            "reflection": 1550,
+            "grid_down": 920,
+            "grid_up": 920,
             "scroll": 1320,
             "playing": length,
             "songs": 280,
@@ -206,6 +216,18 @@ def composition(dst, span):
             observed.append((present, i, count))
     if len(observed) < 30 or observed[-1][0] - observed[0][0] < span - 200:
         raise RuntimeError("Test window was not visible for the entire sample")
+    # Minification, color transforms or a sampling point near an adjacent
+    # texel can selectively erase the same IDs on every counter cycle.
+    # An apparently long enough trace can then badly undercount frames.
+    if len(observed) >= 256:
+        histogram = [0] * 16
+        for _, index, _ in observed:
+            histogram[index & 15] += 1
+        if histogram.count(0) >= 3:
+            raise RuntimeError(
+                f"Missing bands of desktop marker IDs: {histogram}. "
+                "Check the sampling point, display scale and color processing."
+            )
     gaps = sorted(b[0] - a[0] for a, b in itertools.pairwise(observed))
     print(
         f"composited   {1000 * len(observed) / span:5.1f}/s {len(observed)} unique frames over {span / 1000:g}s, median {statistics.median(gaps):.2f} p95 {gaps[int(len(gaps) * 0.95)]:.2f} worst {gaps[-1]:.2f} ms. Capture coalesced {sum(n > 1 for t, i, n in observed)} samples."
@@ -230,6 +252,7 @@ def run():
             "stress",
             "voices",
             "search",
+            "bar",
             "smooth",
             "flow",
             "modes",
@@ -281,7 +304,7 @@ def run():
             p,
             arg.song,
             not arg.real,
-            arg.mode in ("film", "search"),
+            arg.mode in ("film", "search", "bar"),
             arg.mode == "voices",
             arg.mode == "search",
         )
@@ -364,7 +387,7 @@ def run():
         for path in p.iterdir():
             if path.suffix in (".csv", ".png", ".mp4"):
                 shutil.copy2(path, dst / path.name)
-        if arg.mode in {"smooth", "perf"}:
+        if arg.mode in {"smooth", "perf", "bar"}:
             timing(dst, span)
         if arg.desktop_meter:
             composition(dst, span)
@@ -387,7 +410,16 @@ def run():
                 "view preparation median ms",
                 statistics.median(c for _, c in frames) / 1000,
             )
-        print("checked", arg.size, arg.mode, len(data), "view updates", flush=True)
+        if arg.mode == "bar":
+            for name, start, stop in [("reflection", 1.3, 2.4), ("wheel", 4.2, 6.1)]:
+                active = [s for s in samples if start <= s[0] <= stop]
+                if active:
+                    print(
+                        name, "mean % of machine / median USS MiB",
+                        round(statistics.mean(s[1] for s in active), 3),
+                        round(statistics.median(s[2] for s in active), 2),
+                    )
+        print("checked", arg.size, arg.mode, len(data), "playback updates", flush=True)
 
 
 if __name__ == "__main__":

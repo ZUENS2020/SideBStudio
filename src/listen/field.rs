@@ -138,7 +138,32 @@ impl Wash {
         mix(row(k), row(k + GRID), y - j as f32)
     }
 }
+const W: usize = 128;
+const H: usize = 80;
+const CHANNELS: usize = W * H * 3;
+
+// Keep the slowly varying colour field in fixed point. Only its nonlinear
+// control samples need all six folds and palette lookups. Every display
+// frame still has its own fractional position, even on a 240 Hz panel.
+#[derive(Default)]
+struct Span {
+    left: Vec<u16>,
+    right: Vec<u16>,
+    elapsed: f32,
+    length: f32,
+}
+impl Span {
+    fn pixels(&self, dst: &mut [u8]) {
+        let b = (self.elapsed / self.length * 256.).round().clamp(0., 256.) as u32;
+        let a = 256 - b;
+        for ((out, &x), &y) in dst.iter_mut().zip(&self.left).zip(&self.right) {
+            *out = ((a * u32::from(x) + b * u32::from(y) + 32768) >> 16) as u8;
+        }
+    }
+}
+
 pub struct Field {
+    span: Span,
     from: Wash,
     to: Wash,
     fade: f32,
@@ -150,6 +175,7 @@ pub struct Field {
 impl Default for Field {
     fn default() -> Self {
         Self {
+            span: Span::default(),
             from: Wash::empty(),
             to: Wash::empty(),
             fade: 1.,
@@ -169,6 +195,7 @@ impl Field {
         self.from.blend(&self.to, t)
     }
     pub fn change(&mut self, pic: &Image, snap: bool) {
+        self.span.length = 0.;
         self.from = self.colors();
         self.to = Wash::from_album(pic);
         self.fade = if snap { 1. } else { 0. };
@@ -202,6 +229,44 @@ impl Field {
     }
     pub fn render(&mut self, dt: f32, rms: f32, playing: bool, still: bool) -> Image {
         self.advance(dt, rms, playing, still);
+        let mut span = std::mem::take(&mut self.span);
+        let stride = (1. / 24.) / self.rate.max(1.);
+        let immediate = !self.moving() && !playing || still || dt <= 0.;
+        span.elapsed += dt;
+        let reset = immediate || span.length != stride || span.elapsed >= stride * 2.;
+        if reset || span.elapsed >= stride {
+            if reset {
+                span.elapsed = 0.;
+                span.length = stride;
+                span.left.resize(CHANNELS, 0);
+                span.right.resize(CHANNELS, 0);
+                self.sample(&mut span.left);
+            } else {
+                span.elapsed -= stride;
+                std::mem::swap(&mut span.left, &mut span.right);
+            }
+            if !immediate {
+                // Project just the next control point and restore the exact
+                // audio-clock state. This adds no frame of playback latency.
+                let state = (self.fade, self.phase, self.envelope, self.speed);
+                self.advance(stride - span.elapsed, rms, playing, still);
+                self.sample(&mut span.right);
+                (self.fade, self.phase, self.envelope, self.speed) = state;
+            }
+        }
+        let mut pixels = SharedPixelBuffer::<Rgb8Pixel>::new(W as u32, H as u32);
+        span.pixels(pixels.make_mut_bytes());
+        if immediate {
+            span.length = 0.;
+        }
+        self.span = span;
+        #[cfg(all(windows, feature = "view-tests"))]
+        if playing {
+            crate::validation::pixel(&mut pixels);
+        }
+        Image::from_rgb8(pixels)
+    }
+    fn sample(&self, dst: &mut [u16]) {
         let p = self.phase;
         let wash = self.colors();
         let points = [
@@ -229,13 +294,12 @@ impl Field {
             ),
         ];
         // Wide moving folds under an independent, slowly revolving copy of
-        // the pre-blurred artwork. Linear sampling at composition resolution.
-        const W: usize = 104;
-        const H: usize = 72;
-        let mut pixels = SharedPixelBuffer::<Rgb8Pixel>::new(W as u32, H as u32);
+        // the pre-blurred artwork. Cubic reconstruction at panel resolution.
         let (sin, cos) = (0.36 * p).sin_cos();
         let amp = 0.118 + self.envelope * 0.026;
-        for (n, px) in pixels.make_mut_slice().iter_mut().enumerate() {
+        let tx = 1. + 0.17 * (0.4 * p).sin();
+        let ty = 1. + 0.18 * (0.39 * p).cos();
+        for (n, px) in dst.as_chunks_mut::<3>().0.iter_mut().enumerate() {
             let u = (n % W) as f32 / (W - 1) as f32;
             let v = (n / W) as f32 / (H - 1) as f32;
             let a = u + amp * (5.6 * v + p * 0.87 + u * 2.3).sin();
@@ -253,8 +317,8 @@ impl Field {
                 }
             }
             let blurred = wash.lookup(
-                1. + 0.76 * ((x - 0.5) * cos - (y - 0.5) * sin) + 0.17 * (0.4 * p).sin(),
-                1. + 0.76 * ((y - 0.5) * cos + (x - 0.5) * sin) + 0.18 * (0.39 * p).cos(),
+                tx + 0.76 * ((x - 0.5) * cos - (y - 0.5) * sin),
+                ty + 0.76 * ((y - 0.5) * cos + (x - 0.5) * sin),
             );
             let color = mix(c.map(|val| val / sum), blurred, 0.31);
             // A second slow fold carries light across near-monochrome artwork,
@@ -268,19 +332,60 @@ impl Field {
                 energy
             };
             let gain = shade * soft / energy;
-            let [r, g, b] = color.map(|x| (x * gain + 2.).round() as u8);
-            *px = Rgb8Pixel { r, g, b };
+            for (dest, c) in px.iter_mut().zip(color) {
+                *dest = ((c * gain + 2.).clamp(0., 255.) * 256.) as u16;
+            }
         }
-        #[cfg(all(windows, feature = "view-tests"))]
-        if playing {
-            crate::validation::pixel(&mut pixels);
-        }
-        Image::from_rgb8(pixels)
     }
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn interpolation_is_continuous_at_refresh_rate_and_really_stops() {
+        let mut field = Field::default();
+        let mut last = Vec::new();
+        let mut max_mean = 0f32;
+        for i in 0..300 {
+            let dt = if i == 96 { 0.118 } else { 0.005 };
+            if i == 145 {
+                field.rate = 1.72;
+            }
+            if i == 232 {
+                field.rate = 0.52;
+            }
+            let img = field
+                .render(dt, if i < 111 { 0.08 } else { 0.16 }, true, false)
+                .to_rgb8()
+                .unwrap();
+            let bytes = img.as_bytes();
+            if i > 60 && i != 145 && i != 232 {
+                assert_ne!(bytes, last.as_slice(), "repeated sample at {i}");
+            }
+            last = bytes.to_vec();
+            let mut reference = vec![0; CHANNELS];
+            field.sample(&mut reference);
+            let error = bytes
+                .iter()
+                .zip(reference)
+                .map(|(&v, r)| f32::from(v.abs_diff(((u32::from(r) + 128) >> 8) as u8)))
+                .sum::<f32>()
+                / CHANNELS as f32;
+            max_mean = max_mean.max(error);
+        }
+        assert!(max_mean < 0.70, "mean reconstruction error {max_mean}");
+        let frozen = field.render(0.005, 0., false, true).to_rgb8().unwrap();
+        for _ in 0..3 {
+            assert_eq!(
+                frozen.as_bytes(),
+                field
+                    .render(0.020, 0.25, true, true)
+                    .to_rgb8()
+                    .unwrap()
+                    .as_bytes()
+            );
+        }
+    }
     #[test]
     fn flat_cover_retains_motion_and_reduced_motion_is_stable() {
         let album = Image::from_rgb8(SharedPixelBuffer::<Rgb8Pixel>::clone_from_slice(

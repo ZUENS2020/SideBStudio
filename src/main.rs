@@ -1,11 +1,14 @@
 #![windows_subsystem = "windows"]
-#[cfg(any(windows, test))]
 mod cadence;
+mod commands;
+mod drop_files;
 mod extensions;
 mod glass;
 mod hooks;
 mod library_ui;
 mod listen;
+mod preferences;
+mod source_ui;
 mod ui;
 #[cfg(feature = "view-tests")]
 mod validation;
@@ -20,15 +23,17 @@ use ui::*;
 struct App {
     d: Deck,
     shelf: library_ui::Shelf,
+    files: source_ui::Files,
     scanning: bool,
     rescan_pending: bool,
     pending: Option<Playback>,
     watch: Option<notify::RecommendedWatcher>,
+    settings_from: i32,
     mini_from: i32,
     previous: slint::LogicalSize,
     return_zoomed: bool,
 }
-thread_local! {static APP:RefCell<App>=RefCell::new(App{d:Deck::new(),shelf:Default::default(),pending:None,scanning:false,rescan_pending:false,watch:None,mini_from:12,return_zoomed:false,previous:slint::LogicalSize::new(1180.,758.)});}
+thread_local! {static APP:RefCell<App>=RefCell::new(App{d:Deck::new(),shelf:Default::default(),files:Default::default(),pending:None,scanning:false,rescan_pending:false,watch:None,mini_from:12,settings_from:12,return_zoomed:false,previous:slint::LogicalSize::new(1180.,758.)});}
 fn progress(u: &Studio, d: &Deck) {
     let end = d
         .current()
@@ -46,6 +51,7 @@ fn sync(u: &Studio, a: &mut App) {
             || u.get_queue_count() != a.d.s.queue.len() as i32;
         library_ui::queue(u, a, jump);
     }
+    source_ui::update(u, a);
     let d = &a.d;
     u.set_group(d.kind.as_str().into());
     u.set_count(
@@ -65,16 +71,27 @@ fn sync(u: &Studio, a: &mut App) {
             .map(slint::SharedString::from)
             .collect::<Vec<_>>(),
     )));
+    u.set_translation(!d.s.hide_translation);
+    u.set_crisp(d.s.clear_lyrics);
+    u.set_zoom(d.s.lyric_zoom);
+    if u.get_page() == 16 {
+        u.set_tracks(d.tracks.iter().filter(|t| !t.offline).count() as i32);
+    }
+    u.set_preset(preferences::preset(&d.s.eq));
     u.set_eq(ModelRc::new(VecModel::from(d.s.eq.to_vec())));
     u.set_chosen(d.effect.as_deref().unwrap_or("").into());
     u.set_status(
-        if a.scanning {
+        if a.files.copying.is_some() {
+            &a.files.status
+        } else if a.scanning {
             "扫描本地音乐…"
         } else {
             &d.error
         }
         .into(),
     );
+    u.set_folders_collapsed(d.s.folders_collapsed);
+    u.set_playlists_collapsed(d.s.playlists_collapsed);
     u.set_flow(d.s.flow.clamp(-2, 1) as i32);
     u.set_lyric_directory(d.s.lyric_directory.as_str().into());
     u.set_device(d.s.device.as_str().into());
@@ -157,6 +174,9 @@ fn watch(u: &Studio, a: &mut App) {
     }
 }
 fn rescan(u: &Studio, a: &mut App) {
+    if a.files.copying.is_some() {
+        return;
+    }
     if a.scanning {
         a.rescan_pending = true;
         return;
@@ -175,6 +195,7 @@ fn rescan(u: &Studio, a: &mut App) {
                     return;
                 }
                 a.d.install(data);
+                a.files.prune(&a.d);
                 hooks::notify(&u, &a.d, Some("library.changed"));
                 if let Some(p) = a.pending.take()
                     && !accept(&mut a.d, &p)
@@ -190,6 +211,9 @@ fn rescan(u: &Studio, a: &mut App) {
                     u.set_matching(false);
                 }
                 if u.get_page() == 11 || (u.get_page() == 2 && a.shelf.listening_from == 11) {
+                    a.shelf
+                        .detail_ids
+                        .retain(|id| a.d.tracks.get(*id).is_some_and(|t| !t.offline));
                     a.d.view = a.shelf.detail_ids.clone();
                 }
                 sync(&u, a);
@@ -214,7 +238,7 @@ fn folder(u: &Studio, mode: String, for_track: Option<String>) {
                 .add_filter("M3U8", &["m3u8"])
                 .set_file_name("Side B.m3u8")
                 .save_file(),
-            _ => dialog.set_title("选择音乐文件夹").pick_folder(),
+            _ => return,
         };
         let Some(file) = selected.and_then(|p| p.into_os_string().into_string().ok()) else {
             return;
@@ -256,13 +280,6 @@ fn folder(u: &Studio, mode: String, for_track: Option<String>) {
                             Err(e) => e.to_string(),
                         };
                     }
-                    _ if std::path::Path::new(&file).is_dir() => {
-                        if !a.d.s.roots.contains(&file) {
-                            a.d.s.roots.push(file);
-                            watch(&u, a)
-                        }
-                        rescan(&u, a)
-                    }
                     _ => return,
                 }
                 sync(&u, a)
@@ -271,6 +288,15 @@ fn folder(u: &Studio, mode: String, for_track: Option<String>) {
     });
 }
 fn dispatch(u: &Studio, k: &str, n: i32) {
+    if k == "settings-back" {
+        // Restore the exact collection, search or album, including the selection.
+        APP.with_borrow_mut(|a| {
+            u.set_inspector("".into());
+            u.set_page(a.settings_from);
+            sync(u, a);
+        });
+        return;
+    }
     if k == "restore" {
         let p = APP.with_borrow(|a| a.mini_from);
         dispatch(u, "page", p);
@@ -287,7 +313,33 @@ fn dispatch(u: &Studio, k: &str, n: i32) {
     }
     APP.with_borrow_mut(|a| {
         a.d.error.clear();
+        if matches!(
+            k,
+            "step"
+                | "nav"
+                | "focus"
+                | "play"
+                | "album"
+                | "collection"
+                | "back"
+                | "page"
+                | "chunk"
+                | "unmark"
+                | "mark"
+                | "range"
+                | "mark-all"
+        ) {
+            a.shelf.keyboard_focus = k == "step";
+        }
+        if matches!(
+            k,
+            "nav" | "album" | "back" | "play" | "step" | "all" | "random"
+        ) {
+            a.files.clear_selection();
+        }
         match k {
+            "group-actions" | "track-actions" => commands::show(u, a, k == "track-actions", n),
+            "submit-list" => commands::submit(u, a),
             "panel" => {
                 if !u.get_panel() {
                     u.set_cursor(-1);
@@ -355,14 +407,13 @@ fn dispatch(u: &Studio, k: &str, n: i32) {
                 }
                 u.set_inspector("".into());
                 if n == 8 {
-                    u.set_devices(ModelRc::new(VecModel::from(
-                        side_b::audio::outputs()
-                            .into_iter()
-                            .map(slint::SharedString::from)
-                            .collect::<Vec<_>>(),
-                    )));
+                    preferences::devices(u);
                 }
                 let prev = u.get_page();
+                if preferences::is_pane(n) && !preferences::is_pane(prev) && !matches!(prev, 2 | 4)
+                {
+                    a.settings_from = prev;
+                }
                 u.set_page(n);
                 if n == 0 {
                     a.d.query.clear();
@@ -390,10 +441,10 @@ fn dispatch(u: &Studio, k: &str, n: i32) {
                     let w = u.as_weak();
                     u.window().set_maximized(false);
                     Timer::single_shot(Duration::from_millis(30), move || {
-                        if let Some(u) = w.upgrade() {
-                            if u.get_page() == 4 {
-                                u.window().set_size(slint::LogicalSize::new(540., 146.));
-                            }
+                        if let Some(u) = w.upgrade()
+                            && u.get_page() == 4
+                        {
+                            u.window().set_size(slint::LogicalSize::new(540., 146.));
                         }
                     });
                 } else if prev == 4 {
@@ -412,7 +463,18 @@ fn dispatch(u: &Studio, k: &str, n: i32) {
                     }
                 }
             }
-            "folder" | "lyric-dir" => folder(u, k.into(), None),
+            "toggle-folders" | "toggle-lists" => {
+                let flag = if k == "toggle-folders" {
+                    &mut a.d.s.folders_collapsed
+                } else {
+                    &mut a.d.s.playlists_collapsed
+                };
+                *flag = !*flag;
+                a.d.save();
+            }
+            "folder" => source_ui::choose_folders(u),
+            "lyric-dir" => folder(u, k.into(), None),
+            _ if source_ui::action(u, a, k, n as usize) => {}
             "clear-lyrics-dir" => {
                 a.d.s.lyric_directory.clear();
                 a.d.save();
@@ -430,15 +492,19 @@ fn dispatch(u: &Studio, k: &str, n: i32) {
                 let _ = u.show();
                 u.window().set_minimized(false);
             }
-            "eq" | "flat" => {
-                if k == "flat" {
-                    a.d.s.eq = [0; 10]
-                } else {
-                    a.d.s.eq[n as usize / 100] = 12 - n % 100
-                }
-                for (g, v) in a.d.gains.iter().zip(a.d.s.eq) {
-                    g.store(v, Ordering::Relaxed)
-                }
+            "outputs" => {
+                preferences::devices(u);
+                return;
+            }
+            "eq" | "flat" | "eq-preset" | "eq-save" => {
+                preferences::equalize(u, &mut a.d, k, n);
+                return;
+            }
+            "set-mode" => {
+                a.d.s.mode = n.clamp(0, 2) as usize;
+                a.d.bag.clear();
+                a.d.back.clear();
+                a.d.save()
             }
             "step" => {
                 if !a.d.view.is_empty() {
@@ -457,6 +523,9 @@ fn dispatch(u: &Studio, k: &str, n: i32) {
                 }
             }
         }
+        if matches!(k, "delay" | "speed") {
+            a.d.save();
+        }
         match k {
             "seek" | "volume" | "mute" | "delay" if a.d.error.is_empty() => {
                 u.set_volume(a.d.s.volume);
@@ -468,10 +537,6 @@ fn dispatch(u: &Studio, k: &str, n: i32) {
                 if k != "volume" && k != "mute" {
                     listen::reset(u)
                 }
-            }
-            "eq" => {
-                u.get_eq()
-                    .set_row_data(n as usize / 100, a.d.s.eq[n as usize / 100]);
             }
             _ => sync(u, a),
         }
@@ -601,7 +666,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         Err(std::fs::TryLockError::Error(e)) => return Err(e.into()),
     }
+    i_slint_renderer_skia::liquid::enable();
     let u = Studio::new()?;
+    #[cfg(windows)]
+    u.set_ui_font("Microsoft YaHei UI".into());
+    #[cfg(target_os = "macos")]
+    u.set_ui_font("PingFang SC".into());
     // Native macOS already supplies the traffic lights and desktop gestures.
     u.set_custom_frame(!cfg!(target_os = "macos"));
     #[cfg(windows)]
@@ -783,9 +853,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         APP.with_borrow_mut(|a| {
             let u = w.unwrap();
             a.d.error.clear();
+            if matches!(k.as_str(), "list" | "search" | "create" | "import") {
+                a.files.clear_selection();
+            }
+            a.shelf.keyboard_focus = false;
             match k.as_str() {
+                "editor" => {
+                    commands::editor(&u, a, &name);
+                    return;
+                }
+                "detach" => source_ui::detach(&u, a, &name),
                 "device" => {
                     a.d.s.device = name.into();
+                    u.set_output_missing(false);
                     a.d.save()
                 }
                 "effect" => {
@@ -825,6 +905,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     {
                         a.d.error = "请输入未使用的播放列表名称".into()
                     } else {
+                        a.d.s.playlists_collapsed = false;
                         a.d.s.lists.insert(name.into(), vec![]);
                         a.d.save();
                         u.set_page(1);
@@ -885,7 +966,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .iter()
                     .any(|r| platform::key(r) == platform::key(&p.root))
             {
-                a.d.s.roots.push(p.root.clone());
+                a.d.add_collections(vec![p.root.clone()]);
             }
             a.d.volume(p.volume);
             if !accept(&mut a.d, &p) {
@@ -920,15 +1001,26 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 if before != a.d.current() || !a.d.playing() {
                     sync(&w.unwrap(), a)
-                } else if w.unwrap().window().is_visible() {
-                    progress(&w.unwrap(), &a.d);
-                    listen::request(&w.unwrap())
+                } else if let Some(u) = w.upgrade()
+                    && u.window().is_visible()
+                    && !u.window().is_minimized()
+                {
+                    // Keep a single clock for the playhead. The animated view
+                    // interpolates the device position on presentation.
+                    if u.get_page() == 2 {
+                        listen::request(&u);
+                    } else {
+                        progress(&u, &a.d);
+                    }
                 }
             }
         })
     });
+    source_ui::connect(&u);
+    u.set_fps_limit(cadence::MAX_FPS as i32);
     listen::connect(&u, validating);
     u.show()?;
+    u.set_flat_bar(!i_slint_renderer_skia::liquid::available());
     #[cfg(feature = "view-tests")]
     if validating {
         validation::start(&u);
@@ -973,9 +1065,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let w = u.as_weak();
         Timer::single_shot(Duration::from_millis(3000), move || {
             let u = w.unwrap();
-            for i in [15, 16, 17, 0, 1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14] {
+            for i in [
+                15, 16, 17, 0, 1, 2, 3, 5, 6, 7, 8, 18, 19, 20, 9, 10, 11, 12, 13, 14,
+            ] {
                 if i == 15 {
                     dispatch(&u, "page", 12);
+                } else if (18..=20).contains(&i) {
+                    dispatch(&u, "page", [16, 14, 15][(i - 18) as usize]);
                 } else if i == 16 {
                     dispatch(&u, "panel", 0);
                 } else if i == 17 {
@@ -992,7 +1088,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     u.set_create(false);
                     dispatch(&u, "page", 4);
                 } else if i == 12 {
-                    u.set_drawer(true)
+                    dispatch(&u, "track-actions", 0)
                 } else {
                     dispatch(&u, "page", i);
                 }

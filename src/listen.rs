@@ -168,7 +168,7 @@ fn artwork(u: &Studio, path: Option<&str>) {
     let path = path.to_owned();
     let weak = u.as_weak();
     std::thread::spawn(move || {
-        let pixels = side_b::media::cover(&path).map(|art| {
+        let pixels = side_b::media::cover_at(&path, 1440).map(|art| {
             let size = art.width().min(art.height());
             let square = image::imageops::crop_imm(
                 &art,
@@ -325,24 +325,57 @@ pub fn reset(u: &Studio) {
     request(u)
 }
 pub fn request(u: &Studio) {
-    if u.get_page() == 2 && u.window().is_visible() {
+    if u.get_page() == 2 && u.window().is_visible() && !u.window().is_minimized() {
         u.window().request_redraw()
     }
 }
-// Use Slint's per-monitor frame throttle. Draws from animations and audio
-// share this callback, never two unrelated 16/42 ms timers.
+// Share one capped presentation clock across the player and all UI motion.
 pub fn connect(u: &Studio, validating: bool) {
     use slint::winit_030::{EventResult, WinitWindowAccessor, winit::event::WindowEvent};
     let weak = u.as_weak();
-    #[cfg(windows)]
     let mut pacer = crate::cadence::Pacer::new(weak.clone());
     #[cfg(windows)]
     let mut chrome_id = None;
     let mut display = Instant::now()
         .checked_sub(Duration::from_secs(3))
         .unwrap_or_else(Instant::now);
+    let mut file_drop = crate::drop_files::FileDrop::default();
+    // Some platforms also report a fully covered window. Loss of focus
+    // alone must not pause a player still visible on a second monitor.
+    let mut occluded = false;
+    let mut pointer = None;
+    let mut pressed = false;
     u.window().on_winit_window_event(move |window, event| {
         if let Some(u) = weak.upgrade() {
+            file_drop.handle(&u, event);
+            let update = match event {
+                WindowEvent::CursorMoved { position, .. } => {
+                    pointer = Some((position.x as f32, position.y as f32));
+                    true
+                }
+                WindowEvent::CursorLeft { .. } | WindowEvent::Focused(false) => {
+                    pointer = None;
+                    pressed = false;
+                    true
+                }
+                WindowEvent::MouseInput {
+                    state,
+                    button: slint::winit_030::winit::event::MouseButton::Left,
+                    ..
+                } => {
+                    pressed = state.is_pressed();
+                    true
+                }
+                _ => false,
+            };
+            if update {
+                let pos = pointer
+                    .filter(|_| !u.get_still())
+                    .map(|(x, y)| (x, y, pressed));
+                if i_slint_renderer_skia::liquid::pointer(pos) {
+                    window.request_redraw();
+                }
+            }
             if let WindowEvent::Resized(size) = event
                 && u.get_page() != 4
                 && !window.is_fullscreen()
@@ -363,6 +396,14 @@ pub fn connect(u: &Studio, validating: bool) {
             }
             if let WindowEvent::Focused(active) = event {
                 u.set_window_focused(*active);
+            }
+            match event {
+                WindowEvent::Occluded(true) => occluded = true,
+                WindowEvent::Occluded(false) | WindowEvent::Focused(true) if occluded => {
+                    occluded = false;
+                    window.request_redraw();
+                }
+                _ => {}
             }
             #[cfg(windows)]
             if matches!(
@@ -403,18 +444,17 @@ pub fn connect(u: &Studio, validating: bool) {
                     };
                     pacer.update(hz, target);
                 }
-                if hz > 0 {
-                    u.set_display_hz((hz as f32 / 1000.).round() as i32);
-                }
+                #[cfg(not(windows))]
+                pacer.update(hz, 0);
+                u.set_display_hz((hz as f32 / 1000.).round() as i32);
             }
             if matches!(event, WindowEvent::RedrawRequested) {
                 let start = Instant::now();
-                #[cfg(windows)]
-                if pacer.too_early(start) && !window.is_minimized() {
+                if !occluded && !window.is_minimized() && pacer.too_early(start) {
                     return EventResult::PreventDefault;
                 }
                 let mut again = false;
-                if u.get_page() == 2 && window.is_visible() && !window.is_minimized() {
+                if !occluded && u.get_page() == 2 && window.is_visible() && !window.is_minimized() {
                     APP.with_borrow(|a| {
                         let active = frame(&u, &a.d);
                         let reading = u.get_has_lyrics()
@@ -429,10 +469,10 @@ pub fn connect(u: &Studio, validating: bool) {
                         crate::validation::record(start.elapsed());
                     }
                 }
-                #[cfg(windows)]
                 if pacer.arm(
                     start,
-                    (again || window.has_active_animations())
+                    !occluded
+                        && (again || window.has_active_animations())
                         && window.is_visible()
                         && !window.is_minimized(),
                 ) {

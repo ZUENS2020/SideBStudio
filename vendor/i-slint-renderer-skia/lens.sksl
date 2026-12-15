@@ -1,0 +1,76 @@
+// Side B • local rounded lens in premultiplied color. No time uniform.
+// Redraws are driven by content, geometry and pointer changes only.
+uniform shader source;
+uniform float overMedia;
+uniform float4 geometry;       // half extents, corner radius, optical rim
+uniform float4 pointerInfo;    // pointer in local pixels, press, pixel scale
+
+half4 main(float2 p) {
+    float2 v = p - geometry.xy;
+    float2 q = abs(v) - geometry.xy + geometry.z;
+    float2 corner = max(q, float2(0.0));
+    float dist = geometry.z - length(corner) - min(max(q.x,q.y), 0.0);
+    float2 axis = q.x > q.y ? float2(1,0) : float2(0,1);
+    float2 normal = sign(v) * (dot(corner,corner) > 0.0001 ? normalize(corner) : axis);
+    float scale = pointerInfo.w;
+    // Bend only once. For depth d, the sampled depth is
+    // d + k * w * (1-d/w)^2 with k < 1/2. Its derivative stays positive
+    // and joins the unbent center at unit slope. A nonmonotone bend folds
+    // the same bright seam back into the cover as a second white stripe.
+    float width = min(geometry.z,2.0*geometry.w);
+    float bevel = max(0.0,1.0-dist/width);
+    float2 delta = (p - pointerInfo.xy) / (scale*67.0);
+    float glint = max(0.0,1.0 - dot(delta,delta)*0.36);
+    glint *= glint;
+    float gain = 0.462 + glint*(0.022 + 0.010*pointerInfo.z);
+    float2 uv = p - normal * (width * gain * bevel * bevel);
+    // Compress the colour at the shoulders without folding a row of
+    // artwork back over itself. This also bends vertical seams at a rim.
+    uv.x -= (v.x / geometry.x) * (width*0.235) * normal.y*normal.y * bevel*bevel;
+    // Interpolate only neighbouring texels at the curved surface. Duplicating
+    // offset images leaves double strokes in fine lettering and cover art.
+    half4 color;
+    if (bevel > 0.0) {
+        float2 base = floor(uv - 0.5) + 0.5;
+        half2 f = half2(uv - base);
+        half4 a = mix(source.eval(base),source.eval(base+float2(1,0)),f.x);
+        half4 b = mix(source.eval(base+float2(0,1)),source.eval(base+float2(1,1)),f.x);
+        color = mix(a,b,f.y);
+    } else {
+        color = source.eval(p);
+    }
+    if (overMedia > 0.0) {
+        // Keep the chromaticity. Roll highlights off only where white
+        // controls need it. Bright paper no longer obscures the captions
+        // and dark covers need almost no dimming.
+        float energy = dot(float3(color.rgb)*float3(color.rgb),float3(0.2126,0.7152,0.0722));
+        float support = 0.30 + 0.70*smoothstep(0.0,min(14.0*scale,geometry.z*0.46),dist);
+        color.rgb *= half(mix(1.0,inversesqrt(1.0 + 4.4*support*energy),overMedia));
+    }
+    // Lighting follows the arc, not a uniform stroke. The principal
+    // reflections occupy opposite ends of the two curved shoulders.
+    float shoulder = 1.0-smoothstep(0.0,geometry.z*2.7,max(0.0,-q.x));
+    float primary = abs(dot(normal,float2(0.615,-0.7885)));
+    float secondary = abs(dot(normal,float2(-0.766,-0.6428)));
+    float hot = shoulder * pow(primary,7.0);
+    float bounce = shoulder * pow(secondary,9.0);
+    // One physical pixel of antialias coverage is lost to the rounded clip
+    // at 1x. Widen the two glints inward, with no extra linear border.
+    float footprint = max(0.0, 2.0-scale);
+    float widthPx = scale*(1.28 + 0.45*hot + 0.20*bounce) + 0.43*footprint*hot;
+    float edge = 1.0-smoothstep(scale*(0.25 + 0.14*hot),widthPx,dist);
+    float rim = 1.0-smoothstep(0.0,(3.9+1.5*hot)*scale,dist);
+    float diagonal = (v.x / geometry.x) * (-normal.y);
+    float edgeBase = (0.178 + 0.064 * diagonal) * (0.84 + 0.16*abs(normal.y));
+    float highlight = edge * (edgeBase + 0.89*hot + 0.31*bounce);
+    float fringe = rim * (0.020 + 0.32*hot + 0.09*bounce);
+    float light = glint * (0.315*rim + 0.050*bevel*bevel + 0.10*pointerInfo.z*edge);
+    float shade = bevel*bevel*(0.022 + 0.056*(1.0-abs(normal.y))) + (1.0-hot)*edge*0.11;
+    color.rgb *= half(1.0-shade);
+    // Broad reflections take their colour from the underlying image.
+    // Only the thin specular peak approaches neutral white.
+    half3 spectral = min(half3(color.a), color.rgb * 1.095 + half3(0.40,0.43,0.47));
+    color.rgb = mix(color.rgb,spectral,half(fringe + light*0.60));
+    color.rgb = mix(color.rgb,half3(color.a),half(clamp(highlight + light*0.51,0.0,0.95)));
+    return color;
+}

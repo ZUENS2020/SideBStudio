@@ -114,13 +114,82 @@ use rodio::cpal::{
     default_host,
     traits::{DeviceTrait, HostTrait},
 };
-pub fn outputs() -> Vec<String> {
-    default_host()
-        .output_devices()
+/// Persist opaque IDs where the host supplies them, but accept the display
+/// names stored by older releases and backends without a stable device ID.
+fn output_key(device: &rodio::cpal::Device, name: &str) -> String {
+    device
+        .id()
+        .map(|v| format!("cpal:{v}"))
+        .unwrap_or_else(|_| name.to_owned())
+}
+
+#[derive(Debug, PartialEq)]
+pub struct Output {
+    pub key: String,
+    pub label: String,
+    pub name: String,
+}
+
+fn identify(raw: impl IntoIterator<Item = (String, String)>) -> Vec<Output> {
+    let mut seen = std::collections::HashSet::new();
+    let mut list = raw
         .into_iter()
-        .flatten()
-        .filter_map(|d| d.description().ok().map(|desc| desc.name().to_string()))
+        .filter(|(id, _)| seen.insert(id.clone()))
+        .collect::<Vec<_>>();
+    // Give identically named endpoints deterministic, distinct labels.
+    list.sort_by(|a, b| a.1.cmp(&b.1).then(a.0.cmp(&b.0)));
+    let mut ordinal = 0;
+    list.iter()
+        .enumerate()
+        .map(|(i, (key, name))| {
+            ordinal = if i > 0 && list[i - 1].1 == *name {
+                ordinal + 1
+            } else {
+                1
+            };
+            let label = if ordinal > 1 || list.get(i + 1).is_some_and(|r| r.1 == *name) {
+                format!("{name} · {ordinal}")
+            } else {
+                name.clone()
+            };
+            Output {
+                key: key.clone(),
+                name: name.clone(),
+                label,
+            }
+        })
         .collect()
+}
+
+pub fn outputs() -> Vec<Output> {
+    identify(
+        default_host()
+            .output_devices()
+            .into_iter()
+            .flatten()
+            .filter_map(|d| {
+                let name = d.description().ok()?.name().to_owned();
+                Some((output_key(&d, &name), name))
+            }),
+    )
+}
+
+#[test]
+fn distinguish_matching_speaker_names() {
+    let items = identify(
+        [
+            ("z", "扬声器"),
+            ("z", "扬声器"),
+            ("a", "扬声器"),
+            ("c", "DAC"),
+        ]
+        .map(|(id, name)| (id.to_owned(), name.to_owned())),
+    );
+    assert_eq!(items.len(), 3);
+    assert_eq!(items[0].label, "DAC");
+    assert_eq!(items[1].key, "a");
+    assert_eq!(items[1].label, "扬声器 · 1");
+    assert_eq!(items[2].label, "扬声器 · 2");
 }
 impl Audio {
     pub(crate) fn prepare(
@@ -135,9 +204,13 @@ impl Audio {
         let chosen = if device.is_empty() {
             None
         } else {
-            default_host()
-                .output_devices()?
-                .find(|x| x.description().is_ok_and(|d| d.name() == device))
+            default_host().output_devices()?.find(|x| {
+                if device.starts_with("cpal:") {
+                    output_key(x, "") == device
+                } else {
+                    x.description().is_ok_and(|d| d.name() == device)
+                }
+            })
         };
         let mut stream = if let Some(o) = chosen {
             DeviceSinkBuilder::from_device(o)?.open_sink_or_fallback()?

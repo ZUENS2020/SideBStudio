@@ -18,6 +18,18 @@
 using Microsoft::WRL::ComPtr;
 using namespace std::chrono_literals;
 
+// The QA marker occupies the first texel of the 128x80 field, stretched
+// to the client rectangle. With Mitchell filtering and clamped edges the
+// weight of the adjacent texel is (2-d)^2 (8-7*d)/18 for 1 <= d <= 2.
+// Its zero at d=8/7 is 5/14 of a texel in from the edge. Choose the
+// nearest physical pixel center. A fixed (3,3) loses whole bands of
+// marker IDs on a 1440p display even with perfect presentation.
+constexpr LONG marker_pixel(LONG extent, LONG texels) {
+    return (5 * extent) / (14 * texels);
+}
+static_assert(marker_pixel(1180,128)==3 && marker_pixel(758,80)==3);
+static_assert(marker_pixel(2560,128)==7 && marker_pixel(1440,80)==6);
+
 struct Target {
     DWORD pid;
     HWND win{};
@@ -115,9 +127,10 @@ int main(int argc, char**argv){
         CHECK(hr);
         if(info.LastPresentTime.QuadPart!=0 && !IsIconic(target.win)){
             ++frames;
-            LONG v=3; // inside the first texel of the test-only background
-            POINT point={v,v};
-            if(ClientToScreen(target.win,&point) && PtInRect(&display.DesktopCoordinates,point)
+            RECT client{};
+            const BOOL valid=GetClientRect(target.win,&client);
+            POINT point={marker_pixel(client.right,128),marker_pixel(client.bottom,80)};
+            if(valid && ClientToScreen(target.win,&point) && PtInRect(&display.DesktopCoordinates,point)
                && target.owns(WindowFromPoint(point))){
                 ++owned;
                 UINT x=point.x-display.DesktopCoordinates.left, y=point.y-display.DesktopCoordinates.top;

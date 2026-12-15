@@ -19,6 +19,8 @@ pub struct Session {
     pub counts: HashMap<usize, u32>,
     pub eq: [i32; 10],
     pub roots: Vec<String>,
+    pub folders_collapsed: bool,
+    pub playlists_collapsed: bool,
     pub device: String,
     pub speed: i32,
     pub lyric_offset: i32,
@@ -36,6 +38,8 @@ pub struct Deck {
     pub tracks: Vec<Track>,
     pub s: Session,
     pub view: Vec<usize>,
+    pub collections: Vec<Vec<usize>>,
+    pub collection: Option<usize>,
     pub focus: usize,
     pub kind: String,
     pub query: String,
@@ -90,21 +94,19 @@ fn track_label_has_no_orphan_separator() {
     t.title = t.album.clone();
     assert_eq!(label(&t), "杜鹃");
 }
-pub fn scan(roots: Vec<String>, old: Vec<Track>) -> Vec<Track> {
+pub fn scan(mut roots: Vec<String>, old: Vec<Track>) -> Vec<Track> {
     use crate::platform::key;
+    crate::collections::unique(&mut roots);
     let suffixes = crate::lyrics::suffixes();
     let mut map: HashMap<_, _> = old
         .iter()
         .enumerate()
-        .map(|(i, t)| (key(&t.path), i))
+        .map(|(i, t)| (std::path::PathBuf::from(key(&t.path)), i))
         .collect();
     let mut data = old;
     for t in &mut data {
-        t.offline = roots
-            .iter()
-            .any(|r| std::path::Path::new(&t.path).starts_with(r))
-            || !supported(t.path.as_ref())
-            || !std::path::Path::new(&t.path).is_file();
+        // Only files enumerated by a current source may become visible again.
+        t.offline = true;
     }
     for root in roots {
         let mut lyrics = std::collections::HashSet::<String>::new();
@@ -129,7 +131,12 @@ pub fn scan(roots: Vec<String>, old: Vec<Track>) -> Vec<Track> {
                 .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
                 .map(|x| x.as_millis() as u64)
                 .unwrap_or(0);
-            let id = *map.entry(key(&p)).or_insert(data.len());
+            let id = *map
+                .entry(std::path::PathBuf::from(key(&p)))
+                .or_insert(data.len());
+            if data.get(id).is_some_and(|t| !t.offline) {
+                continue; // Already scanned through an overlapping folder.
+            }
             let sidecar = !lyrics.is_empty()
                 && lyrics.contains(&key(&std::path::Path::new(&p)
                     .with_extension("")
@@ -203,6 +210,7 @@ impl Deck {
                 .collect();
             s = Session::default()
         }
+        crate::collections::unique(&mut s.roots);
         let gains = Gains::default();
         for (a, b) in gains.iter().zip(s.eq) {
             a.store(b, Ordering::Relaxed)
@@ -211,6 +219,8 @@ impl Deck {
             tracks,
             s,
             view: vec![],
+            collections: Vec::new(),
+            collection: None,
             focus: 0,
             kind: ALL.into(),
             query: String::new(),
@@ -231,10 +241,11 @@ impl Deck {
             back: vec![],
             effect: None,
         };
+        d.index_collections();
         d.repair_queue();
         d.refresh();
         if let Some(i) = d.current() {
-            d.focus = i;
+            d.focus = d.view.iter().position(|id| *id == i).unwrap_or(0);
         }
         d
     }
@@ -257,11 +268,12 @@ impl Deck {
             self.error = e.to_string()
         }
         self.tracks = t;
+        self.index_collections();
         self.repair_queue();
         self.refresh();
         self.save()
     }
-    fn repair_queue(&mut self) {
+    pub(crate) fn repair_queue(&mut self) {
         let current = self.current();
         let old_cursor = self.s.cursor;
         let before = self
@@ -312,7 +324,11 @@ impl Deck {
     }
     pub fn refresh(&mut self) {
         let mut list = match self.kind.as_str() {
-            ALL => (0..self.tracks.len()).collect(),
+            ALL => self
+                .collection
+                .and_then(|i| self.collections.get(i))
+                .cloned()
+                .unwrap_or_else(|| (0..self.tracks.len()).collect()),
             "播放队列" => self.s.queue.clone(),
             "最近播放" => self.s.history.clone(),
             "常听歌曲" => {
@@ -360,6 +376,7 @@ impl Deck {
         }
     }
     pub fn select(&mut self, k: &str) {
+        self.collection = None;
         self.kind = k.into();
         self.focus = 0;
         self.refresh()
