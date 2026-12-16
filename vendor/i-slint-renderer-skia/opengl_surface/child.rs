@@ -11,6 +11,7 @@ use windows::{
 
 pub(super) struct Drawable {
     parent: HWND,
+    instance: std::num::NonZeroIsize,
     hwnd: HWND,
     size: Cell<PhysicalWindowSize>,
 }
@@ -20,6 +21,7 @@ impl Drawable {
         let RawWindowHandle::Win32(wnd) = parent.as_raw() else {
             return None;
         };
+        let instance = wnd.hinstance?;
         let parent = HWND(wnd.hwnd.get() as _);
         // SS_OWNERDRAW keeps STATIC from overwriting GL with a gray fill.
         // WS_DISABLED sends mouse input straight to winit's parent window.
@@ -42,15 +44,18 @@ impl Drawable {
         };
         Some(Self {
             parent,
+            instance,
             hwnd,
             size: Cell::new(size),
         })
     }
 
     pub fn handle(&self) -> WindowHandle<'_> {
-        let handle = Win32WindowHandle::new(
+        let mut handle = Win32WindowHandle::new(
             std::num::NonZeroIsize::new(self.hwnd.0 as isize).expect("valid child HWND"),
         );
+        // WGL resolves its bootstrap functions using the owning module.
+        handle.hinstance = Some(self.instance);
         // The surface retains this child until after glutin releases its DC.
         unsafe { WindowHandle::borrow_raw(RawWindowHandle::Win32(handle)) }
     }

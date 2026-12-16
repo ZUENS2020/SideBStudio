@@ -5,7 +5,7 @@ import { AboutSlint } from "std-widgets.slint";
 import { T, Icon, Btn } from "controls.slint";
 
 export struct OutputChoice { key:string, label:string, legacy:string }
-export struct Addon {id:string,name:string,summary:string,detail:string,icon:string,installed:bool,active:bool,enabled:bool,repair:bool,network:bool,bad:bool}
+export struct Addon {category:string,permissions:string,needs:string,source:string,description:string,signed:bool,id:string,name:string,summary:string,detail:string,icon:string,installed:bool,active:bool,enabled:bool,repair:bool,network:bool,bad:bool}
 
 component Badge inherits Rectangle {
     in property<string> icon;
@@ -187,6 +187,114 @@ component Choice inherits Rectangle {
     hit:=TouchArea{mouse-cursor:pointer;clicked=>{root.pick();}}
 }
 
+component StoreAction inherits Rectangle {
+    in property<Addon> item;
+    callback choose(string);
+    width:74px;height:29px;border-radius:15px;
+    property<bool> done:root.item.installed && !root.item.repair && root.item.enabled;
+    background:tap.pressed ? #e1244529 : tap.has-hover ? #e1244518 : root.done ? #17172f08 : #e124450e;
+    animate background{duration:120ms;}
+    accessible-role:button;
+    accessible-label:label.text + root.item.name;
+    accessible-action-default=>{root.activate();}
+    function activate(){
+        root.choose(root.item.repair || !root.item.installed ? "download" : !root.item.enabled ? "on" : "details");
+    }
+    label:=T{font-size:13px;font-weight:650;horizontal-alignment:center;color:root.done ? #71717c : #db2047;
+        text:root.item.repair ? (root.item.bad ? "修复" : "更新") : !root.item.installed ? "获取" : !root.item.enabled ? "启用" : root.item.bad ? "待处理" : "已启用";}
+    tap:=TouchArea{mouse-cursor:pointer;clicked=>{root.activate();}}
+}
+
+component StoreFront inherits Rectangle {
+    in property<[Addon]> items;
+    in property<bool> busy;
+    in property<string> notice;
+    pure callback filter([Addon],string,int)->[Addon];
+    callback change(string,string);
+    property<int> category:0;
+    property<[Addon]> results:root.filter(root.items,query.text,root.category);
+    property<string> selection:"";
+    changed category=>{list.content-y=0px;root.selection="";}
+    changed items=>{if root.items.length==0 {root.selection="";}}
+    pure function tint(a:Addon)->color{
+        return a.id=="ncm" ? #ed244b : a.id=="effects" ? #1556ca : a.id=="converter" ? #0da785 :
+            a.id=="lrclib" ? #f97923 : a.icon=="lyrics" ? #da4670 : a.icon=="translate" ? #0a99b8 :
+            a.icon=="grid" ? #8d50e1 : #5555d4;
+    }
+    function perform(op:string,id:string){if op=="details" {root.selection=id;} else {root.change(op,id);}}
+    property<bool> alert:root.notice!="" && !root.notice.starts-with("Side B 插件市场") && !root.busy;
+    property<length> offset:root.alert ? 30px : 0px;
+    Rectangle{visible:root.selection=="";x:parent.width - self.width;y:0;width:min(232px,parent.width*0.34);height:32px;border-radius:11px;
+        background:#ffffff;border-width:1px;border-color:query.has-focus ? #ed365d88 : #15152612;
+        Icon{x:11px;width:15px;height:15px;name:"search";ink:#797984;}
+        if query.text=="":T{x:33px;color:#82828c;font-size:13px;text:"搜索插件、功能或作者";}
+        query:=TextInput{x:33px;width:parent.width - 62px;height:100%;vertical-alignment:center;color:#202023;single-line:true;font-size:14px;
+            changed text=>{list.content-y=0px;root.selection="";}
+            key-pressed(e)=>{if e.text==Key.Escape {self.text="";return accept;}return reject;}}
+        if query.text!="":Btn{x:parent.width - 29px;width:26px;height:26px;icon:"close";muted:true;sz:13px;fire=>{query.text="";}}
+    }
+    Rectangle{visible:root.selection=="";x:0px;y:0px;width:min(364px,parent.width*0.64);height:32px;
+        Rectangle{x:(root.category + 0.5)*(parent.width/6) - self.width/2;y:30px;width:root.category==5 ? 40px : 27px;height:2px;border-radius:1px;
+            background:#e32549;animate x{duration:150ms;easing:ease-out;}}
+        for title[i] in ["全部","音频","歌词","界面","脚本","可更新"]:Rectangle{
+            x:self.width*i;width:parent.width/6;height:100%;accessible-role:button;accessible-label:title;
+            accessible-action-default=>{root.category=i;}
+            T{x:0px;width:100%;text:title;font-size:13px;font-weight:root.category==i ? 650 : 450;color:root.category==i ? #df2147 : tab.has-hover ? #202023 : #696973;horizontal-alignment:center;}
+            tab:=TouchArea{mouse-cursor:pointer;clicked=>{root.category=i;}}
+        }
+    }
+    if root.alert:T{x:root.selection=="" ? 0px : 116px;y:root.selection=="" ? 37px : 2px;height:26px;width:parent.width - self.x;color:#6b6273;font-size:12px;text:root.notice;}
+    list:=EdgeScroll{
+        x:0px;y:48px + root.offset;width:100%;height:parent.height - self.y;
+        visible:root.selection=="";
+        content-height:max(210px,root.results.length*76px + 16px);
+        if root.results.length==0:Rectangle{y:34px;width:root.width;height:162px;
+            Icon{y:12px;width:34px;height:34px;name:"plugin";ink:#92929e;}
+            T{y:56px;height:27px;text:root.busy ? "正在加载插件…" : root.items.length==0 ? "未能载入市场" : root.category==5 && query.text=="" ? "暂无可用更新" : "没有匹配的插件";horizontal-alignment:center;font-weight:650;font-size:17px;}
+            if !root.busy:Btn{y:99px;width:120px;text:root.items.length==0 ? "重新加载" : "查看全部";accent:true;
+                fire=>{if root.items.length==0 {root.change("market","");} else {root.category=0;query.text="";}}}
+        }
+        if root.results.length>0:Rectangle{
+            x:0px;y:0px;width:root.width;height:root.results.length*76px;border-radius:16px;background:white;
+            for ext[i] in root.results:Rectangle{
+                x:0px;y:i*76px;width:100%;height:76px;
+                accessible-role:button;accessible-label:ext.name + " 详情";accessible-action-default=>{root.selection=ext.id;}
+                if i>0:Line{x:76px;y:0px;width:parent.width - 94px;}
+                Rectangle{x:5px;y:4px;width:parent.width - 10px;height:68px;border-radius:12px;
+                    background:hit.pressed ? #2222360f : hit.has-hover ? #22223607 : transparent;
+                    animate background{duration:100ms;}}
+                Badge{x:17px;width:44px;height:44px;icon:ext.id=="effects" ? "eq" : ext.icon;tint:root.tint(ext);}
+                T{x:76px;y:15px;width:parent.width - 184px;height:23px;font-size:15px;font-weight:650;text:ext.name;}
+                T{x:76px;y:40px;width:parent.width - 184px;height:20px;color:#73737b;font-size:13px;text:ext.summary;}
+                hit:=TouchArea{mouse-cursor:pointer;clicked=>{root.selection=ext.id;}}
+                StoreAction{x:parent.width - 91px;item:ext;choose(op)=>{root.perform(op,ext.id);}}
+            }
+        }
+    }
+    if root.selection!="":EdgeScroll{
+        x:0px;y:0px;width:100%;height:parent.height;content-height:526px;
+        for ext in root.filter(root.items,root.selection,-1):Rectangle{
+            visible:root.selection==ext.id;width:root.width;height:435px;y:0;
+            Btn{x:0px;y:0px;width:103px;height:30px;icon:"back";text:"返回列表";plain:true;fire=>{root.selection="";}}
+            Rectangle{x:0px;y:42px;width:100%;height:380px;border-radius:18px;background:white;
+                Badge{x:22px;y:23px;width:65px;height:65px;icon:ext.icon;tint:root.tint(ext);}
+                T{x:104px;y:25px;height:31px;width:parent.width - 228px;font-size:21px;font-weight:680;text:ext.name;}
+                T{x:104px;y:58px;height:22px;width:parent.width - 224px;color:#676772;font-size:13px;text:ext.detail;}
+                StoreAction{x:parent.width - 111px;y:39px;width:90px;item:ext;choose(op)=>{root.perform(op,ext.id);}}
+                T{x:23px;y:104px;height:65px;width:parent.width - 46px;wrap:word-wrap;text:ext.description;vertical-alignment:TextVerticalAlignment.top;color:#464650;}
+                for label[i] in ["来源","安装验证","依赖","联网权限"]:Rectangle{
+                    x:23px;y:168px + i*49px;width:parent.width - 46px;height:49px;
+                    Line{x:0px;y:0px;width:100%;}
+                    T{x:0px;width:92px;text:label;color:#75757e;font-size:13px;}
+                    T{x:94px;width:parent.width - 94px - (i==3 && ext.network ? 96px : 0px);font-size:13px;
+                        text:i==0 ? ext.source : i==1 ? (ext.signed ? "官方原生签名与 SHA-256" : "固定提交与 SHA-256") : i==2 ? (ext.needs=="" ? "无额外插件" : ext.needs) : ext.permissions=="" ? "未申请" : ext.permissions;}
+                    if i==3 && ext.network:Btn{x:parent.width - 86px;width:86px;height:28px;text:"联网权限";fire=>{root.change("access",ext.id);}}
+                }
+            }
+        }
+    }
+}
+
 export component Preferences inherits Rectangle {
     in property<int> pane;
     in property<int> hz;
@@ -215,6 +323,7 @@ export component Preferences inherits Rectangle {
     in property<bool> checking-outputs;
     in property<bool> output-missing;
     in property<string> device;
+    pure callback filter-addons([Addon],string,int)->[Addon];
     in property<[Addon]> addons;
     in property<bool> market-open;
  in property<string> addon-notice;
@@ -227,14 +336,15 @@ export component Preferences inherits Rectangle {
     changed pane=>{scroll.content-y=0px;root.removing="";}
 
     // Keep related controls within easy visual reach on an ultrawide display.
-    property<length> span:min(root.width - 20px,774px);
+    property<bool> shopping:root.pane==15 && root.market-open;
+    property<length> span:min(root.width - 20px,804px);
     property<length> start:floor((root.width - root.span)/2px)*1px;
     property<string> title:root.pane==16 ? "通用" : root.pane==8 ? "播放" : root.pane==3 ? "均衡器" : root.pane==14 ? "显示与歌词" : root.pane==15 ? "插件" : root.pane==6 ? "脚本" : root.pane==7 ? "VST3 音效" : "关于";
     T{x:root.start;y:0px;width:root.span - 202px;height:48px;text:root.market-open && root.pane==15 ? "插件市场" : root.title;font-size:26px;font-weight:700;}
     if root.pane==15:Rectangle{x:root.start + root.span - 318px;y:8px;width:318px;height:32px;
-        Btn{x:0px;icon:"repeat";muted:true;accessible-label:"刷新插件";fire=>{if !root.installing {root.manage(root.market-open ? "market" : "browse","","");}}}
-        Btn{x:38px;width:128px;icon:"plus";text:"从文件安装";fire=>{if !root.installing{root.manage("install","","");}}}
-        Btn{x:174px;width:144px;icon:"plugin";text:root.market-open ? "已安装插件" : "插件市场";fire=>{if !root.installing{root.manage(root.market-open ? "local" : "market","","");}}}
+        Btn{x:root.shopping ? 169px : 0px;icon:"repeat";muted:true;accessible-label:"刷新插件";fire=>{if !root.installing {root.manage(root.market-open ? "market" : "browse","","");}}}
+        if !root.shopping:Btn{x:38px;width:128px;icon:"plus";text:"从文件安装";fire=>{if !root.installing{root.manage("install","","");}}}
+        Btn{x:root.shopping ? 210px : 174px;width:root.shopping ? 108px : 144px;icon:root.shopping ? "back" : "plugin";text:root.market-open ? "已安装" : "插件市场";fire=>{if !root.installing{root.manage(root.market-open ? "local" : "market","","");}}}
     }
     if root.pane==8:Btn{x:root.start + root.span - 119px;y:8px;width:119px;icon:"repeat";text:root.checking-outputs ? "查找中…" : "刷新设备";fire=>{root.action("outputs",0);}}
     if root.pane==3:Btn{x:root.start + root.span - 100px;y:8px;width:100px;text:"恢复平直";fire=>{root.action("flat",0);}}
@@ -246,7 +356,14 @@ export component Preferences inherits Rectangle {
         root.pane==15 ? max(305px,94px + root.addons.length*93px) :
         root.pane==6 || root.pane==7 ? 144px + (root.pane==6 ? root.scripts.length : root.effects.length+1)*48px : 632px;
     property<length> eq-height:clamp(root.height - 236px,220px,345px);
+    if root.shopping:StoreFront{
+        x:root.start;y:56px;width:root.span;height:parent.height - 56px;
+        items:root.addons;busy:root.installing;notice:root.addon-notice;
+        filter(a,q,i)=>{root.filter-addons(a,q,i)}
+        change(op,id)=>{if !root.installing {root.manage(op,id,"");}}
+    }
     scroll:=EdgeScroll{
+        visible:!root.shopping;
         x:0px;y:64px;width:100%;height:parent.height - 64px;
 
         content-height:root.height-needed;
@@ -381,7 +498,7 @@ export component Preferences inherits Rectangle {
             }
             Hint{y:root.eq-height + 110px;text:"拖动滑块立即试听，双击可将单个频段恢复至 0 dB。";}
         }
-        if root.pane==15:Rectangle{x:root.start;y:0px;width:root.span;height:root.height-needed;
+        if root.pane==15 && !root.shopping:Rectangle{x:root.start;y:0px;width:root.span;height:root.height-needed;
             Hint{y:0px;width:parent.width - 10px;text:root.addon-notice;}
             if root.addons.length==0:Group{y:36px;height:208px;
                 Badge{y:43px;width:48px;height:48px;tint:#665dde;icon:"plugin";}

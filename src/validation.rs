@@ -512,6 +512,53 @@ fn scenario(u: &Studio) {
         after(u, 350, material::hover);
         return;
     }
+    if mode == "market" {
+        after(u, 500, |u| {
+            dispatch(u, "page", 15);
+            until(u, 200, indexed, |u| {
+                u.invoke_manage("market".into(), "".into(), "".into());
+                until(u, 1050, indexed, |u| {
+                    assert!(u.get_addons().row_count() >= 13, "{}", u.get_addon_notice());
+                    assert_eq!(
+                        u.invoke_filter_addons(u.get_addons(), "nCm".into(), 1)
+                            .row_count(),
+                        1
+                    );
+                    assert_eq!(
+                        u.invoke_filter_addons(u.get_addons(), "nCm".into(), 2)
+                            .row_count(),
+                        0
+                    );
+                    after(u, 600, |u| {
+                        shot(u, "market");
+                        if std::env::var_os("SIDEB_VIEW_END").is_some() {
+                            u.window().dispatch_event(
+                                slint::platform::WindowEvent::PointerScrolled {
+                                    position: slint::LogicalPosition::new(530., 330.),
+                                    delta_x: 0.,
+                                    delta_y: -1800.,
+                                },
+                            );
+                            after(u, 500, |u| {
+                                shot(u, "market-end");
+                                complete()
+                            });
+                        } else if let Ok(xy) = std::env::var("SIDEB_VIEW_POINT") {
+                            let (x, y) = xy.split_once(',').unwrap();
+                            folders::click(u, x.parse().unwrap(), y.parse().unwrap());
+                            after(u, 400, |u| {
+                                shot(u, "market-detail");
+                                complete()
+                            })
+                        } else {
+                            complete()
+                        }
+                    });
+                })
+            })
+        });
+        return;
+    }
     if mode == "settings" {
         after(u, 410, panes::run);
         return;

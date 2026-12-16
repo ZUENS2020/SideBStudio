@@ -79,7 +79,7 @@ fn group(kind: &str) -> (&'static str, &'static str) {
         _ => ("插件", "plugin"),
     }
 }
-fn rows(known: &[Plugin], offers: &Offers) -> Vec<Addon> {
+fn rows(known: &[Plugin], offers: &Offers, online: bool) -> Vec<Addon> {
     let mut ids = offers
         .keys()
         .chain(known.iter().map(|p| &p.info.id))
@@ -105,10 +105,9 @@ fn rows(known: &[Plugin], offers: &Offers) -> Vec<Addon> {
             let offer = offers.get(id).map(|(m, _)| m);
             let broken =
                 local.is_some_and(|p| p.info.kind.is_empty() || p.problem.contains("校验失败"));
-            let m = local
-                .map(|p| &p.info)
-                .filter(|_| !broken)
-                .or(offer)
+            let m = offer
+                .filter(|_| online)
+                .or_else(|| local.map(|p| &p.info).filter(|_| !broken).or(offer))
                 .or_else(|| local.map(|p| &p.info))
                 .unwrap();
             let (kind, icon) = group(&m.kind);
@@ -136,8 +135,29 @@ fn rows(known: &[Plugin], offers: &Offers) -> Vec<Addon> {
             };
             Addon {
                 id: id.as_str().into(),
+                category: kind.into(),
+                source: Default::default(),
+                permissions: m.domains.join("、").into(),
+                needs: m
+                    .requires
+                    .iter()
+                    .map(|s| dependency(s).trim())
+                    .collect::<Vec<_>>()
+                    .join("、")
+                    .into(),
+                description: m.description.as_str().into(),
+                signed: m.signature.is_some(),
                 name: m.name.as_str().into(),
-                summary: info.into(),
+                summary: if online {
+                    m.description
+                        .split(['。', '；', '，'])
+                        .next()
+                        .unwrap_or("")
+                        .trim()
+                        .into()
+                } else {
+                    info.into()
+                },
                 icon: icon.into(),
                 detail: format!("{kind} · {} · {badge}", m.version).into(),
                 active,
@@ -312,6 +332,9 @@ pub fn manage(u: &Studio, op: String, id: String, host: String, paths: Option<Ve
     }
     let online = op == "market"
         || (u.get_market_open() && !matches!(op.as_str(), "local" | "browse" | "install"));
+    if online != u.get_market_open() {
+        u.set_addons(ModelRc::default());
+    }
     u.set_market_open(online);
     u.set_installing(true);
     if op != "reload" {
@@ -379,10 +402,10 @@ pub fn manage(u: &Studio, op: String, id: String, host: String, paths: Option<Ve
                     "插件默认离线 · 联网权限可按域名授权".into()
                 });
             }
-            let mut entries = rows(&visible, &catalog);
+            let mut entries = rows(&visible, &catalog, online);
             for row in &mut entries {
                 if let Some(source) = sources.get(row.id.as_str()) {
-                    row.detail = format!("{} · {source}", row.detail).into();
+                    row.source = source.as_str().into();
                 }
             }
             u.set_addons(ModelRc::new(VecModel::from(entries)));
@@ -391,7 +414,7 @@ pub fn manage(u: &Studio, op: String, id: String, host: String, paths: Option<Ve
             }
             refresh_features(&u);
             APP.with_borrow_mut(|a| {
-                if !msg.is_empty() {
+                if !msg.is_empty() && !online {
                     let weak = u.as_weak();
                     let notice = msg.clone();
                     Timer::single_shot(Duration::from_secs(4), move || {
@@ -407,7 +430,9 @@ pub fn manage(u: &Studio, op: String, id: String, host: String, paths: Option<Ve
                         }
                     });
                 }
-                a.d.error = msg;
+                if !online {
+                    a.d.error = msg;
+                }
                 if !u.get_can_effect() {
                     a.d.effect = None;
                 }
@@ -435,6 +460,31 @@ pub fn bind(u: &Studio) {
         }
     });
     let w = u.as_weak();
+    u.on_filter_addons(|items, query, category| {
+        let q = query.trim().to_lowercase();
+        let result = items
+            .iter()
+            .filter(|p| {
+                if category == -1 {
+                    return p.id == query;
+                }
+                let matches = match category {
+                    1 => matches!(p.category.as_str(), "音频" | "音效"),
+                    2 => matches!(p.category.as_str(), "歌词" | "在线歌词" | "翻译"),
+                    3 => p.category == "界面",
+                    4 => p.category == "脚本",
+                    5 => p.repair,
+                    _ => true,
+                };
+                matches
+                    && (q.is_empty()
+                        || [&p.id, &p.name, &p.category, &p.description, &p.source]
+                            .iter()
+                            .any(|s| s.to_lowercase().contains(&q)))
+            })
+            .collect::<Vec<_>>();
+        ModelRc::new(VecModel::from(result))
+    });
     u.on_manage(move |op, id, host| {
         if let Some(u) = w.upgrade() {
             manage(&u, op.into(), id.into(), host.into(), None)

@@ -281,6 +281,7 @@ export component Studio inherits Window {
  in property<[string]> widget-actions;
  callback widget(string,string);
  callback choose-widget(int);
+ pure callback filter-addons([Addon],string,int)->[Addon];
  in property<[Addon]> addons;
  in property<bool> market-open;
  in property<string> addon-notice;
@@ -843,6 +844,7 @@ export component Studio inherits Window {
   delay:root.delay;lyric-directory:root.lyric-directory;mode:root.mode;speed:root.speed;
   eq:root.eq;preset:root.preset;effects:root.effects;scripts:root.scripts;chosen:root.chosen;
   devices:root.devices;checking-outputs:root.checking-outputs;output-missing:root.output-missing;device:root.device;
+  filter-addons(a,q,i)=>{root.filter-addons(a,q,i)}
   addons:root.addons;market-open:root.market-open;addon-notice:root.addon-notice;installing:root.installing;removing <=> root.removing;
   manage(k,id,host)=>{root.manage(k,id,host);}
   action(k,n)=>{root.action(k,n);}
