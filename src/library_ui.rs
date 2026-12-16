@@ -615,7 +615,11 @@ pub fn click(u: &Studio, a: &mut App, k: &str, n: i32) -> media::Result<()> {
                 a.shelf.last_vol = d.s.volume;
                 d.volume(0.)
             } else {
-                d.volume(a.shelf.last_vol.max(0.2))
+                d.volume(if a.shelf.last_vol > 0. {
+                    a.shelf.last_vol
+                } else {
+                    0.2
+                })
             }
         }
         "toggle" if d.current().is_none() => d.play_view(d.focus)?,

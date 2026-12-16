@@ -436,6 +436,10 @@ pub fn connect(u: &Studio, validating: bool) {
                     pointer = Some((position.x as f32, position.y as f32));
                     true
                 }
+                WindowEvent::CursorLeft { .. } if pressed => {
+                    pointer = None;
+                    true
+                }
                 WindowEvent::CursorLeft { .. } | WindowEvent::Focused(false) => {
                     pointer = None;
                     pressed = false;
@@ -451,6 +455,27 @@ pub fn connect(u: &Studio, validating: bool) {
                 }
                 _ => false,
             };
+            // Only cross a binding boundary when the pointer changes zones.
+            // A captured slider must stay visible even outside its hover area.
+            if matches!(event, WindowEvent::Resized(_) | WindowEvent::Focused(false)) {
+                u.set_hover_zone(0);
+            } else if update && !pressed {
+                let zone = if u.get_page() == 2 && window.is_fullscreen() {
+                    let scale = window.scale_factor();
+                    let size = window.size().to_logical(scale);
+                    match pointer.map(|(x, y)| (x / scale, y / scale)) {
+                        Some((x, y)) if x < 196. && y < 94. => 1,
+                        Some((x, y)) if x > size.width - 248. && y < 94. => 2,
+                        Some((x, y)) if x > size.width - 190. && y > size.height - 98. => 3,
+                        _ => 0,
+                    }
+                } else {
+                    0
+                };
+                if zone != u.get_hover_zone() {
+                    u.set_hover_zone(zone);
+                }
+            }
             if update {
                 let pos = pointer
                     .filter(|_| !u.get_still())

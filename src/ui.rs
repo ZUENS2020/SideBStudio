@@ -363,6 +363,7 @@ export component Studio inherits Window {
  animate deck-progress {duration:root.still || root.page==4 ? 0ms : root.page==2 ? 420ms : 380ms;easing:cubic-bezier(0.21,0.78,0.22,1);}
  out property<float> dissolve:root.changing ? 0 : 1;
  animate dissolve {duration:root.changing || root.still ? 0ms : 360ms;easing:ease-out;}
+ in property<int> hover-zone;
  property<bool> controls:true;
  property<bool> darken:root.page==2 && !root.controls;
  Timer{running:root.page==2 && root.controls;interval:2800ms;triggered=>{root.controls=false;}}
@@ -396,7 +397,7 @@ export component Studio inherits Window {
  property<length> visual-width:root.ease-resize ? clamp(root.eased-width,root.width - 18px,root.width + 18px) : root.width;
  property<length> visual-height:root.ease-resize ? clamp(root.eased-height,root.height - 18px,root.height + 18px) : root.height;
  property<length> deck-w:min(root.visual-width*0.37,root.visual-height*0.42);
- property<float> artwork-column:(root.has-lyrics && root.show-words) || root.panel ? 0.25 : 0.5;
+ property<float> artwork-column:root.full-screen || (root.has-lyrics && root.show-words) || root.panel ? 0.25 : 0.5;
  property<length> center-x:root.visual-width*root.artwork-column;
  property<length> artwork-y:root.visual-height*0.38;
  property<length> meta-y:root.visual-height*0.634;
@@ -885,7 +886,7 @@ export component Studio inherits Window {
  deck-grip:=TitleStrip{immediate:root.direct-drag;grab=>{root.drag-window();}visible:root.chrome;x:6px;y:6px;height:42px;width:parent.width - 12px;zoom=>{root.zoom-window();}}
  // Backdrop filters sample layers below them even when their opacity is
  // animated. End the lens before revealing the stationary sidebar logo.
- GlassControl{visible:!root.underlay;flat:root.flat-bar;x:root.chrome ? 87px : 16px;y:root.chrome ? 9px : 15px;width:132px;height:42px;opacity:(!root.darken || corner.has-hover || deck-grip.hovering || backbtn.over || expandbtn.over || minibtn.over) ? root.expansion : 0;
+ GlassControl{visible:!root.underlay;flat:root.flat-bar;x:root.chrome ? 87px : 16px;y:root.chrome ? 9px : 15px;width:132px;height:42px;opacity:(root.full-screen ? root.hover-zone==1 : (!root.darken || corner.has-hover || deck-grip.hovering || backbtn.over || expandbtn.over || minibtn.over)) ? root.expansion : 0;
  animate opacity {duration:root.still ? 0ms : 220ms;easing:ease-out;}
  backbtn:=Transport{x:3px;icon:"back";fire=>{root.action("listen",0);}}
  expandbtn:=Transport{x:45px;icon:"expand";size:17px;fire=>{root.action("full",0);}}
@@ -893,22 +894,26 @@ export component Studio inherits Window {
  }
  // The trailing button stays anchored while the rail expands toward the
  // centre. Keep the 42px target stable even as the thumb changes size.
- volume-pill:=GlassControl{flat:root.flat-bar;x:parent.width - self.width - 14px;y:root.chrome ? 9px : 15px;opacity:root.expansion;
+ volume-pill:=GlassControl{flat:root.flat-bar;x:parent.width - self.width - 14px;y:root.chrome ? 9px : 15px;
+ opacity:(!root.full-screen || root.hover-zone==2) ? root.expansion : 0;
+ animate opacity{duration:root.still ? 0ms : 190ms;easing:ease-out;}
  width:root.volume-menu ? 196px : 46px;height:42px;
  animate width{duration:root.still ? 0ms : 220ms;easing:cubic-bezier(0.21,0.78,0.22,1);}
  TouchArea{}
  if root.volume-menu && volume-pill.width>66px:Rail{x:18px;width:max(1px,parent.width - 64px);ratio:root.volume;size:6px;mini:true;seek(v)=>{root.action("volume",round(v*100));}}
  Transport{x:parent.width - 44px;icon:root.volume==0 ? "mute" : "vol";inset:3px;size:18px;accessible-label:root.volume-menu ? "收起音量" : "展开音量";fire=>{root.volume-menu=!root.volume-menu;}}
  }
- GlassControl{flat:root.flat-bar;opacity:root.expansion;x:parent.width - self.width - 14px;y:parent.height - 56px;width:!root.can-read ? 48px : root.has-translation && !root.panel && root.show-words ? 132px : 90px;
+ GlassControl{flat:root.flat-bar;opacity:(!root.full-screen || root.hover-zone==3) ? root.expansion : 0;
+ animate opacity{duration:root.still ? 0ms : 190ms;easing:ease-out;}
+ x:parent.width - self.width - 14px;y:parent.height - 56px;width:!root.can-read ? 48px : root.has-translation && !root.panel && root.show-words ? 132px : 90px;
  animate width{duration:root.still ? 0ms : 195ms;easing:ease-out;}height:44px;
  if root.has-translation && !root.panel && root.show-words:Transport{x:3px;inset:3px;icon:"translate";selected:root.translation;fire=>{root.action("translation",0);}}
  Transport{x:root.can-read ? parent.width - 87px : 3px;inset:3px;icon:"queue";selected:root.panel;fire=>{root.action("panel",0);}}
  if root.can-read:Transport{x:parent.width - 45px;inset:3px;icon:root.has-lyrics ? "lyrics" : "plus";selected:root.show-words && root.has-lyrics && !root.panel;fire=>{root.toggle-words();}}
  }
- if !root.can-read:Btn{opacity:root.expansion;x:root.center-x - self.width/2;y:parent.height*0.844;width:154px;text:"获取歌词插件";icon:"plugin";white:true;plain:true;fire=>{root.action("page",15);}}
- if root.can-read && !root.has-lyrics && !root.matching:Btn{opacity:root.expansion;x:root.center-x - self.width/2;y:parent.height*0.844;width:158px;text:"选择本地歌词";icon:"plus";white:true;plain:true;fire=>{root.action("attach",0);}}
- if root.can-read && !root.has-lyrics:T{x:root.center-x - self.width/2;y:parent.height*0.897;height:25px;width:root.deck-w;text:root.sheet-note;horizontal-alignment:center;font-size:13px;color:#ffffffb8;opacity:root.expansion;}
+ if !root.full-screen && !root.can-read:Btn{opacity:root.expansion;x:root.center-x - self.width/2;y:parent.height*0.844;width:154px;text:"获取歌词插件";icon:"plugin";white:true;plain:true;fire=>{root.action("page",15);}}
+ if !root.full-screen && root.can-read && !root.has-lyrics && !root.matching:Btn{opacity:root.expansion;x:root.center-x - self.width/2;y:parent.height*0.844;width:158px;text:"选择本地歌词";icon:"plus";white:true;plain:true;fire=>{root.action("attach",0);}}
+ if !root.full-screen && root.can-read && !root.has-lyrics:T{x:root.center-x - self.width/2;y:parent.height*0.897;height:25px;width:root.deck-w;text:root.sheet-note;horizontal-alignment:center;font-size:13px;color:#ffffffb8;opacity:root.expansion;}
  if root.song-menu:TouchArea{clicked=>{root.song-menu=false;}}
  if root.show-sheet>0:Rectangle{
    width:root.menu-width*(0.62 + root.show-sheet*0.38);height:root.menu-height*(0.31 + root.show-sheet*0.69);
@@ -1013,6 +1018,7 @@ if page==4:Rectangle{
  for k[i] in ["prev",root.playing ? "pause" : "play","next"]:Btn{x:128px + i*45px;y:parent.height - 45px;icon:k;fire=>{root.action(i==1 ? "toggle" : "next",i - 1);}}
  Btn{x:263px;y:parent.height - 45px;icon:root.mode-icon;bare:true;accessible-label:"播放顺序 · "+root.mode;fire=>{root.action("mode",0);}}
  Btn{x:308px;y:parent.height - 45px;icon:"plus";accessible-label:"添加到播放列表";fire=>{root.action("restore",0);root.action("save-now",0);}}
+ Btn{x:parent.width - 178px;y:parent.height - 44px;icon:root.volume==0 ? "mute" : "vol";accessible-label:root.volume==0 ? "取消静音" : "静音";sz:16px;muted:true;fire=>{root.action("mute",0);}}
  Bar{x:parent.width - 140px;y:parent.height - 36px;width:106px;ratio:root.volume;seek(v)=>{root.action("volume",round(v*100));}}
  }
  if root.inspector!="" && root.page==15:Rectangle{
