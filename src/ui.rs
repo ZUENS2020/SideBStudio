@@ -176,7 +176,7 @@ export component Studio inherits Window {
  in property<string> mini-line;
  in property<string> mini-secondary;
  in-out property<bool> mini-translated:false;
- // Empty intervals belong to the timeline. Never substitute the track byline.
+ // Before the first line, never substitute the track byline.
  out property<string> mini-caption:root.mini-line=="" ? "" : root.mini-translated && root.mini-secondary!="" ? root.mini-secondary : root.mini-line;
  callback mini-clock();
  Timer{running:root.page==4 && root.playing && !root.minimized;interval:65ms;triggered=>{root.mini-clock();}}
@@ -869,7 +869,9 @@ export component Studio inherits Window {
  }
  corner:=TouchArea{x:0;y:0;width:root.chrome ? 256px : 195px;height:93px;}
  deck-grip:=TitleStrip{immediate:root.direct-drag;grab=>{root.drag-window();}visible:root.chrome;x:6px;y:6px;height:42px;width:parent.width - 12px;zoom=>{root.zoom-window();}}
- GlassControl{flat:root.flat-bar;x:root.chrome ? 87px : 16px;y:root.chrome ? 9px : 15px;width:132px;height:42px;opacity:(!root.darken || corner.has-hover || deck-grip.hovering || backbtn.over || expandbtn.over || minibtn.over) ? root.expansion : 0;
+ // Backdrop filters sample layers below them even when their opacity is
+ // animated. End the lens before revealing the stationary sidebar logo.
+ GlassControl{visible:!root.underlay;flat:root.flat-bar;x:root.chrome ? 87px : 16px;y:root.chrome ? 9px : 15px;width:132px;height:42px;opacity:(!root.darken || corner.has-hover || deck-grip.hovering || backbtn.over || expandbtn.over || minibtn.over) ? root.expansion : 0;
  animate opacity {duration:root.still ? 0ms : 220ms;easing:ease-out;}
  backbtn:=Transport{x:3px;icon:"back";fire=>{root.action("listen",0);}}
  expandbtn:=Transport{x:45px;icon:"expand";size:17px;fire=>{root.action("full",0);}}

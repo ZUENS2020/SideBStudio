@@ -268,15 +268,64 @@ pub fn read_sheet(u: &Studio, d: &mut Deck, id: Option<usize>) {
     });
 }
 fn mini_lines(sheet: &lyric_api::Sheet, at: f32) -> (&str, &str) {
-    if !sheet.plain
-        && let Some(line) = sheet.cues.get(sheet.active(at))
-        && !line.dots
-        && line.start <= at
-        && at < line.end
-    {
-        return (&line.text, &line.secondary);
+    if sheet.plain {
+        return ("", "");
     }
-    ("", "")
+    // Resolve by start time on every seek. End times and instrumental
+    // placeholders must not erase the last sung line in the compact view.
+    let next = sheet.cues.partition_point(|line| line.start <= at);
+    sheet.cues[..next]
+        .iter()
+        .rev()
+        .find(|line| !line.dots && !line.text.trim().is_empty())
+        .map_or(("", ""), |line| {
+            (line.text.as_str(), line.secondary.as_str())
+        })
+}
+
+#[test]
+fn mini_holds_both_languages_until_the_next_line() {
+    use lyric_api::{Cue, Sheet};
+    let mut sheet = Sheet {
+        plain: false,
+        cues: vec![
+            Cue {
+                start: 1.,
+                end: 2.,
+                text: "first".into(),
+                secondary: "第一句".into(),
+                ..Default::default()
+            },
+            Cue {
+                start: 2.1,
+                end: 3.,
+                dots: true,
+                text: "...".into(),
+                ..Default::default()
+            },
+            Cue {
+                start: 3.,
+                end: 4.,
+                text: " ".into(),
+                ..Default::default()
+            },
+            Cue {
+                start: 4.,
+                end: 5.,
+                text: "next".into(),
+                ..Default::default()
+            },
+        ],
+    };
+    assert_eq!(mini_lines(&sheet, 0.99), ("", ""));
+    for at in [1., 2., 2.3, 3.99] {
+        assert_eq!(mini_lines(&sheet, at), ("first", "第一句"));
+    }
+    assert_eq!(mini_lines(&sheet, 4.), ("next", ""));
+    assert_eq!(mini_lines(&sheet, 8.), ("next", ""));
+    assert_eq!(mini_lines(&sheet, 2.5), ("first", "第一句"));
+    sheet.plain = true;
+    assert_eq!(mini_lines(&sheet, 4.), ("", ""));
 }
 pub fn mini_clock(u: &Studio, d: &Deck) {
     let (line, second) = mini_lines(
