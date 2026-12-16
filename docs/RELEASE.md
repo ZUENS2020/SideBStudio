@@ -26,8 +26,8 @@
 
 [SideB-Plugins](https://github.com/ZUENS2020/SideB-Plugins) 只维护索引。作者在自己的 GitHub 仓库提交 .sbp，使用完整提交号在索引项目执行 `python catalog.py --add OWNER/REPO COMMIT path/plugin.sbp`，审核后合并。官方包由 [SideB-Official-Plugins](https://github.com/ZUENS2020/SideB-Official-Plugins) 托管。新原生包由宿主验证 Ed25519 签名，清单绑定源码提交与载荷哈希。旧版保留已知清单指纹。官方发行清单写入 tools/official.lock.json，commit 指向发行文件所在的提交。
 
-[SideB-Essentials](https://github.com/ZUENS2020/SideB-Essentials) 锁定Windows x64 的三个基础包。更新合集时先确认其Windows CI 作业通过，再同步 `tools/essentials.lock.json`，更新 `tools/essentials.py` 中的 COMMIT 和 LOCK_SHA。修改集合成员还需同步客户端首次安装列表。运行 `python tools/essentials.py --all` 核对远端锁文件和所有目标。构建只下载数据，不执行远端脚本。
+[SideB-Essentials](https://github.com/ZUENS2020/SideB-Essentials) 锁定 Windows x64 的四个基础包。更新合集时先确认其Windows CI 作业通过，再同步 `tools/essentials.lock.json`，更新 `tools/essentials.py` 中的 COMMIT 和 LOCK_SHA。修改集合成员还需同步客户端首次安装列表。运行 `python tools/essentials.py --all` 核对远端锁文件和所有目标。构建只下载数据，不执行远端脚本。
 
-Desktop 工作流按目标预取并验证基础包。发行打包直接读取固定提交上的插件，重新计算实际分发的原生清单指纹。安装程序和便携包只随附三个基础插件，其他包保留在独立插件压缩包中。验证程序拒绝缺包、多包、摘要不符或未受信任的构建。
+Desktop 工作流按目标预取并验证基础包。发行打包直接读取固定提交上的插件，重新计算实际分发的原生清单指纹。安装程序、便携包和可选插件压缩包均排除四个基础插件。首次启动按 Essentials 主分支清单下载，如清单不可用则使用构建时锁定的提交和摘要。验证程序拒绝缺包、多包、摘要不符或未受信任的构建。
 
 同步依赖时运行 `python tools/pin_plugins.py <官方发行提交> <官方源码提交> <Essentials提交>`。核对差异后运行 `./tools/build.ps1`。签名密钥仅由官方插件发布者管理，主程序 CI 无需密钥。

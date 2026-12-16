@@ -38,10 +38,20 @@ def main():
                 or pin["path"] not in [f"{d}/{name}.sbp" for d in (target, "portable")]
                 or not re.fullmatch("[a-f0-9]{64}", pin["sha256"])):
             raise ValueError(name)
-    approved = {"ncm","converter","cloudmusic","effects","lrclib"}
+    approved = {"ncm","converter","cloudmusic","effects"}
     receipt["targets"][target] = {k:v for k,v in receipt["targets"][target].items() if k in approved}
     if set(receipt["targets"][target]) != approved:
         raise ValueError("Unexpected optional plugin set")
+    registry = json.loads(get("SideB-Plugins", basics["registry"], "index.json"))
+    manifests = {}
+    for key, pin in basics["targets"][target].items():
+        item, = [row for row in registry["packages"] if row["id"] == key
+                 and all(row[k] == v for k, v in pin.items())]
+        if "worker.exe" in json.loads(item["manifest"])["files"]:
+            manifests[key] = sha(item["manifest"].encode())
+    (HERE / "tools/essential-manifests.json").write_bytes(
+        (json.dumps(manifests, indent=2, sort_keys=True) + "\n").encode()
+    )
     script = HERE / "tools/essentials.py"
     contents = script.read_text(encoding="utf8")
     for key, value in [("COMMIT", args.essentials), ("LOCK_SHA", sha(data))]:

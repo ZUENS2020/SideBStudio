@@ -20,33 +20,6 @@ fn folder(store: &Store) -> PathBuf {
     local
 }
 const BASIC: [&str; 3] = ["lyrics", "translation", "javascript"];
-// Seed a new portable or app-bundle profile once, never repair a user's
-// deliberate uninstall or reactivate disabled plugins during startup.
-pub fn seed_essentials() {
-    if home().join("library.sqlite").exists() || std::env::var_os("SIDEB_CATALOG").is_some() {
-        return;
-    }
-    let store = Store::local();
-    let dir = folder(&store);
-    for id in BASIC {
-        let path = dir.join(format!("{id}.sbp"));
-        if !store.root().join(id).exists()
-            && path.is_file()
-            && store.inspect(&path).is_ok_and(|m| {
-                m.id == id
-                    && m.kind == id
-                    && m.files.contains_key(if cfg!(windows) {
-                        "worker.exe"
-                    } else {
-                        "worker"
-                    })
-            })
-            && store.install(&path).is_ok()
-        {
-            let _ = store.enable(id, true);
-        }
-    }
-}
 fn offers(store: &Store) -> Offers {
     // Old installers left optional packages next to the executable. They are
     // not an update source, even if they have a different manifest.

@@ -172,35 +172,6 @@ def app_resource(release, filename):
     raise FileNotFoundError(f"Rebuild side-b to generate {filename}")
 
 
-def setup(dist, files, addons, release):
-    with tempfile.TemporaryDirectory(dir=OUT) as td:
-        crt = windows_crt()
-        payload = {**files, **crt}
-        pins = set(json.loads(files["sideb.catalog.json"].read_bytes()))
-        for name in BASIC:
-            sbp = addons["Plugins/" + name + ".sbp"]
-            payload["Plugins/" + sbp.name] = sbp
-            prefix = f"Data/Plugins/{name}/"
-            with zipfile.ZipFile(sbp) as z:
-                raw = z.read("plugin.json")
-                manifest = json.loads(raw)
-                assert manifest["id"] == name
-                assert set(z.namelist()) == {"plugin.json", *manifest["files"]}
-                for filename in z.namelist():
-                    assert filename in ("main.js", "worker.exe", "plugin.json")
-                    part = Path(td) / name / filename
-                    part.parent.mkdir(exist_ok=True)
-                    part.write_bytes(z.read(filename))
-                    if filename != "plugin.json":
-                        assert hashlib.sha256(part.read_bytes()).hexdigest() == manifest["files"][filename]
-                    if filename == "worker.exe":
-                        assert hashlib.sha256(raw).hexdigest() in pins
-                        for lib in ("vcruntime140.dll", "vcruntime140_1.dll"):
-                            payload[prefix + lib] = crt[lib]
-                    payload[prefix + filename] = part
-        compile_setup(dist, payload, app_resource(release, "SideB.lib"))
-
-
 def compile_setup(dist, files, icon):
     resource = OUT / "setup.res"
     shutil.copyfile(icon, resource)
@@ -232,9 +203,11 @@ def compile_setup(dist, files, icon):
     with tempfile.TemporaryDirectory(dir=OUT) as tmp:
         install = Path(tmp) / "安装测试"
         subprocess.run([setup, install], check=True)
+        assert not (install / "Plugins").exists() and not (install / "Data/Plugins").exists()
         assert {p.relative_to(install).as_posix() for p in install.rglob("*")
                 if p.is_file()} == set(files) | {"Data/instance.lock"}
         marker = install / "Data/Plugins/lyrics/disabled"
+        marker.parent.mkdir(parents=True)
         marker.touch()
         db = install / "Data/library.sqlite"
         db.write_bytes(b"preserve")
@@ -331,11 +304,8 @@ def main():
             files["SideB.svg"] = HERE / "src/icons/app.svg"
         assert all(p.is_file() for p in files.values())
         addon_files = {"Plugins/" + p.name: p for p in addons}
-        for plugin in BASIC:
-            key = f"Plugins/{plugin}.sbp"
-            files[key] = addon_files[key]
         if os_name == "windows":
-            setup(dist, files, addon_files, release)
+            compile_setup(dist, {**files, **windows_crt()}, app_resource(release, "SideB.lib"))
             (tmp / "portable.flag").touch()
             files["portable.flag"] = tmp / "portable.flag"
         if os_name == "macos":
@@ -349,7 +319,7 @@ def main():
             shutil.copy2(files["sideb.catalog.json"], resources / "sideb.catalog.json")
             (resources / "Plugins").mkdir()
             for plugin in BASIC:
-                shutil.copy2(files[f"Plugins/{plugin}.sbp"], resources / "Plugins")
+                shutil.copy2(addon_files[f"Plugins/{plugin}.sbp"], resources / "Plugins")
             meta = {
                 "CFBundleExecutable": name,
                 "CFBundleIconFile": "SideB.icns",
@@ -373,7 +343,8 @@ def main():
                     if p.is_file()
                 }
             )
-        for key, src in {**files, **addon_files}.items():
+        optional = {k: v for k, v in addon_files.items() if v.stem not in BASIC}
+        for key, src in {**files, **optional}.items():
             out = dest / key
             out.parent.mkdir(parents=True, exist_ok=True)
             if not out.is_file() or out.read_bytes() != src.read_bytes():
@@ -386,7 +357,7 @@ def main():
         archive(
             dist / (prefix + "-Plugins.zip"),
             {
-                **addon_files,
+                **optional,
                 "README.md": guide,
                 "NOTICE.txt": files["NOTICE.txt"],
             },

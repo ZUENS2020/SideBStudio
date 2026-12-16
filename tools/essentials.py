@@ -1,4 +1,4 @@
-"""Materialize the three reviewed binary packages without executing upstream code."""
+"""Materialize the four reviewed packages without executing upstream code."""
 
 import argparse
 import hashlib
@@ -10,10 +10,10 @@ from pathlib import Path
 
 from bundles import HERE, host_target
 
-COMMIT = "c25e9394febd8151bffdb55527b85850b2a17732"
-LOCK_SHA = "5a743ef6a9ae0697fd6f69b9bc4e3f5376aea3df2e00b6bb634cbdf752409e22"
+COMMIT = "e08a2bb9873bc5d42eabf1cbd4235b348e0959ad"
+LOCK_SHA = "c9628369fe062e245c015414c037fd1b30a19d61d3f3cd7380f71df7e9c1b302"
 LOCK = HERE / "tools/essentials.lock.json"
-BASIC = ("javascript", "lyrics", "translation")
+BASIC = ("javascript", "lrclib", "lyrics", "translation")
 CACHE = HERE / "target/sideb-essentials"
 
 
@@ -49,9 +49,14 @@ def validate(data, target, name, pin):
         raw = z.read("plugin.json")
         m = json.loads(raw)
         worker = "worker.exe" if target.startswith("windows-") else "worker"
-        if (sorted(z.namelist()) != ["plugin.json", worker] or
-                m["id"] != name or m["kind"] != name or m["api"] != 1 or
-                m["version"] != pin["version"] or m["platforms"] != [target] or
+        if name == "lrclib":
+            worker = "main.js"
+            if m.get("kind") != "js-provider" or m.get("domains") != ["lrclib.net"] or m.get("requires") != ["javascript"]:
+                raise ValueError("Unexpected provider")
+        elif m["kind"] != name or m["platforms"] != [target] or not m.get("signature"):
+            raise ValueError("Unexpected native plugin")
+        if (sorted(z.namelist()) != sorted(["plugin.json", worker]) or
+                m["id"] != name or m["api"] != 1 or m["version"] != pin["version"] or
                 m["files"] != {worker: sha(z.read(worker))}):
             raise ValueError("Invalid Essentials metadata: " + name)
         return sha(raw)

@@ -29,7 +29,7 @@ pub struct Pin {
     pub repository: String,
     pub commit: String,
     path: String,
-    sha256: String,
+    pub(super) sha256: String,
 }
 fn hex(s: &str, n: usize) -> bool {
     s.len() == n
@@ -42,7 +42,7 @@ fn part(s: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || b"-_.".contains(&c))
 }
 impl Pin {
-    fn url(&self) -> media::Result<String> {
+    pub(super) fn url(&self) -> media::Result<String> {
         let (owner, repo) = self.repository.split_once('/').ok_or("无效插件仓库")?;
         if owner.is_empty()
             || owner.len() > 39

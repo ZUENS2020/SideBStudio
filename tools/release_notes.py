@@ -34,7 +34,7 @@ def check(folder, tag, commit):
         raise ValueError("Add this release at the top of CHANGELOG.md")
     return (
         sections[2].strip()
-        + "\n\n**Windows x64** · `SideB-Setup-x64.exe` 包含运行库和基础插件。升级前请从托盘退出。\n\n校验值见 `SHA256SUMS.txt`。\n"
+        + "\n\n**Windows x64** · `SideB-Setup-x64.exe` 包含运行库。首次启动自动从 GitHub 下载基础插件。升级前请从托盘退出。\n\n校验值见 `SHA256SUMS.txt`。\n"
     )
 
 

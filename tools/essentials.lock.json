@@ -1,5 +1,5 @@
 {
-  "registry": "4390a0ba6554970188a6f03f0ccb99020afaa00f",
+  "registry": "3c8fc6b90c8fa0d32acfa163075254469a32de39",
   "schema": 1,
   "targets": {
     "windows-x86_64": {
@@ -10,6 +10,14 @@
         "revision": 6,
         "sha256": "38ea7b67f2dc50475b883d7174f3b44d96693bca20afe74357e5a71c0ef67445",
         "version": "0.6.0"
+      },
+      "lrclib": {
+        "commit": "92b6b66c1c6f12c8c85c241aa93c393d5d4a340e",
+        "path": "releases/4c3539bc01be749edf716767d1b05da9ee510873/portable/lrclib.sbp",
+        "repository": "ZUENS2020/SideB-Official-Plugins",
+        "revision": 4,
+        "sha256": "fc5571589f6907c70f3f9f5ec0d7c5e07bf9c741915eb308e9ae3ad2d03ef9b0",
+        "version": "1.1.1"
       },
       "lyrics": {
         "commit": "92b6b66c1c6f12c8c85c241aa93c393d5d4a340e",

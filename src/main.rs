@@ -2,6 +2,7 @@
 mod cadence;
 mod commands;
 mod drop_files;
+mod essentials;
 mod extensions;
 mod github;
 mod glass;
@@ -733,7 +734,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         Err(std::fs::TryLockError::Error(e)) => return Err(e.into()),
     }
-    extensions::seed_essentials();
+    let pending = essentials::prepare();
     i_slint_renderer_skia::liquid::enable();
     #[cfg(windows)]
     {
@@ -790,6 +791,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     APP.with_borrow_mut(|a| a.d.loader = Some(loader));
     extensions::refresh_features(&u);
     extensions::bind(&u);
+    essentials::start(&u, pending);
     updates::bind(&u);
     hooks::bind(&u);
     listen::bind(&u);

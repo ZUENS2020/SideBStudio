@@ -10,7 +10,7 @@ import zipfile
 from pathlib import Path, PurePosixPath
 
 
-from essentials import pins as essential_pins, validate as validate_essential
+from essentials import BASIC
 
 
 def digest(data):
@@ -71,13 +71,7 @@ def core(archive):
             assert tar.getmember("SideB/SideB").mode == 0o755
     platform = archive.name.removesuffix(".tar.gz").removesuffix(".zip").removeprefix("SideB-").lower()
     prefix = "SideB/Side B.app/Contents/Resources/" if platform.startswith("macos-") else "SideB/"
-    locked = essential_pins(platform)
-    bundled = {f"{prefix}Plugins/{key}.sbp" for key in locked}
-    assert {name for name in files if name.endswith(".sbp") or "Plugins" in PurePosixPath(name).parts} == bundled
-    trusted = set(json.loads(files[prefix + "sideb.catalog.json"]))
-    for key, pin in locked.items():
-        raw = files[f"{prefix}Plugins/{key}.sbp"]
-        assert validate_essential(raw, platform, key, pin) in trusted
+    assert not any(name.endswith(".sbp") or "Plugins" in PurePosixPath(name).parts for name in files)
     for name in files:
         clean(name)
     notice = files["SideB/NOTICE.txt"]
@@ -108,7 +102,7 @@ def core(archive):
             offset = int.from_bytes(pe[60:64],"little")
             assert pe[:2] == b"MZ" and pe[offset:offset+6] == b"PE\0\0\x64\x86"
         assert b"ANGLE" in files["SideB/LICENSES.chromium.html"]
-    assert set(files) == expected | bundled
+    assert set(files) == expected
     return set(json.loads(files["SideB/sideb.catalog.json"]))
 
 
@@ -159,17 +153,11 @@ def verify(folder):
                     else:
                         assert m["platforms"] == [platform]
                         found.add(digest(raw))
-        assert found == pins
-        assert ids.isdisjoint({"domain-example", "studio", "qa-timed", "scripts"})
-        assert {
-            "lyrics",
-            "translation",
-            "cloudmusic",
-            "ncm",
-            "javascript",
-            "converter",
-            "lrclib",
-        } <= ids <= {"lyrics","translation","cloudmusic","ncm","javascript","converter","lrclib","effects"}
+        basics = json.loads(Path(__file__).with_name("essential-manifests.json").read_bytes())
+        assert set(basics) == set(BASIC) - {"lrclib"}
+        assert pins == found | set(basics.values())
+        assert ids.isdisjoint(BASIC)
+        assert {"cloudmusic", "ncm", "converter"} <= ids <= {"cloudmusic", "ncm", "converter", "effects"}
         print(platform, len(ids), "plugins,", len(pins), "native pins OK")
         count += 1
     assert count > 0

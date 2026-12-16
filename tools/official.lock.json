@@ -16,10 +16,6 @@
         "path": "windows-x86_64/effects.sbp",
         "sha256": "b73770f74deebc3fa7c3bd285127f89b8cb36598e848b3e9cbb4cb43e2466d1c"
       },
-      "lrclib": {
-        "path": "portable/lrclib.sbp",
-        "sha256": "fc5571589f6907c70f3f9f5ec0d7c5e07bf9c741915eb308e9ae3ad2d03ef9b0"
-      },
       "ncm": {
         "path": "windows-x86_64/ncm.sbp",
         "sha256": "a51b3a626616b1d5d104b4c02359542c8c8a16d7e075225aa4a499173531b289"
