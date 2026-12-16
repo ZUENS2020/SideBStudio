@@ -507,6 +507,7 @@ pub fn navigate(u: &Studio, a: &mut App, n: i32) {
         2 => 9,
         7 => 12,
         8 => 13,
+        9 => 17,
         _ => 1,
     });
     u.window().set_fullscreen(false);

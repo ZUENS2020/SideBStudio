@@ -461,14 +461,11 @@ export component Studio inherits Window {
  changed panel=>{if root.panel{root.song-menu=false;}else{root.queue-window();}}
  property<float> modal:root.drawer || root.create || root.source-dialog!=0 ? 1 : 0;
  animate modal{duration:root.still ? 0ms : 180ms;easing:ease-out;}
- property<int> turn:0;
- property<float> turn-position:root.turn;
- animate turn-position {duration:root.still ? 0ms : 280ms;easing:ease-out;}
- property<float> reveal:1 - clamp(root.turn - root.turn-position,0,1);
- changed page=>{root.controls=true;root.panel=false;root.song-menu=false;root.volume-menu=root.page==2;if !root.still && root.page!=2 && root.expansion<0.001{root.turn+=1;}}
-
-
-
+ changed page=>{root.controls=true;root.panel=false;root.song-menu=false;root.volume-menu=root.page==2;}
+ in property<[string]> cache-names;
+ in property<string> cache-path;
+ in property<string> cache-note;
+ in property<bool> cache-loading;
  in-out property<string> target;
  in-out property<string> query;
  in-out property<bool> drawer;
@@ -605,7 +602,7 @@ export component Studio inherits Window {
  active:i==0 ? root.browser==0 : i==1 ? root.browser==10 : i==2 ? root.browser==9 : root.browser==1 && root.collection<0 && root.query=="" && root.group==["","","","全部歌曲","我喜欢的","最近播放","常听歌曲"][i];
  fire=>{keys.focus();root.action("nav",i);}
  }
- Nav{x:3px;y:291px;width:root.side - 27px;title:"歌词缓存";icon:"lyrics";fire=>{keys.focus();root.action("open-lyric-cache",0);}}
+ Nav{x:3px;y:291px;width:root.side - 27px;title:"歌词缓存";active:root.browser==17;icon:"lyrics";fire=>{keys.focus();root.action("nav",9);}}
  Rectangle{x:14px;y:343px;height:1px;width:root.side - 48px;background:#dfdfe2;}
  Disclosure{x:14px;y:355px;width:root.side - 80px;title:"音乐文件夹";arrow-x:64px;expanded:!root.folders-collapsed;still:root.still;toggle=>{keys.focus();root.action("toggle-folders",0);}}
  Btn{x:root.side - 60px;y:355px;icon:"plus";plain:true;accessible-label:"添加音乐文件夹";fire=>{keys.focus();root.action("folder",0);}}
@@ -652,8 +649,25 @@ export component Studio inherits Window {
   widgets=>{root.widget("settings","");}
  }
  }
- Rectangle{visible:root.underlay;cache-rendering-hint:root.expansion>0 && root.underlay;x:root.side + 31px;y:24px + (1 - root.reveal)*15px;width:parent.width - root.side - 62px;height:parent.height - (root.grid || root.table || root.browser==12 ? 30px : 115px);
+ Rectangle{visible:root.underlay;cache-rendering-hint:root.expansion>0 && root.underlay;x:root.side + 31px;y:24px;width:parent.width - root.side - 62px;height:parent.height - (root.grid || root.table || root.browser==12 ? 30px : 115px);
  if root.chrome:TitleStrip{immediate:root.direct-drag;grab=>{root.drag-window();}x: -31px;y: -18px;height:57px;width:parent.width + 56px;zoom=>{root.zoom-window();}}
+ if root.browser==17:Rectangle{
+ T{x:0;y:0;height:46px;text:"歌词缓存";font-size:28px;font-weight:800;}
+ Btn{x:parent.width - 182px;y:9px;width:62px;plain:true;text:root.cache-loading ? "读取中" : "刷新";fire=>{root.action("refresh-lyric-cache",0);}}
+ Btn{x:parent.width - 112px;y:9px;width:112px;icon:"folder";text:"打开文件夹";fire=>{root.action("open-lyric-cache",-1);}}
+ T{x:1px;y:46px;height:21px;width:parent.width - 2px;color:#737378;font-size:13px;text:root.cache-path;}
+ if root.cache-names.length==0:T{width:100%;horizontal-alignment:center;color:#808086;text:root.cache-loading ? "正在读取…" : root.cache-note;}
+ cache-list:=EdgeScroll{edge:31px;y:88px;x:0;width:100%;height:parent.height - 88px;content-height:root.cache-names.length*44px;
+ for name[i] in root.cache-names:Rectangle{x:0;y:i*44px;height:44px;width:root.width - root.side - 62px;
+ if self.y + cache-list.content-y > -132px && self.y + cache-list.content-y < cache-list.height + 88px:Rectangle{
+ background:mod(i,2)==0 ? #f6f6f8 : transparent;border-radius:7px;
+ Icon{x:12px;width:17px;height:17px;ink:#737378;name:"lyrics";}
+ T{x:40px;width:parent.width - 126px;font-size:13px;text:name;}
+ Btn{x:parent.width - 76px;width:72px;plain:true;text:"定位";fire=>{root.action("open-lyric-cache",i);}}
+ }
+ }
+ }
+ }
  if root.browser==13:Rectangle{
  T{x:0;y:0;height:46px;text:"搜索";font-size:30px;font-weight:800;}
  T{x:0;y:55px;height:24px;text:"浏览分类";font-size:19px;font-weight:700;}

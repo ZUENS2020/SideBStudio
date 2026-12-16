@@ -297,6 +297,45 @@ fn folder(u: &Studio, mode: String, for_track: Option<String>) {
         });
     });
 }
+fn load_lyric_cache(u: &Studio, a: &App) {
+    if u.get_cache_loading() {
+        return;
+    }
+    u.set_cache_loading(true);
+    u.set_cache_path(
+        side_b::lyrics::cache_directory()
+            .to_string_lossy()
+            .as_ref()
+            .into(),
+    );
+    let rows =
+        a.d.tracks
+            .iter()
+            .filter_map(side_b::lyrics::cache_metadata)
+            .collect();
+    let weak = u.as_weak();
+    std::thread::spawn(move || {
+        let result = side_b::lyrics::cache_files(rows);
+        let _ = weak.upgrade_in_event_loop(move |u| {
+            u.set_cache_loading(false);
+            match result {
+                Ok(names) => {
+                    u.set_cache_note("暂无缓存歌词".into());
+                    u.set_cache_names(ModelRc::new(VecModel::from(
+                        names
+                            .into_iter()
+                            .map(slint::SharedString::from)
+                            .collect::<Vec<_>>(),
+                    )));
+                }
+                Err(err) => {
+                    u.set_cache_names(ModelRc::default());
+                    u.set_cache_note(format!("无法读取歌词缓存 · {err}").into());
+                }
+            }
+        });
+    });
+}
 fn dispatch(u: &Studio, k: &str, n: i32) {
     if k == "minimize" {
         // Apply window properties immediately rather than waiting for a UI update.
@@ -506,24 +545,16 @@ fn dispatch(u: &Studio, k: &str, n: i32) {
                 *flag = !*flag;
                 a.d.save();
             }
+            "nav" if n == 9 => {
+                library_ui::navigate(u, a, n);
+                load_lyric_cache(u, a);
+            }
+            "refresh-lyric-cache" => load_lyric_cache(u, a),
             "open-lyric-cache" => {
-                let rows =
-                    a.d.tracks
-                        .iter()
-                        .filter_map(side_b::lyrics::cache_metadata)
-                        .collect();
-                let weak = u.as_weak();
-                std::thread::spawn(move || {
-                    if let Err(err) = side_b::lyrics::open_cache(rows) {
-                        let message = format!("无法打开歌词缓存 · {err}");
-                        let _ = weak.upgrade_in_event_loop(move |u| {
-                            APP.with_borrow_mut(|a| {
-                                a.d.error = message;
-                                sync(&u, a);
-                            })
-                        });
-                    }
-                });
+                let file = u.get_cache_names().row_data(n as usize);
+                if let Err(err) = side_b::lyrics::open_cache(file.as_deref()) {
+                    a.d.error = format!("无法打开歌词缓存 · {err}");
+                }
             }
             "folder" => source_ui::choose_folders(u),
             "lyric-dir" => folder(u, k.into(), None),

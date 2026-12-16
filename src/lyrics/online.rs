@@ -131,7 +131,11 @@ fn editable(t: &Track, meta: &Value, mut bundle: Bundle) -> Bundle {
     }
     bundle
 }
-pub fn open_cache(rows: Vec<Value>) -> std::io::Result<()> {
+pub fn cache_directory() -> PathBuf {
+    folder()
+}
+
+pub fn cache_files(rows: Vec<Value>) -> std::io::Result<Vec<String>> {
     let dir = folder();
     fs::create_dir_all(&dir)?;
     // Backfill existing provider caches offline. Never query a service on click.
@@ -155,6 +159,51 @@ pub fn open_cache(rows: Vec<Value>) -> std::io::Result<()> {
                 export(&lrc_file(meta), &b.sheet)?;
             }
         }
+    }
+    list_files(&dir)
+}
+
+fn list_files(dir: &Path) -> std::io::Result<Vec<String>> {
+    let mut files = Vec::new();
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        if entry.file_type()?.is_file()
+            && let Ok(name) = entry.file_name().into_string()
+            && name.to_ascii_lowercase().ends_with(".lrc")
+        {
+            files.push(name);
+        }
+    }
+    files.sort_by_cached_key(|s| s.to_lowercase());
+    Ok(files)
+}
+
+#[test]
+fn directory_lists_only_editable_lyrics() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    for file in ["花火.t.lrc", "花火.lrc", "A.LRC", "ignore.json"] {
+        fs::write(dir.join(file), "custom").unwrap();
+    }
+    fs::create_dir(dir.join("folder.lrc")).unwrap();
+    assert_eq!(
+        list_files(dir).unwrap(),
+        ["A.LRC", "花火.lrc", "花火.t.lrc"]
+    );
+}
+
+pub fn open_cache(selected: Option<&str>) -> std::io::Result<()> {
+    let dir = folder();
+    fs::create_dir_all(&dir)?;
+    #[cfg(windows)]
+    if let Some(name) =
+        selected.filter(|s| Path::new(s).file_name() == Some(std::ffi::OsStr::new(s)))
+    {
+        platform::command("explorer.exe")
+            .arg("/select,")
+            .arg(dir.join(name))
+            .spawn()?;
+        return Ok(());
     }
     #[cfg(windows)]
     let cmd = "explorer.exe";

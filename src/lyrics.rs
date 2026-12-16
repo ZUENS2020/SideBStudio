@@ -4,7 +4,9 @@ use crate::plugins;
 mod online;
 use lyric_api::Bundle;
 pub use lyric_api::{Cue, Sheet, Word};
-pub use online::{invalidate, metadata as cache_metadata, open_cache};
+pub use online::{
+    cache_directory, cache_files, invalidate, metadata as cache_metadata, open_cache,
+};
 use std::{path::Path, time::Duration};
 
 const MAX: usize = 16 * 1024 * 1024;
