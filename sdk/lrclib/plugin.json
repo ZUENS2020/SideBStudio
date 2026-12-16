@@ -2,8 +2,8 @@
   "api": 1,
   "id": "lrclib",
   "name": "LRCLIB 同步歌词",
-  "version": "1.0.0",
-  "description": "需 JavaScript 引擎。单独授权 lrclib.net 后，播放时自动补充缺失的时间轴。",
+  "version": "1.1.0",
+  "description": "授权后在导入和播放时自动补充缺失的同步歌词，可在资料库暂停。仅向 lrclib.net 查询曲名和歌手，在本地核对时长与专辑。需要 JavaScript 引擎和单独联网授权。",
   "kind": "js-provider",
   "domains": [
     "lrclib.net"

@@ -1,34 +1,148 @@
-//! Install only the player, documentation and trusted plugin catalog.
-use std::{fs, io, path::PathBuf};
-
-fn main() -> io::Result<()> {
-    let test = std::env::args_os().nth(1);
-    let root = test.clone().map(PathBuf::from).unwrap_or_else(|| {
-        PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap()).join("Programs/SideB")
-    });
+//! Per-user installer. The bootstrap must run on PCs without MSVC installed.
+#![windows_subsystem = "windows"]
+use std::{env, fs, io, path::PathBuf, process::Command};
+#[link(name = "user32")]
+unsafe extern "system" {
+    fn MessageBoxW(hwnd: isize, text: *const u16, title: *const u16, kind: u32) -> i32;
+}
+fn message(text: &str, kind: u32) -> i32 {
+    let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<_>>();
+    let title = wide("Side B");
+    let body = wide(text);
+    unsafe { MessageBoxW(0, body.as_ptr(), title.as_ptr(), kind) }
+}
+fn local(name: &str) -> io::Result<PathBuf> {
+    env::var_os(name)
+        .map(PathBuf::from)
+        .ok_or_else(|| io::Error::other(name.to_owned()))
+}
+fn install(test: Option<PathBuf>) -> io::Result<PathBuf> {
+    let root = match &test {
+        Some(dir) => dir.clone(),
+        None => local("LOCALAPPDATA")?.join("Programs/SideB"),
+    };
+    let data = match &test {
+        Some(dir) => dir.join("Data"),
+        None => {
+            let base = local("LOCALAPPDATA")?;
+            let old = base.join("SideBStudio");
+            let current = base.join("SideB");
+            if !current.exists() && old.join("library.sqlite").is_file() {
+                old
+            } else {
+                current
+            }
+        }
+    };
     fs::create_dir_all(&root)?;
+    fs::create_dir_all(&data)?;
+    let lock = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(data.join("instance.lock"))?;
+    lock.try_lock()
+        .map_err(|_| io::Error::other("请先从托盘退出 Side B，再重新运行安装程序。"))?;
     let files: &[(&str, &[u8])] = include!("../out/payload.rs");
-    for &(name, data) in files {
-        let path = root.join(name);
-        let tmp = root.join(format!(".{}.{}.tmp", name, std::process::id()));
-        fs::write(&tmp, data)?;
-        if path.is_file() && (name == "SideB.exe" || name == "sideb.catalog.json") {
-            fs::copy(&path, root.join(format!("{name}.previous")))?;
-        }
-        if let Err(e) = fs::rename(&tmp, &path) {
-            let _ = fs::remove_file(&tmp);
-            return Err(e);
-        }
-    }
+    let mut plan: Vec<_> = files
+        .iter()
+        .map(|&(name, bytes)| {
+            if let Some(rel) = name.strip_prefix("Data/") {
+                (data.join(rel), bytes)
+            } else {
+                (root.join(name), bytes)
+            }
+        })
+        .collect();
     if test.is_none() {
-        let programs = PathBuf::from(std::env::var_os("APPDATA").unwrap())
-            .join("Microsoft/Windows/Start Menu/Programs");
-        fs::create_dir_all(&programs)?;
-        fs::write(
-            programs.join("Side B Player.cmd"),
-            "@start \"\" \"%LOCALAPPDATA%\\Programs\\SideB\\SideB.exe\"\r\n",
-        )?;
+        let programs = local("APPDATA")?.join("Microsoft/Windows/Start Menu/Programs");
+        plan.push((
+            programs.join("Side B.cmd"),
+            b"@start \" \" \"%LOCALAPPDATA%\\Programs\\SideB\\SideB.exe\"\r\n",
+        ));
     }
-    println!("Installed Side B in {}", root.display());
-    Ok(())
+    // Keep user-owned files (library, translations, disabled markers and
+    // grants) outside the replacement set. Grants are bound to manifest hashes.
+    let mut saved: Vec<(PathBuf, Option<PathBuf>)> = Vec::new();
+    let result = (|| -> io::Result<()> {
+        for (i, (path, bytes)) in plan.iter().enumerate() {
+            let parent = path.parent().unwrap();
+            fs::create_dir_all(parent)?;
+            if !parent
+                .canonicalize()?
+                .starts_with(if path.starts_with(&data) {
+                    data.canonicalize()?
+                } else if path.starts_with(&root) {
+                    root.canonicalize()?
+                } else {
+                    parent.canonicalize()?
+                })
+            {
+                return Err(io::Error::other("安装路径包含外部链接"));
+            }
+            let temp = parent.join(format!(".sideb-{}-{i}.tmp", std::process::id()));
+            let old = parent.join(format!(".sideb-{}-{i}.old", std::process::id()));
+            let mut f = fs::File::create_new(&temp)?;
+            use std::io::Write;
+            let stage = f.write_all(bytes);
+            drop(f);
+            let op = (|| -> io::Result<()> {
+                stage?;
+                let backup = if path.try_exists()? {
+                    if !path.symlink_metadata()?.file_type().is_file() || old.try_exists()? {
+                        return Err(io::Error::other("文件冲突，请检查安装目录"));
+                    }
+                    fs::rename(path, &old)?;
+                    Some(old)
+                } else {
+                    None
+                };
+                saved.push((path.clone(), backup));
+                fs::rename(&temp, path)
+            })();
+            if let Err(e) = op {
+                let _ = fs::remove_file(temp);
+                return Err(io::Error::other(format!("{} · {e}", path.display())));
+            }
+        }
+        Ok(())
+    })();
+    if let Err(e) = result {
+        for (path, old) in saved.into_iter().rev() {
+            if let Some(previous) = old {
+                let _ = fs::rename(previous, path);
+            } else {
+                let _ = fs::remove_file(path);
+            }
+        }
+        return Err(e);
+    }
+    for (path, old) in saved {
+        if let Some(previous) = old {
+            if path == root.join("SideB.exe") || path == root.join("sideb.catalog.json") {
+                let _ = fs::rename(previous, path.with_added_extension("previous"));
+            } else {
+                let _ = fs::remove_file(previous);
+            }
+        }
+    }
+    Ok(root)
+}
+fn main() {
+    let arg = env::args_os().nth(1);
+    let quiet = arg.as_deref() == Some(std::ffi::OsStr::new("--quiet"));
+    let dir = arg.filter(|_| !quiet).map(PathBuf::from);
+    let interactive = dir.is_none() && !quiet;
+    let result=install(dir).and_then(|root|{
+        if interactive && message("安装完成。已安装运行库和基础插件。\n在线歌词需在设置中授权 lrclib.net。\n\n现在打开 Side B 吗？",0x44)==6{
+            Command::new(root.join("SideB.exe")).current_dir(root).spawn()?;
+        }
+        Ok(())
+    });
+    if let Err(e) = result {
+        if interactive {
+            message(&format!("安装未完成\n{e}"), 0x10);
+        }
+        std::process::exit(1)
+    }
 }

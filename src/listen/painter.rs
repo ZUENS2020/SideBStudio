@@ -386,11 +386,13 @@ impl Reader {
         if !dirty && !dynamic {
             return animating || self.hold > 0. && !sheet.plain;
         }
-        if self.cache.len() > visible.len() + 7 {
+        if self.cache.len() > visible.len() + 4 || self.plates.len() > visible.len() + 2 {
             let lo = visible.first().copied().unwrap_or(0).saturating_sub(2);
             let hi = visible.last().copied().unwrap_or(0) + 3;
             self.cache.retain(|i, _| (*i >= lo) && (*i <= hi));
-            self.plates.retain(|i, _| (*i >= lo) && (*i <= hi));
+            // Plates include absolute viewport position and edge fades. Once
+            // outside the viewport they cannot be reused on scrolling.
+            self.plates.retain(|i, _| visible.contains(i));
         }
         // Keep each line as a tight texture. The GPU positions static lines
         // while the CPU only changes glyph coverage or edge fade when needed.

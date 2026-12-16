@@ -119,6 +119,7 @@ struct View {
     was_playing: bool,
     pic: Option<Image>,
     art_path: Option<String>,
+    resolution: u32,
     last_time: f32,
 }
 thread_local! {
@@ -147,10 +148,17 @@ pub fn time_labels(u: &Studio, d: &Deck, time: f32, duration: f32) {
 // Only retain a large image for the track on screen. Late worker results are
 // ignored when the queue moves on or the listener has returned to the library.
 fn artwork(u: &Studio, path: Option<&str>) {
+    // Work in physical pixels. Keep extra sampling headroom for the cover
+    // transition and reuse a larger decode when the user shrinks the window.
+    let viewport = u.window().size();
+    let limit =
+        ((viewport.width as f32 * 0.37).min(viewport.height as f32 * 0.42) * 1.6).ceil() as u32;
+    let limit = (limit.div_ceil(128) * 128).clamp(512, 1440);
     let new = VIEW.with_borrow_mut(|v| {
-        if v.art_path.as_deref() == path {
+        if v.art_path.as_deref() == path && v.resolution >= limit {
             return false;
         }
+        v.resolution = limit;
         let initial = v.art_path.is_none();
         if initial || u.get_still() {
             u.set_large_art(u.get_cover())
@@ -168,23 +176,15 @@ fn artwork(u: &Studio, path: Option<&str>) {
     let path = path.to_owned();
     let weak = u.as_weak();
     std::thread::spawn(move || {
-        let pixels = side_b::media::cover_at(&path, 1440).map(|art| {
-            let size = art.width().min(art.height());
-            let square = image::imageops::crop_imm(
-                &art,
-                (art.width() - size) / 2,
-                (art.height() - size) / 2,
-                size,
-                size,
-            )
-            .to_image();
-            SharedPixelBuffer::<slint::Rgb8Pixel>::clone_from_slice(square.as_raw(), size, size)
-        });
+        let pixels = crate::library_ui::cover_pixels(&path, limit);
         let _ = weak.upgrade_in_event_loop(move |u| {
-            if u.get_page() != 2 || !VIEW.with_borrow(|v| v.art_path.as_ref() == Some(&path)) {
+            if u.get_page() != 2
+                || !VIEW
+                    .with_borrow(|v| v.art_path.as_ref() == Some(&path) && v.resolution == limit)
+            {
                 return;
             }
-            let next = pixels.map(Image::from_rgb8).unwrap_or_default();
+            let next = pixels.map(Image::from_rgba8).unwrap_or_default();
             let last = u.get_large_art();
             if !u.get_still() && last.size().width > 0 && next.size().width > 0 {
                 u.set_outgoing(last);
@@ -231,7 +231,8 @@ pub fn read_sheet(u: &Studio, d: &mut Deck, id: Option<usize>) {
     let manual = d.s.lyric_files.get(&t.path).cloned();
     let directory = d.s.lyric_directory.clone();
     let online =
-        (!t.offline && d.current() == id && (d.playing() || u.get_page() == 2)).then_some(token);
+        (!t.offline && d.current() == id && (d.playing() || matches!(u.get_page(), 2 | 4)))
+            .then_some(token);
     d.lyric_online = online.is_some();
     d.lyric_note = "正在匹配时间轴…".into();
     u.set_matching(true);
@@ -256,7 +257,9 @@ pub fn read_sheet(u: &Studio, d: &mut Deck, id: Option<usize>) {
                 d.sheet = sheet;
                 d.revision = d.revision.wrapping_add(1);
                 crate::hooks::notify(&u, d, None);
-                if u.get_page() == 2 {
+                if u.get_page() == 4 {
+                    mini_clock(&u, d);
+                } else if u.get_page() == 2 {
                     sync(&u, d);
                     reset(&u);
                 }
@@ -264,10 +267,33 @@ pub fn read_sheet(u: &Studio, d: &mut Deck, id: Option<usize>) {
         });
     });
 }
+fn mini_lines(sheet: &lyric_api::Sheet, at: f32) -> (&str, &str) {
+    if !sheet.plain
+        && let Some(line) = sheet.cues.get(sheet.active(at))
+        && !line.dots
+        && line.start <= at
+        && at < line.end
+    {
+        return (&line.text, &line.secondary);
+    }
+    ("", "")
+}
+pub fn mini_clock(u: &Studio, d: &Deck) {
+    let (line, second) = mini_lines(
+        &d.sheet,
+        d.playback_time() + d.s.lyric_offset as f32 / 1000.,
+    );
+    if u.get_mini_line().as_str() != line {
+        u.set_mini_line(line.into());
+    }
+    if u.get_mini_secondary().as_str() != second {
+        u.set_mini_secondary(second.into());
+    }
+}
 pub fn sync(u: &Studio, d: &mut Deck) {
     let id = d.current().or(d.preview());
     if u.get_can_read()
-        && (u.get_page() == 2 || d.playing())
+        && (matches!(u.get_page(), 2 | 4) || d.playing())
         && (d.lyric_id != id
             || !d.lyric_online
                 && d.current().is_some()
@@ -275,6 +301,9 @@ pub fn sync(u: &Studio, d: &mut Deck) {
                 && !u.get_matching())
     {
         read_sheet(u, d, id);
+    }
+    if u.get_page() == 4 {
+        mini_clock(u, d);
     }
     if u.get_page() != 2 {
         if VIEW.with_borrow(|v| v.last.is_some()) {
@@ -347,6 +376,7 @@ pub fn connect(u: &Studio, validating: bool) {
     let mut pressed = false;
     let mut last_resize = None;
     let resize_end = Timer::default();
+    let art_resize = Timer::default();
     u.window().on_winit_window_event(move |window, event| {
         if let Some(u) = weak.upgrade() {
             file_drop.handle(&u, event);
@@ -379,6 +409,21 @@ pub fn connect(u: &Studio, validating: bool) {
                 }
             }
             if let WindowEvent::Resized(size) = event {
+                if u.get_page() == 2 && !window.is_minimized() {
+                    let player = u.as_weak();
+                    art_resize.start(
+                        slint::TimerMode::SingleShot,
+                        Duration::from_millis(200),
+                        move || {
+                            if let Some(u) = player.upgrade().filter(|u| u.get_page() == 2) {
+                                let path = VIEW.with_borrow(|v| v.art_path.clone());
+                                if path.is_some() {
+                                    artwork(&u, path.as_deref())
+                                }
+                            }
+                        },
+                    );
+                }
                 let regular = u.get_page() != 4
                     && !window.is_fullscreen()
                     && !window.is_maximized()

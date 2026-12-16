@@ -92,9 +92,30 @@ fn library_controls(u: &Studio) {
         after(u, 240, move |u| {
             assert!((size(u).width - 540.).abs() < 2.);
             lights(u, "mini", 22.);
+            assert!((size(u).height - 146.).abs() < 2.);
+            use slint::winit_030::WinitWindowAccessor;
+            assert_eq!(
+                u.window().with_winit_window(|w| w.is_resizable()),
+                Some(false)
+            );
+            press(u, 474., 26.);
+            assert!(u.get_mini_pinned());
+            u.set_mini_line("朝焼けにほどける".into());
+            u.set_mini_secondary("在朝霞中渐渐散开".into());
+            press(u, 496., 50.);
+            assert!(u.get_mini_translated());
+            shot(u, "pinned-mini");
+            press(u, 496., 50.);
+            assert!(!u.get_mini_translated());
+            press(u, 474., 26.);
+            assert!(!u.get_mini_pinned());
             press(u, 63., 22.);
             after(u, 280, move |u| {
                 assert_ne!(u.get_page(), 4);
+                assert_eq!(
+                    u.window().with_winit_window(|w| w.is_resizable()),
+                    Some(true)
+                );
                 assert!((size(u).width - initial.width).abs() < 2.);
                 #[cfg(windows)]
                 minimize(u, initial);

@@ -87,6 +87,34 @@ fn song_commands(u: &Studio) {
                 assert_eq!(a.d.s.lists["通勤"], a.d.view[..2]);
                 assert!(a.d.current().is_none());
             });
+            // The add picker must use the selected source even when the
+            // playback cursor moves while the user is choosing a destination.
+            let queue = APP.with_borrow_mut(|a| {
+                let q = vec![a.d.view[3], a.d.view[1], a.d.view[3]];
+                a.d.s.queue = q.clone();
+                a.d.s.cursor = 0;
+                q
+            });
+            dispatch(u, "save-now", 0);
+            APP.with_borrow_mut(|a| a.d.s.cursor = 1);
+            u.set_target("测试歌单".into());
+            dispatch(u, "submit-list", 0);
+            APP.with_borrow(|a| assert_eq!(a.d.s.lists["测试歌单"], [queue[0]]));
+            for (action, index) in [("save-slot", 1), ("save-queue", 0)] {
+                dispatch(u, action, index);
+                u.set_target("测试歌单".into());
+                dispatch(u, "submit-list", 0);
+            }
+            APP.with_borrow_mut(|a| {
+                assert_eq!(a.d.s.lists["测试歌单"], queue[..2]);
+                assert_eq!(a.d.s.queue, queue);
+                assert_eq!(a.d.s.cursor, 1);
+                a.d.s.lists.remove("测试歌单");
+                a.d.s.queue.clear();
+                a.d.s.cursor = 0;
+                a.d.error.clear();
+                sync(u, a);
+            });
             let point = slint::LogicalPosition::new(399., 171.);
             let button = PointerEventButton::Right;
             u.window().dispatch_event(WindowEvent::PointerPressed {
@@ -111,7 +139,7 @@ fn song_commands(u: &Studio) {
                 dispatch(u, "mark", 0);
                 dispatch(u, "range", 1);
                 after(u, 180, |u| {
-                    pair(u, (399., 171.), (105., 569.));
+                    pair(u, (399., 171.), (105., 606.));
                     after(u, 160, |u| {
                         until(u, 140, |u| indexed(u) && qty(u, 1) == 2, after_drag)
                     });
@@ -159,8 +187,8 @@ pub(super) fn run(u: &Studio, manual: bool) {
             assert_eq!(u.get_sources().row_count(), 2);
             assert_eq!(u.get_songs().row_count(), 4);
             assert_eq!((qty(u, 0), qty(u, 1)), (4, 0));
-            assert_eq!(u.invoke_drop_at(98., 532.), 0);
-            assert_eq!(u.invoke_drop_at(98., 569.), 1);
+            assert_eq!(u.invoke_drop_at(98., 569.), 0);
+            assert_eq!(u.invoke_drop_at(98., 606.), 1);
             assert_eq!(u.invoke_drop_at(680., 220.), -1);
             if manual {
                 fs::write(home().join("ready"), "1").unwrap();
@@ -168,26 +196,26 @@ pub(super) fn run(u: &Studio, manual: bool) {
                 return;
             }
             shot(u, "collections");
-            click(u, 65., 493.);
+            click(u, 65., 530.);
             assert!(u.get_folders_collapsed());
-            assert_eq!(u.invoke_drop_at(98., 532.), -1);
+            assert_eq!(u.invoke_drop_at(98., 569.), -1);
             assert_eq!(u.get_source_dialog(), 0);
             after(u, 200, |u| {
                 shot(u, "folders-closed");
-                click(u, 57., 545.);
+                click(u, 57., 582.);
                 assert!(u.get_playlists_collapsed());
-                click(u, 57., 545.);
+                click(u, 57., 582.);
                 assert!(!u.get_playlists_collapsed());
-                click(u, 65., 493.);
+                click(u, 65., 530.);
                 assert!(!u.get_folders_collapsed());
-                assert_eq!(u.invoke_drop_at(98., 569.), 1);
-                click(u, 100., 569.);
+                assert_eq!(u.invoke_drop_at(98., 606.), 1);
+                click(u, 100., 606.);
                 assert_eq!(u.get_collection(), 1);
                 assert_eq!(u.get_heading(), "收藏");
                 assert_eq!(u.invoke_drop_at(680., 220.), 1);
                 after(u, 200, |u| {
                     shot(u, "folder-empty");
-                    click(u, 100., 532.);
+                    click(u, 100., 569.);
                     assert_eq!(u.get_collection(), 0);
                     assert_eq!(u.get_songs().row_count(), 4);
                     after(u, 190, song_commands);
@@ -200,7 +228,7 @@ pub(super) fn run(u: &Studio, manual: bool) {
 fn after_drag(u: &Studio) {
     assert!(APP.with_borrow(|a| a.d.current().is_none()));
     assert_eq!((qty(u, 0), qty(u, 1)), (4, 2));
-    click(u, 92., 569.);
+    click(u, 92., 606.);
     assert_eq!(u.get_collection(), 1);
     let mut native = crate::drop_files::FileDrop::default();
     let external = home().join("待选");
@@ -230,7 +258,7 @@ fn after_drag(u: &Studio) {
                         |u| indexed(u) && qty(u, 1) == 5,
                         |u| {
                             let sz = u.window().size().to_logical(u.window().scale_factor());
-                            click(u, (sz.width * 0.19).clamp(197., 238.) - 68., 493.);
+                            click(u, (sz.width * 0.19).clamp(197., 238.) - 68., 530.);
                             assert_eq!(u.get_source_dialog(), 1);
                             after(u, 230, |u| {
                                 shot(u, "folder-management");

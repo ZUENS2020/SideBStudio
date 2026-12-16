@@ -89,6 +89,13 @@ def core(archive):
         if "-Windows-" in archive.name
         else {"SideB/SideB"}
     )
+    if "-Windows-" in archive.name:
+        expected.update({"SideB/libEGL.dll", "SideB/libGLESv2.dll", "SideB/LICENSES.chromium.html", "SideB/LICENSE.electron.txt"})
+        for lib in ("SideB/libEGL.dll","SideB/libGLESv2.dll"):
+            pe = files[lib]
+            offset = int.from_bytes(pe[60:64],"little")
+            assert pe[:2] == b"MZ" and pe[offset:offset+6] == b"PE\0\0\x64\x86"
+        assert b"ANGLE" in files["SideB/LICENSES.chromium.html"]
     assert set(files) == expected
     return set(json.loads(files["SideB/sideb.catalog.json"]))
 

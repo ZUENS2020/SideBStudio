@@ -86,6 +86,7 @@ component Art inherits Rectangle {
  Rectangle {border-width:1px;border-color:#0000000b;border-radius:parent.border-radius;}
 }
 component Transport inherits Rectangle {
+ in property<bool> bare;
  in property<string> icon;
  in property<bool> selected;
  in property<length> inset;
@@ -99,7 +100,7 @@ component Transport inherits Rectangle {
  accessible-action-default=>{root.fire();}
  Rectangle{
    width:parent.width - root.inset*2;height:parent.height - root.inset*2;border-radius:self.height/2;
-   background:pad.pressed ? #ffffff41 : root.selected ? #ffffffd8 : pad.has-hover ? #ffffff22 : transparent;
+   background:root.bare ? transparent : pad.pressed ? #ffffff41 : root.selected ? #ffffffd8 : pad.has-hover ? #ffffff22 : transparent;
    animate background {duration:145ms;easing:ease-out;}
  }
  property<float> lift:pad.pressed ? 0.92 : pad.has-hover ? 1.06 : 1;
@@ -171,15 +172,23 @@ component Rail inherits Rectangle {
 export component Studio inherits Window {
  in property<string> ui-font;
  default-font-family:root.ui-font;
- title:"Side B Studio";icon:@image-url("icons/app.svg");preferred-width:1180px;preferred-height:758px;
- min-width:page==4 ? 520px : 930px;min-height:page==4 ? 138px : 610px;background:#fff;
+ title:"Side B";icon:@image-url("icons/app.svg");preferred-width:1180px;preferred-height:758px;
+ in property<string> mini-line;
+ in property<string> mini-secondary;
+ in-out property<bool> mini-translated:false;
+ callback mini-clock();
+ Timer{running:root.page==4 && root.playing && !root.minimized;interval:65ms;triggered=>{root.mini-clock();}}
+ in-out property<bool> mini-pinned:false;
+ always-on-top:page==4 && root.mini-pinned;
+ min-width:page==4 ? 540px : 930px;min-height:page==4 ? 146px : 610px;
+ max-width:page==4 ? 540px : 32767px;max-height:page==4 ? 146px : 32767px;background:#fff;
  in property<bool> custom-frame:true;
  in property<bool> flat-bar;
  in property<bool> direct-drag;
  callback drag-window();
  in property<bool> window-focused:true;
  no-frame:root.custom-frame;
- resize-border-width:root.custom-frame && !root.full-screen && !root.maximized ? 6px : 0px;
+ resize-border-width:root.page!=4 && root.custom-frame && !root.full-screen && !root.maximized ? 6px : 0px;
  property<bool> chrome:root.custom-frame && !root.full-screen;
  function zoom-window() { if root.page==4 {root.action("restore",0);} else if !root.full-screen {root.maximized=!root.maximized;} }
  in property<float> probe-scroll;
@@ -223,7 +232,7 @@ export component Studio inherits Window {
  in property<bool> playlists-collapsed;
  property<length> folder-space:53px + (folders-collapsed ? 0px : max(1,sources.length)*37px);
  property<length> list-space:playlists-collapsed ? 0px : max(1,lists.length - 6)*37px;
- property<length> folder-top:356px;
+ property<length> folder-top:393px;
  property<bool> displaying-source:browser==1 && collection>=0;
  property<bool> all-songs:browser==1 && collection<0 && group=="全部歌曲" && query=="";
  property<bool> has-actions:displaying-source || all-songs;
@@ -294,6 +303,7 @@ export component Studio inherits Window {
  in property<string> actual;
  in property<string> actual-sub;
  in property<string> mode;
+ property<string> mode-icon:root.mode=="随机播放" ? "shuffle" : root.mode=="单曲循环" ? "repeat-one" : root.mode=="顺序播放" ? "ordered" : "repeat";
  in property<string> group;
  in property<string> count;
  in property<string> status;
@@ -383,7 +393,7 @@ export component Studio inherits Window {
  out property<float> column-width:text-w/1px;
  out property<float> song-size:clamp(29px,min(self.width*0.038,self.height*0.054),76px)/1px;
  property<length> menu-width:274px;
- property<length> menu-height:(root.can-read ? 422px : 155px) + (root.widgets-player ? 46px : 0px);
+ property<length> menu-height:(root.can-read ? 465px : 198px) + (root.widgets-player ? 46px : 0px);
  property<length> menu-x:root.center-x + root.deck-w/2 - 34px;
  property<length> menu-y:min(root.meta-y + 9px,root.height - root.menu-height - 24px);
  animate artwork-column{duration:root.still || root.page!=2 ? 0ms : 490ms;easing:cubic-bezier(0.2,0.82,0.16,1);}
@@ -395,8 +405,8 @@ export component Studio inherits Window {
  // White foreground and a restrained dimming layer travel together over
  // media. The surrounding page stays unchanged. A plain list needs neither.
  out property<length> home-scroll;
- property<int> home-cols:clamp(floor((root.width - root.side - 62px)/208px),3,6);
- property<length> home-target-tile:(root.width - root.side - 76px - (root.home-cols - 1)*18px)/root.home-cols;
+ out property<int> home-cols:clamp(floor((root.width - root.side - 62px)/208px),3,6);
+ out property<length> home-target-tile:(root.width - root.side - 76px - (root.home-cols - 1)*18px)/root.home-cols;
  property<length> home-eased-tile:root.home-target-tile;
  animate home-eased-tile{duration:root.ease-resize ? 105ms : 0ms;easing:cubic-bezier(0.20,0.8,0.24,1);}
  property<length> home-tile:root.ease-resize ? clamp(root.home-eased-tile,root.home-target-tile - 44px,root.home-target-tile + 44px) : root.home-target-tile;
@@ -443,6 +453,9 @@ export component Studio inherits Window {
  in property<string> menu-title;
  in-out property<int> menu-cursor:-1;
  in-out property<string> form-error;
+ in property<bool> fetching-lyrics;
+ in property<string> fetch-count;
+ in property<string> playlist-source;
  in property<string> editor:"create";
  property<length> command-x:root.width - 64px;
  property<length> command-y:94px;
@@ -468,7 +481,7 @@ export component Studio inherits Window {
 
  property<length> side:page==4 ? 0px : clamp(self.width*0.19,197px,238px);
  out property<int> columns:max(3,round((self.width - self.side - 42px)/185px));
- property<length> target-tile:floor((self.width - self.side - 62px - (columns - 1)*20px - 12px)/columns / 1px)*1px;
+ out property<length> target-tile:floor((self.width - self.side - 62px - (columns - 1)*20px - 12px)/columns / 1px)*1px;
  property<length> eased-tile:root.target-tile;
  animate eased-tile{duration:root.ease-resize ? 105ms : 0ms;easing:cubic-bezier(0.20,0.8,0.24,1);}
  property<length> w:root.ease-resize ? clamp(root.eased-tile,root.target-tile - 44px,root.target-tile + 44px) : root.target-tile;
@@ -529,17 +542,19 @@ export component Studio inherits Window {
  Rectangle{visible:!root.preferences;x:0;y:0;width:100%;height:100%;
  Field{x:15px;y:69px;width:parent.width - 30px;search:true;hint:"搜索";dismiss=>{keys.focus();if root.query!=""{root.query="";root.named("search","");}else{root.action("back",0);}}focused=>{if root.query==""{root.action("nav",8);}}text <=> root.query;edited(s)=>{root.named("search",s);}accepted=>{root.action("enter",0);keys.focus();}}
  Nav{x:11px;y:111px;width:parent.width - 24px;title:"主页";active:root.browser==12;icon:"grid";fire=>{keys.focus();root.action("nav",7);}}
- side-scroll:=ScrollView{x:8px;y:158px;width:parent.width - 16px;height:parent.height - 219px;content-height:366px + root.folder-space + root.list-space + (root.widgets-side.length>0 ? 41px + root.widgets-side.length*37px : 0px);horizontal-scrollbar-policy:always-off;
+ side-scroll:=ScrollView{x:8px;y:158px;width:parent.width - 16px;height:parent.height - 219px;content-height:403px + root.folder-space + root.list-space + (root.widgets-side.length>0 ? 41px + root.widgets-side.length*37px : 0px);horizontal-scrollbar-policy:always-off;
  T{x:14px;y:3px;height:25px;text:"资料库";font-size:12px;font-weight:700;color:#808086;}
  for item[i] in ["最近添加","艺人","专辑","全部歌曲","喜欢的歌曲","最近播放","常听歌曲"]:Nav{
  x:3px;y:32px + i*37px;width:root.side - 27px;title:item;icon:["time","artist","album","music","heart","list","star"][i];
  active:i==0 ? root.browser==0 : i==1 ? root.browser==10 : i==2 ? root.browser==9 : root.browser==1 && root.collection<0 && root.query=="" && root.group==["","","","全部歌曲","我喜欢的","最近播放","常听歌曲"][i];
  fire=>{keys.focus();root.action("nav",i);}
  }
- Rectangle{x:14px;y:306px;height:1px;width:root.side - 48px;background:#dfdfe2;}
- Disclosure{x:14px;y:318px;width:root.side - 111px;title:"音乐文件夹";arrow-x:64px;expanded:!root.folders-collapsed;still:root.still;toggle=>{keys.focus();root.action("toggle-folders",0);}}
- Btn{x:root.side - 92px;y:318px;icon:"more";muted:true;accessible-label:"管理音乐文件夹";fire=>{root.show-sources();}}
-  Btn{x:root.side - 60px;y:318px;icon:"plus";plain:true;fire=>{keys.focus();root.action("folder",0);}}
+ Nav{x:3px;y:291px;width:root.side - 64px;title:root.fetch-count=="" ? "歌词缓存" : "歌词 "+root.fetch-count;icon:"lyrics";fire=>{keys.focus();root.action("open-lyric-cache",0);}}
+ Btn{x:root.side - 60px;y:291px;icon:root.fetching-lyrics ? "pause" : "down";muted:true;accessible-label:root.fetching-lyrics ? "暂停批量匹配歌词" : "补齐曲库歌词";fire=>{root.action("sync-lyrics",0);}}
+ Rectangle{x:14px;y:343px;height:1px;width:root.side - 48px;background:#dfdfe2;}
+ Disclosure{x:14px;y:355px;width:root.side - 111px;title:"音乐文件夹";arrow-x:64px;expanded:!root.folders-collapsed;still:root.still;toggle=>{keys.focus();root.action("toggle-folders",0);}}
+ Btn{x:root.side - 92px;y:355px;icon:"more";muted:true;accessible-label:"管理音乐文件夹";fire=>{root.show-sources();}}
+  Btn{x:root.side - 60px;y:355px;icon:"plus";plain:true;fire=>{keys.focus();root.action("folder",0);}}
  if !root.folders-collapsed && root.sources.length==0:Nav{x:3px;y:root.folder-top;width:root.side - 27px;title:"添加文件夹";icon:"folder";fire=>{keys.focus();root.action("folder",0);}}
  for folder[i] in root.sources:Rectangle{visible:!root.folders-collapsed;x:3px;y:root.folder-top + i*37px;width:root.side - 27px;height:36px;
   Nav{width:100%;title:folder.label;badge:folder.count;icon:"folder";active:root.displaying-source && root.collection==i;
@@ -547,12 +562,12 @@ export component Studio inherits Window {
    fire=>{keys.focus();root.action("collection",i);}
   }
  }
- Rectangle{x:14px;y:306px + root.folder-space;height:1px;width:root.side - 48px;background:#dfdfe2;}
- Disclosure{x:14px;y:318px + root.folder-space;width:root.side - 80px;title:"播放列表";arrow-x:53px;expanded:!root.playlists-collapsed;still:root.still;toggle=>{keys.focus();root.action("toggle-lists",0);}}
- Btn{x:root.side - 60px;y:318px + root.folder-space;icon:"plus";plain:true;fire=>{keys.focus();root.named("editor","create");}}
- for name[i] in root.lists:Rectangle{x:3px;y:356px + root.folder-space + (i - 6)*37px;width:root.side - 27px;height:36px;visible:i>=6 && !root.playlists-collapsed;
+ Rectangle{x:14px;y:343px + root.folder-space;height:1px;width:root.side - 48px;background:#dfdfe2;}
+ Disclosure{x:14px;y:355px + root.folder-space;width:root.side - 80px;title:"播放列表";arrow-x:53px;expanded:!root.playlists-collapsed;still:root.still;toggle=>{keys.focus();root.action("toggle-lists",0);}}
+ Btn{x:root.side - 60px;y:355px + root.folder-space;icon:"plus";plain:true;fire=>{keys.focus();root.named("editor","create");}}
+ for name[i] in root.lists:Rectangle{x:3px;y:root.folder-top + root.folder-space + (i - 6)*37px;width:root.side - 27px;height:36px;visible:i>=6 && !root.playlists-collapsed;
  Nav{width:100%;title:name;icon:"list";active:root.browser==1 && root.group==name;fire=>{keys.focus();root.named("list",name);}}}
- if root.widgets-side.length>0:Rectangle{x:0;y:364px + root.folder-space + root.list-space;width:root.side - 24px;height:34px+root.widgets-side.length*37px;
+ if root.widgets-side.length>0:Rectangle{x:0;y:401px + root.folder-space + root.list-space;width:root.side - 24px;height:34px+root.widgets-side.length*37px;
   T{x:14px;y:0;height:25px;text:"扩展";font-size:12px;font-weight:700;color:#808086;}
   for side-widget[i] in root.widgets-side:Rectangle{x:3px;y:30px + i*37px;width:root.side - 27px;height:36px;
    Nav{width:100%;title:side-widget.title;icon:"plugin";fire=>{keys.focus();root.widget("sidebar",side-widget.key);}}
@@ -561,7 +576,7 @@ export component Studio inherits Window {
    }
   }
  }
- if !root.playlists-collapsed && root.lists.length<=6:Btn{x:8px;y:354px + root.folder-space;width:148px;text:"新建播放列表";icon:"plus";plain:true;fire=>{keys.focus();root.named("editor","create");}}
+ if !root.playlists-collapsed && root.lists.length<=6:Btn{x:8px;y:391px + root.folder-space;width:148px;text:"新建播放列表";icon:"plus";plain:true;fire=>{keys.focus();root.named("editor","create");}}
  }
  Rectangle{x:17px;y:parent.height - 58px;height:1px;width:parent.width - 34px;background:#dedee2;}
  Nav{x:11px;y:parent.height - 47px;width:parent.width - 23px;title:"设置";icon:"settings";fire=>{keys.focus();root.action("page",16);}}
@@ -629,6 +644,8 @@ export component Studio inherits Window {
  T{x:15px;y:parent.height - 63px;width:parent.width - 26px;height:30px;font-size:18px;font-weight:650;color:white;text:a.name;}
  T{x:15px;y:parent.height - 34px;width:parent.width - 26px;height:20px;font-size:13px;color:#ffffffdc;text:a.sub;}
  featurehit:=TouchArea{enabled:parent.in-layout;mouse-cursor:pointer;clicked=>{root.action("album",idx);}}
+ featurehitsave:=TouchArea{x:10px;y:10px;width:32px;height:32px;mouse-cursor:pointer;accessible-role:button;accessible-label:"添加到播放列表";clicked=>{root.action("save-tile",idx);}
+ Rectangle{background:#fffffff2;border-radius:16px;opacity:featurehit.has-hover || parent.has-hover ? 1 : 0;Icon{name:"plus";ink:#e92749;}}}
  play:=TouchArea{enabled:parent.in-layout;x:parent.width - 50px;y:12px;width:38px;height:38px;mouse-cursor:pointer;clicked=>{root.action("tile-play",idx);}
  Rectangle{opacity:featurehit.has-hover || play.has-hover ? 1 : 0;animate opacity{duration:160ms;}border-radius:19px;background:#ffffffda;Icon{name:"play";}}}
  }
@@ -644,7 +661,9 @@ export component Studio inherits Window {
  Art{x:0;y:0;width:root.w;height:root.w;pic:a.art;}
  T{x:0;y:root.w + 6px;height:20px;width:100%;text:a.name;font-weight:600;}
  T{x:0;y:root.w + 26px;height:20px;width:100%;text:a.sub;font-size:13px;color:#77777d;}
- TouchArea{mouse-cursor:pointer;clicked=>{root.action("album",i);}}
+ recenthit:=TouchArea{mouse-cursor:pointer;clicked=>{root.action("album",i);}}
+ recenthitsave:=TouchArea{x:10px;y:10px;width:32px;height:32px;mouse-cursor:pointer;accessible-role:button;accessible-label:"添加到播放列表";clicked=>{root.action("save-tile",i);}
+ Rectangle{background:#fffffff2;border-radius:16px;opacity:recenthit.has-hover || parent.has-hover ? 1 : 0;Icon{name:"plus";ink:#e92749;}}}
  }
  }
  }
@@ -687,6 +706,8 @@ export component Studio inherits Window {
  T{x:1px;y:parent.width + 7px;width:parent.width - 2px;height:20px;text:a.name;font-weight:600;font-size:14px;horizontal-alignment:root.browser==10 ? center : left;}
  T{x:1px;y:parent.width + 28px;width:parent.width - 2px;height:18px;text:a.sub;color:#848489;font-size:13px;horizontal-alignment:root.browser==10 ? center : left;}
  card:=TouchArea{mouse-cursor:pointer;clicked=>{keys.focus();root.action("album",i);}}
+ cardsave:=TouchArea{x:10px;y:10px;width:32px;height:32px;mouse-cursor:pointer;accessible-role:button;accessible-label:"添加到播放列表";clicked=>{root.action("save-tile",i);}
+ Rectangle{background:#fffffff2;border-radius:16px;opacity:card.has-hover || parent.has-hover ? 1 : 0;Icon{name:"plus";ink:#e92749;}}}
  Rectangle{opacity:card.has-hover || playhit.has-hover ? 1 : 0;animate opacity{duration:160ms;}x:0;y:0;width:parent.width;height:parent.width;border-radius:root.browser==10 ? self.width/2 : 7px;background:#0000002b;}
  playhit:=TouchArea{x:parent.width - 50px;y:parent.width - 50px;width:42px;height:42px;mouse-cursor:pointer;
  Rectangle{opacity:card.has-hover || playhit.has-hover ? 1 : 0;animate opacity{duration:180ms;}width:36px;height:36px;border-radius:18px;background:#fffffff0;Icon{name:"play";ink:#ec264b;}}
@@ -775,11 +796,11 @@ export component Studio inherits Window {
  GlassPill{media-coverage:root.art-coverage;flat:root.flat-bar;visible:root.underlay;x:root.dock-x;y:root.dock-y;width:root.dock-w;
  Rectangle{border-radius:32px;clip:true;
  TouchArea{}
- Btn{adaptive:!root.over-art && !root.on-paper;light-ink:root.over-art;x:12px;icon:"shuffle";muted:root.mode!="随机播放";plain:root.mode=="随机播放";fire=>{root.action("shuffle",0);}}
+ Btn{adaptive:!root.over-art && !root.on-paper;light-ink:root.over-art;x:12px;icon:root.mode-icon;bare:true;accessible-label:"播放顺序 · "+root.mode;fire=>{root.action("mode",0);}}
  Btn{adaptive:!root.over-art && !root.on-paper;light-ink:root.over-art;x:48px;icon:"prev";sz:20px;fire=>{root.action("next",-1);}}
  Btn{adaptive:!root.over-art && !root.on-paper;light-ink:root.over-art;x:85px;icon:root.playing ? "pause" : "play";sz:25px;fire=>{root.action("toggle",0);keys.focus();}}
  Btn{adaptive:!root.over-art && !root.on-paper;light-ink:root.over-art;x:122px;icon:"next";sz:20px;fire=>{root.action("next",1);}}
- Btn{adaptive:!root.over-art && !root.on-paper;light-ink:root.over-art;x:158px;icon:"repeat";muted:root.mode!="单曲循环";plain:root.mode=="单曲循环";fire=>{root.action("repeat",0);}}
+ Btn{adaptive:!root.over-art && !root.on-paper;light-ink:root.over-art;x:158px;icon:"plus";accessible-label:"添加当前歌曲到播放列表";fire=>{root.action("save-now",0);}}
  Rectangle{x:201px;y:5px;width:parent.width - 449px;height:54px;border-radius:7px;clip:true;
  Art{x:0;y:6px;width:42px;height:42px;pic:root.cover;opacity:root.expansion>0.001 ? 0 : 1;}
  T{x:52px;y:2px;height:22px;width:parent.width - 94px;text:root.actual;font-size:14px;font-weight:650;color:root.over-art ? white : root.on-paper ? #0d0e12 : #15161b;}
@@ -836,12 +857,12 @@ export component Studio inherits Window {
  fire=>{root.panel=false;root.song-menu=true;}}
  Rail{x:0;y:parent.height*0.384 - self.height/2;width:100%;size:clamp(5px,root.height*0.008,10px);ratio:root.position;elapsed:root.elapsed;rest:root.rest;seconds:root.duration-s;
  seek(v)=>{root.action("seek",round(v*1000));}}
- for control[i] in ["shuffle","prev",root.playing ? "pause" : "play","next","repeat"]:Transport{
+ for control[i] in [root.mode-icon,"prev",root.playing ? "pause" : "play","next","plus"]:Transport{
   x:parent.width*[0.035,0.26,0.5,0.74,0.965][i] - self.width/2;y:parent.height*0.71 - self.height/2;
-  icon:control;selected:(i==0 && root.mode=="随机播放") || (i==4 && root.mode=="单曲循环");
-  dim:i==0 || i==4;size:clamp(24px,root.deck-w*0.094,48px)*(i==0 || i==4 ? 0.52 : 1);
+  icon:control;bare:i==0;
+  dim:i==4;size:clamp(24px,root.deck-w*0.094,48px)*(i==0 || i==4 ? 0.52 : 1);
   width:self.size + 20px;height:self.width;
-  fire=>{root.action(["shuffle","next","toggle","next","repeat"][i],i==1 ? -1 : 1);}
+  fire=>{root.action(["mode","next","toggle","next","save-now"][i],i==1 ? -1 : 1);}
  }
  }
  corner:=TouchArea{x:0;y:0;width:root.chrome ? 256px : 195px;height:93px;}
@@ -888,7 +909,8 @@ export component Studio inherits Window {
        T{x:47px;text:label;color:white;font-size:15px;font-weight:600;}
        entry:=TouchArea{mouse-cursor:pointer;clicked=>{root.song-menu=false;root.action(["like-now","attach","reload","crisp","motion"][i],0);}}
      }
-     if root.widgets-player:Btn{x:18px;y:root.can-read ? 414px : 149px;width:root.menu-width - 36px;white:true;plain:true;icon:"plugin";text:"界面扩展";fire=>{root.song-menu=false;root.widget("player","");}}
+     Btn{x:18px;y:root.can-read ? 411px : 146px;width:root.menu-width - 36px;white:true;plain:true;icon:"plus";text:"添加到播放列表…";fire=>{root.song-menu=false;root.action("save-now",0);}}
+     if root.widgets-player:Btn{x:18px;y:root.can-read ? 457px : 192px;width:root.menu-width - 36px;white:true;plain:true;icon:"plugin";text:"界面扩展";fire=>{root.song-menu=false;root.widget("player","");}}
      Rectangle{x:17px;y:root.can-read ? 229px : 98px;width:root.menu-width - 34px;height:41px;
       T{x:8px;width:56px;font-weight:600;color:white;text:"背景";}
       if root.still:T{x:62px;width:173px;text:"已减少动态效果";horizontal-alignment:center;color:#ffffffbb;font-size:13px;}
@@ -934,7 +956,8 @@ export component Studio inherits Window {
  T{x:21px;y:14px;height:36px;text:"播放队列";font-size:20px;font-weight:700;color:queue-card.night ? white : #202023;}
  Btn{x:parent.width - 152px;y:16px;text:"管理队列";plain:true;white:queue-card.night;fire=>{root.panel=false;root.named("list","播放队列");}}
  Btn{x:parent.width - 50px;y:16px;icon:"close";white:queue-card.night;fire=>{root.panel=false;}}
- T{x:22px;y:51px;width:295px;height:22px;text:root.queue-count==0 ? "播放歌曲后会显示在这里" : (root.playing ? "正在播放" : "已暂停")+"   ·   "+(root.cursor+1)+" / "+root.queue-count;color:queue-card.night ? #ffffffc8 : #727277;font-size:13px;}
+ if root.queue-count>0:Btn{x:parent.width - 124px;y:43px;width:106px;text:"全部加入…";plain:true;white:queue-card.night;fire=>{root.action("save-queue",0);}}
+ T{x:22px;y:51px;width:parent.width - 146px;height:22px;text:root.queue-count==0 ? "播放歌曲后会显示在这里" : (root.playing ? "正在播放" : "已暂停")+"   ·   "+(root.cursor+1)+" / "+root.queue-count;color:queue-card.night ? #ffffffc8 : #727277;font-size:13px;}
  if queue-card.night:Rectangle{x:20px;y:77px;height:1px;width:parent.width - 46px;background:#ffffff30;}
  queue-scroll:=ScrollView{x:12px;y:86px;width:parent.width - 24px;height:parent.height - 104px;horizontal-scrollbar-policy:always-off;content-height:root.queue-count*58px;
  scrolled=>{root.queue-window();}
@@ -945,23 +968,33 @@ export component Studio inherits Window {
  background:self.current ? (queue-card.night ? #ffffff29 : #27284610) : q.has-hover ? (queue-card.night ? #ffffff12 : #00000009) : transparent;
  animate background{duration:140ms;}
  Art{x:8px;width:39px;height:39px;pic:entry.art;border-radius:6px;}
- T{x:58px;y:6px;width:parent.width - 87px;height:23px;text:entry.name;font-weight:600;color:queue-card.night ? white : #1e1e20;}
- T{x:58px;y:28px;width:parent.width - 86px;height:20px;text:entry.sub;font-size:12px;color:queue-card.night ? #ffffffc8 : #77777b;}
+ T{x:58px;y:6px;width:parent.width - 129px;height:23px;text:entry.name;font-weight:600;color:queue-card.night ? white : #1e1e20;}
+ T{x:58px;y:28px;width:parent.width - 129px;height:20px;text:entry.sub;font-size:12px;color:queue-card.night ? #ffffffc8 : #77777b;}
  Rectangle{visible:queue-card.night && !parent.current && parent.pos + 1 < root.queue-count && parent.pos + 1 != root.cursor;x:58px;y:54px;width:parent.width - 64px;height:1px;background:#ffffff23;}
  if self.current || q.has-hover:Icon{x:parent.width - 28px;width:15px;height:15px;name:parent.current && root.playing && !q.has-hover ? "vol" : "play";ink:queue-card.night ? white : #eb3154;}
- q:=TouchArea{mouse-cursor:pointer;clicked=>{root.action("queued",parent.pos);}}}
+ q:=TouchArea{mouse-cursor:pointer;clicked=>{root.action("queued",parent.pos);}}
+ Btn{x:parent.width - 68px;y:11px;icon:"plus";accessible-label:"添加到播放列表";plain:true;white:queue-card.night;fire=>{root.action("save-slot",parent.pos);}}
+ }
  }
  }
 if page==4:Rectangle{
  Image{source:root.ambient;width:100%;height:100%;image-fit:ImageFit.cover;}
  Rectangle{background:#ffffffca;}
  Art{x:16px;y:root.chrome ? 41px : (parent.height - self.height)/2;width:root.chrome ? min(98px,parent.height - 54px) : 98px;height:self.width;pic:root.cover;}
- if root.chrome:TitleStrip{immediate:root.direct-drag;grab=>{root.drag-window();}x:6px;y:6px;width:parent.width - 53px;height:54px;zoom=>{root.zoom-window();}}
- T{x:130px;y:12px;height:25px;width:parent.width - 178px;text:root.actual;font-size:16px;font-weight:700;}
- T{x:130px;y:39px;height:21px;width:parent.width - 179px;text:root.actual-sub;color:#858589;}
- Bar{x:130px;y:64px;width:parent.width - 158px;ratio:root.position;seek(v)=>{root.action("seek",round(v*1000));}}
- Btn{x:parent.width - 44px;y:10px;icon:"mini";fire=>{root.action("restore",0);}}
+ if root.chrome:TitleStrip{immediate:root.direct-drag;grab=>{root.drag-window();}x:6px;y:6px;width:parent.width - 92px;height:54px;zoom=>{root.zoom-window();}}
+ T{x:130px;y:12px;height:25px;width:parent.width - 218px;text:root.actual;font-size:16px;font-weight:700;}
+ T{x:130px;y:39px;height:31px;width:parent.width - (root.mini-secondary!="" ? 193px : 158px);
+   text:root.mini-line=="" ? root.actual-sub : root.mini-translated && root.mini-secondary!="" ? root.mini-secondary : root.mini-line;
+   color:root.mini-line=="" ? #737378 : #303036;font-size:root.mini-line=="" ? 15px : 18px;font-weight:root.mini-line=="" ? 400 : 500;}
+ if root.mini-secondary!="":Btn{x:parent.width - 58px;y:40px;width:36px;height:29px;plain:true;bare:true;
+  text:root.mini-translated ? "译" : "原";accessible-label:root.mini-translated ? "显示原文" : "显示译文";
+  fire=>{root.mini-translated=!root.mini-translated;}}
+ Bar{x:130px;y:76px;width:parent.width - 158px;ratio:root.position;seek(v)=>{root.action("seek",round(v*1000));}}
+ Btn{x:parent.width - 82px;y:10px;icon:"pin";bare:true;accent:root.mini-pinned;accessible-label:root.mini-pinned ? "取消置顶" : "窗口置顶";fire=>{root.mini-pinned=!root.mini-pinned;}}
+ Btn{x:parent.width - 44px;y:10px;accessible-label:"还原窗口";icon:"mini";fire=>{root.action("restore",0);}}
  for k[i] in ["prev",root.playing ? "pause" : "play","next"]:Btn{x:128px + i*45px;y:parent.height - 45px;icon:k;fire=>{root.action(i==1 ? "toggle" : "next",i - 1);}}
+ Btn{x:263px;y:parent.height - 45px;icon:root.mode-icon;bare:true;accessible-label:"播放顺序 · "+root.mode;fire=>{root.action("mode",0);}}
+ Btn{x:308px;y:parent.height - 45px;icon:"plus";accessible-label:"添加到播放列表";fire=>{root.action("restore",0);root.action("save-now",0);}}
  Bar{x:parent.width - 140px;y:parent.height - 36px;width:106px;ratio:root.volume;seek(v)=>{root.action("volume",round(v*100));}}
  }
  if root.inspector!="" && root.page==15:Rectangle{
@@ -1000,7 +1033,7 @@ if page==4:Rectangle{
    if !self.deleting:Rectangle{
     x:24px;y:54px;width:376px;height:92px + parent.choices;
     T{y:0px;height:23px;width:100%;color:#6c6c74;font-size:13px;
-     text:root.editor=="save" ? root.current : root.editor=="batch" ? "当前列表中的全部歌曲" : root.editor=="marked" ? "已选择 "+root.marks+" 首歌曲" : root.editor=="smart" ? "筛选条件  "+root.query : root.editor=="rename" ? root.group : "给播放列表取个名字";}
+     text:list-editor.adding ? root.playlist-source : root.editor=="smart" ? "筛选条件  "+root.query : root.editor=="rename" ? root.group : "给播放列表取个名字";}
     editor-field:=Field{x:0px;y:35px;height:36px;width:100%;
         hint:list-editor.adding ? "输入新名称，或选择下方的列表" : "播放列表名称";
         text <=> root.target;

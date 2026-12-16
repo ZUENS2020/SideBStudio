@@ -570,11 +570,19 @@ impl Deck {
             self.play_view(self.focus)
         }
     }
+    fn end_of_queue(&self) -> bool {
+        self.s.mode == 3 && self.s.cursor.saturating_add(1) >= self.s.queue.len()
+    }
     pub fn tick(&mut self) -> Result<()> {
         if let Some(a) = &self.audio {
             if a.sink.empty() {
                 self.audio = None;
                 self.s.pos = 0.;
+                if self.end_of_queue() {
+                    self.offset = 0.;
+                    self.save();
+                    return Ok(());
+                }
                 if self.s.mode == 1 {
                     return self.toggle();
                 }
@@ -663,7 +671,9 @@ impl Deck {
             "toggle" => self.toggle()?,
             "next" => self.skip(n)?,
             "mode" => {
-                self.s.mode = (self.s.mode + 1) % 3;
+                self.s.mode = (self.s.mode + 1) % 4;
+                self.bag.clear();
+                self.back.clear();
                 self.save()
             }
             "fav" => {
@@ -696,6 +706,24 @@ impl Drop for Deck {
         self.save()
     }
 }
+#[test]
+fn cycle_order_and_stop_only_at_the_end() {
+    let mut d = Deck::load(Connection::open_in_memory().unwrap());
+    d.install(vec![Track::default(); 3]);
+    d.s.queue = vec![0, 1, 2];
+    d.s.cursor = 2;
+    d.s.mode = 0;
+    for mode in [1, 2, 3, 0] {
+        d.action("mode", 0).unwrap();
+        assert_eq!(d.s.mode, mode);
+        assert_eq!(d.end_of_queue(), mode == 3);
+        assert_eq!(d.s.queue, [0, 1, 2]);
+    }
+    d.s.mode = 3;
+    d.s.cursor = 1;
+    assert!(!d.end_of_queue());
+}
+
 #[test]
 fn preview_and_library_do_not_touch_queue() {
     let mut d = Deck::load(Connection::open_in_memory().unwrap());

@@ -22,7 +22,7 @@ fn luma(c: Color) -> f32 {
     0.27 * c[0] + 0.58 * c[1] + 0.15 * c[2]
 }
 fn sample(pic: &Image) -> Palette {
-    let Some(p) = pic.to_rgb8() else { return GREY };
+    let Some(p) = pic.to_rgba8() else { return GREY };
     let mut bins = [[0f32; 4]; 512];
     for rgb in p.as_slice().iter().step_by(3) {
         let i = (rgb.r >> 5) as usize * 64 + (rgb.g >> 5) as usize * 8 + (rgb.b >> 5) as usize;
@@ -95,18 +95,22 @@ impl Wash {
         }
     }
     fn from_album(pic: &Image) -> Self {
-        let Some(rgb) = pic.to_rgb8().filter(|p| p.width() > 0 && p.height() > 0) else {
+        let Some(rgb) = pic.to_rgba8().filter(|p| p.width() > 0 && p.height() > 0) else {
             return Self::empty();
         };
-        let Some(art) =
-            image::RgbImage::from_raw(rgb.width(), rgb.height(), rgb.as_bytes().to_vec())
-        else {
+        let Some(art) = image::ImageBuffer::<image::Rgba<u8>, _>::from_raw(
+            rgb.width(),
+            rgb.height(),
+            rgb.as_bytes(),
+        ) else {
             return Self::empty();
         };
-        let filtered = image::imageops::blur(
-            &image::imageops::thumbnail(&art, GRID as u32, GRID as u32),
-            1.18,
-        );
+        let thumb = image::imageops::thumbnail(&art, GRID as u32, GRID as u32);
+        let tiny = image::RgbImage::from_fn(GRID as u32, GRID as u32, |x, y| {
+            let [r, g, b, _] = thumb[(x, y)].0;
+            image::Rgb([r, g, b])
+        });
+        let filtered = image::imageops::blur(&tiny, 1.18);
         let mut blurred = [[0.; 3]; GRID * GRID];
         let mean =
             filtered.as_raw().iter().map(|x| *x as f32).sum::<f32>() / (GRID * GRID * 3) as f32;

@@ -277,8 +277,7 @@ export component Preferences inherits Rectangle {
             Section{y:0px;text:"播放控制";}
             Group{y:31px;height:173px + parent.below;
                 Row{y:0px;label:"播放顺序";trailing:301px;
-                    Segments{x:parent.width - 294px;width:278px;reduced:root.still;choices:["列表循环","单曲循环","随机播放"];
-                        index:root.mode=="列表循环" ? 0 : root.mode=="单曲循环" ? 1 : 2;pick(n)=>{root.action("set-mode",n);}}
+                    Btn{x:parent.width - 143px;width:127px;bare:true;text:root.mode;icon:root.mode=="随机播放" ? "shuffle" : root.mode=="单曲循环" ? "repeat-one" : root.mode=="顺序播放" ? "ordered" : "repeat";fire=>{root.action("mode",0);}}
                 }
                 Row{y:49px;divider:true;label:"播放速度";detail:"点按数值恢复原速";trailing:180px;
                     Stepper{x:parent.width - 171px;label:"播放速度";value:root.speed;step(n)=>{root.action("speed",n);}}
@@ -436,8 +435,8 @@ export component Preferences inherits Rectangle {
         if root.pane==5:Rectangle{x:root.start;y:0px;width:root.span;height:root.height-needed;
             Group{y:0px;height:112px;
                 Image{x:21px;width:69px;height:69px;source:@image-url("icons/app.svg");}
-                T{x:108px;y:27px;height:30px;font-weight:700;font-size:21px;text:"Side B Studio";}
-                T{x:108px;y:59px;height:23px;color:#73737b;font-size:13px;text:"版本 0.6.3  ·  本地音乐播放器";}
+                T{x:108px;y:27px;height:30px;font-weight:700;font-size:21px;text:"Side B";}
+                T{x:108px;y:59px;height:23px;color:#73737b;font-size:13px;text:"版本 0.6.5  ·  本地音乐播放器";}
                 Btn{x:parent.width - 118px;width:100px;height:29px;text:"退出应用";fire=>{root.action("quit",0);}}
             }
             Section{y:141px;text:"键盘快捷键";}

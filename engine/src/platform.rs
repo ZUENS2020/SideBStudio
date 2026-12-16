@@ -24,7 +24,17 @@ pub fn home() -> PathBuf {
                 .is_file()
                 .then(|| dir.join("Data"))
         })
-        .or_else(|| dirs::data_local_dir().map(|d| d.join("SideBStudio")))
+        .or_else(|| {
+            dirs::data_local_dir().map(|d| {
+                let old = d.join("SideBStudio");
+                let current = d.join("SideB");
+                if !current.exists() && old.join("library.sqlite").is_file() {
+                    old
+                } else {
+                    current
+                }
+            })
+        })
         .unwrap_or_else(|| app_dir().join("Data"));
     dir
 }

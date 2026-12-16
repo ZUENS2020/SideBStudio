@@ -10,11 +10,17 @@ pub struct Shelf {
     pub source: Vec<Vec<usize>>,
     cache: HashMap<usize, slint::Image>,
     waiting: HashSet<usize>,
+    sizes: HashMap<usize, u32>,
     pub last_vol: f32,
     pub detail_ids: Vec<usize>,
     pub keyboard_focus: bool,
 }
 impl Shelf {
+    pub fn reset_art(&mut self) {
+        self.cache.clear();
+        self.sizes.clear();
+        self.waiting.clear();
+    }
     #[cfg(feature = "view-tests")]
     pub fn art_ready(&self) -> bool {
         self.waiting.is_empty()
@@ -25,14 +31,22 @@ impl Shelf {
 fn home_count(u: &Studio) -> usize {
     2 * u.get_columns().max(3) as usize
 }
+fn featured(u: &Studio, a: &App) -> Vec<usize> {
+    u.get_picks()
+        .iter()
+        .take(u.get_home_cols() as usize)
+        .filter_map(|i| a.shelf.source.get(i as usize)?.first().copied())
+        .collect()
+}
 pub fn resize_home(u: &Studio, a: &mut App) {
-    let ids = a
+    let mut ids: Vec<_> = a
         .shelf
         .source
         .iter()
         .take(home_count(u))
         .filter_map(|v| v.first().copied())
         .collect();
+    ids.extend(featured(u, a));
     load_art(u, a, ids);
 }
 fn artist(t: &media::Track) -> &str {
@@ -91,47 +105,100 @@ fn publish(u: &Studio, a: &mut App, id: usize, pic: slint::Image) {
         crate::glass::tint(u);
     }
     crate::listen::request(u);
-    if a.shelf.cache.len() > 80 {
+    if a.shelf.cache.len() >= 64 {
         a.shelf.cache.retain(|k, _| {
             a.shelf.source.iter().any(|v| v.first() == Some(k)) || Some(*k) == a.d.current()
         })
     }
+    a.shelf
+        .sizes
+        .retain(|k, _| a.shelf.cache.contains_key(k) || a.shelf.waiting.contains(k));
     a.shelf.cache.insert(id, pic);
     a.shelf.waiting.remove(&id);
 }
+// Skia has no RGB888 texture format. Give Slint and Skia the same owned
+// RGBA pixels, rather than retaining the RGB source plus one copy per view.
+pub fn cover_pixels(path: &str, limit: u32) -> Option<SharedPixelBuffer<slint::Rgba8Pixel>> {
+    let art = media::cover_at(path, limit)?;
+    let size = art.width().min(art.height());
+    if size == 0 {
+        return None;
+    }
+    let x = (art.width() - size) / 2;
+    let y = (art.height() - size) / 2;
+    let mut pixels = SharedPixelBuffer::new(size, size);
+    for (dst, row) in pixels
+        .make_mut_slice()
+        .chunks_exact_mut(size as usize)
+        .zip(art.rows().skip(y as usize))
+    {
+        for (out, p) in dst.iter_mut().zip(row.skip(x as usize)) {
+            let [r, g, b] = p.0;
+            *out = slint::Rgba8Pixel::new(r, g, b, 255);
+        }
+    }
+    Some(pixels)
+}
 fn load_art(u: &Studio, a: &mut App, ids: Vec<usize>) {
+    let full = (304. * u.window().scale_factor()).round().clamp(304., 480.) as u32;
+    let small = (64. * u.window().scale_factor()).ceil().clamp(80., 256.) as u32;
+    // Sample at or above physical display size, including the hover zoom.
+    // Quantize to avoid decoding on every single pixel of a window resize.
+    let home = u.get_browser() == 12;
+    let picks = if home { featured(u, a) } else { Vec::new() };
+    let bucket = |logical: f32| {
+        ((logical * u.window().scale_factor()).ceil() as u32)
+            .div_ceil(32)
+            .saturating_mul(32)
+            .clamp(96, full)
+    };
+    let card = bucket(u.get_home_target_tile() * 1.18 * 1.035);
+    let recent = bucket(u.get_target_tile());
+    let table = matches!(u.get_browser(), 1 | 11);
+    let hero = if u.get_browser() == 11 {
+        a.d.view.first().copied()
+    } else {
+        None
+    };
     let jobs = ids
         .into_iter()
-        .filter(|id| !a.shelf.cache.contains_key(id) && a.shelf.waiting.insert(*id))
-        .filter_map(|id| Some((id, a.d.tracks.get(id)?.path.clone())))
+        .filter_map(|id| {
+            let path = &a.d.tracks.get(id)?.path;
+            let limit = if home {
+                if picks.contains(&id) { card } else { recent }
+            } else if table && Some(id) != hero && Some(id) != a.d.current() {
+                small
+            } else {
+                full
+            };
+            if a.shelf.sizes.get(&id).is_some_and(|&old| old >= limit) {
+                return None;
+            }
+            a.shelf.sizes.insert(id, limit);
+            a.shelf.waiting.insert(id);
+            Some((id, path.clone(), limit))
+        })
         .collect::<Vec<_>>();
     if jobs.is_empty() {
         return;
     }
     let weak = u.as_weak();
-    let limit = (304. * u.window().scale_factor()).round().clamp(304., 480.) as u32;
     std::thread::spawn(move || {
-        for (id, path) in jobs {
-            let pix = media::cover_at(&path, limit).map(|p| {
-                let size = p.width().min(p.height());
-                let square = image::imageops::crop_imm(
-                    &p,
-                    (p.width() - size) / 2,
-                    (p.height() - size) / 2,
-                    size,
-                    size,
-                );
-                let rgb = square.to_image();
-                SharedPixelBuffer::<slint::Rgb8Pixel>::clone_from_slice(rgb.as_raw(), size, size)
-            });
+        for (id, path, limit) in jobs {
+            let pix = cover_pixels(&path, limit);
             if weak
                 .upgrade_in_event_loop(move |u| {
                     APP.with_borrow_mut(|a| {
+                        if a.d.tracks.get(id).is_none_or(|t| t.path != path)
+                            || a.shelf.sizes.get(&id) != Some(&limit)
+                        {
+                            return;
+                        }
                         publish(
                             &u,
                             a,
                             id,
-                            pix.map(slint::Image::from_rgb8).unwrap_or_default(),
+                            pix.map(slint::Image::from_rgba8).unwrap_or_default(),
                         )
                     })
                 })
@@ -325,7 +392,12 @@ pub fn rebuild(u: &Studio, a: &mut App) {
                     std::cmp::Reverse(i),
                 )
             });
-            pending.extend(picks.iter().take(6).map(|i| groups[*i][0]));
+            pending.extend(
+                picks
+                    .iter()
+                    .take(u.get_home_cols() as usize)
+                    .map(|i| groups[*i][0]),
+            );
             u.set_picks(ModelRc::new(VecModel::from(
                 picks
                     .into_iter()
@@ -509,7 +581,11 @@ pub fn click(u: &Studio, a: &mut App, k: &str, n: i32) -> media::Result<()> {
             }
         }
         "all" | "random" => {
-            d.s.mode = if k == "all" { 0 } else { 2 };
+            if k == "random" {
+                d.s.mode = 2;
+            } else if d.s.mode == 2 {
+                d.s.mode = 3;
+            }
             if !d.view.is_empty() {
                 if matches!(u.get_page(), 0 | 9 | 10 | 12) {
                     let items = groups(d, u.get_page()).into_iter().flatten().collect();
@@ -533,13 +609,6 @@ pub fn click(u: &Studio, a: &mut App, k: &str, n: i32) -> media::Result<()> {
                     })?
                 }
             }
-        }
-        "shuffle" | "repeat" => {
-            let mode = if k == "shuffle" { 2 } else { 1 };
-            d.s.mode = if d.s.mode == mode { 0 } else { mode };
-            d.bag.clear();
-            d.back.clear();
-            d.save()
         }
         "mute" => {
             if d.s.volume > 0. {

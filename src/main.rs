@@ -7,6 +7,7 @@ mod glass;
 mod hooks;
 mod library_ui;
 mod listen;
+mod lyric_batch;
 mod preferences;
 mod source_ui;
 mod ui;
@@ -24,6 +25,7 @@ struct App {
     d: Deck,
     shelf: library_ui::Shelf,
     files: source_ui::Files,
+    playlist_paths: Vec<String>,
     scanning: bool,
     rescan_pending: bool,
     pending: Option<Playback>,
@@ -33,7 +35,7 @@ struct App {
     previous: slint::LogicalSize,
     return_zoomed: bool,
 }
-thread_local! {static APP:RefCell<App>=RefCell::new(App{d:Deck::new(),shelf:Default::default(),files:Default::default(),pending:None,scanning:false,rescan_pending:false,watch:None,mini_from:12,settings_from:12,return_zoomed:false,previous:slint::LogicalSize::new(1180.,758.)});}
+thread_local! {static APP:RefCell<App>=RefCell::new(App{d:Deck::new(),shelf:Default::default(),files:Default::default(),playlist_paths:Vec::new(),pending:None,scanning:false,rescan_pending:false,watch:None,mini_from:12,settings_from:12,return_zoomed:false,previous:slint::LogicalSize::new(1180.,758.)});}
 fn progress(u: &Studio, d: &Deck) {
     let end = d
         .current()
@@ -97,7 +99,7 @@ fn sync(u: &Studio, a: &mut App) {
     u.set_device(d.s.device.as_str().into());
     u.set_speed(format!("{:.2} ×", d.speed()).into());
     u.set_delay(format!("{} ms", d.s.lyric_offset).into());
-    u.set_mode(["列表循环", "单曲循环", "随机播放"][d.s.mode].into());
+    u.set_mode(["列表循环", "单曲循环", "随机播放", "顺序播放"][d.s.mode.min(3)].into());
     u.set_volume(d.s.volume);
     let view = d.preview().map(|i| &d.tracks[i]);
     let actual = d.current().or(d.preview()).map(|i| &d.tracks[i]);
@@ -108,7 +110,7 @@ fn sync(u: &Studio, a: &mut App) {
             .into(),
     );
     u.set_actual_sub(actual.map(label).unwrap_or_default().into());
-    u.set_current(view.map(|t| t.title.as_str()).unwrap_or("SIDE B").into());
+    u.set_current(view.map(|t| t.title.as_str()).unwrap_or("Side B").into());
     u.set_artist(view.map(label).unwrap_or_default().into());
     u.set_favorite(
         d.s.lists
@@ -194,7 +196,11 @@ fn rescan(u: &Studio, a: &mut App) {
                     rescan(&u, a);
                     return;
                 }
+                if a.d.tracks != data {
+                    a.shelf.reset_art();
+                }
                 a.d.install(data);
+                lyric_batch::schedule(&u, a, false);
                 a.files.prune(&a.d);
                 hooks::notify(&u, &a.d, Some("library.changed"));
                 if let Some(p) = a.pending.take()
@@ -345,6 +351,16 @@ fn dispatch(u: &Studio, k: &str, n: i32) {
         }
         match k {
             "group-actions" | "track-actions" => commands::show(u, a, k == "track-actions", n),
+            "save-now" | "save-tile" | "save-queue" | "save-slot" => {
+                let ids = match k {
+                    "save-now" => a.d.current().or(a.d.preview()).into_iter().collect(),
+                    "save-tile" => a.shelf.source.get(n as usize).cloned().unwrap_or_default(),
+                    "save-queue" => a.d.s.queue.clone(),
+                    _ => a.d.s.queue.get(n as usize).copied().into_iter().collect(),
+                };
+                commands::choose(u, a, "save", ids);
+                return;
+            }
             "submit-list" => commands::submit(u, a),
             "panel" => {
                 if !u.get_panel() {
@@ -454,6 +470,14 @@ fn dispatch(u: &Studio, k: &str, n: i32) {
                         }
                     });
                 } else if prev == 4 {
+                    // Release the native mini-window limit before restoring the saved size.
+                    use slint::winit_030::WinitWindowAccessor;
+                    u.window().with_winit_window(|w| {
+                        w.set_resizable(true);
+                        w.set_max_inner_size(
+                            None::<slint::winit_030::winit::dpi::LogicalSize<f64>>,
+                        );
+                    });
                     u.window().set_size(a.previous);
                     if a.return_zoomed {
                         // First restore the regular bounds, or unmaximizing
@@ -477,6 +501,29 @@ fn dispatch(u: &Studio, k: &str, n: i32) {
                 };
                 *flag = !*flag;
                 a.d.save();
+            }
+            "sync-lyrics" => {
+                lyric_batch::toggle(u, a);
+                return;
+            }
+            "open-lyric-cache" => {
+                let rows =
+                    a.d.tracks
+                        .iter()
+                        .filter_map(side_b::lyrics::cache_metadata)
+                        .collect();
+                let weak = u.as_weak();
+                std::thread::spawn(move || {
+                    if let Err(err) = side_b::lyrics::open_cache(rows) {
+                        let message = format!("无法打开歌词缓存 · {err}");
+                        let _ = weak.upgrade_in_event_loop(move |u| {
+                            APP.with_borrow_mut(|a| {
+                                a.d.error = message;
+                                sync(&u, a);
+                            })
+                        });
+                    }
+                });
             }
             "folder" => source_ui::choose_folders(u),
             "lyric-dir" => folder(u, k.into(), None),
@@ -507,7 +554,7 @@ fn dispatch(u: &Studio, k: &str, n: i32) {
                 return;
             }
             "set-mode" => {
-                a.d.s.mode = n.clamp(0, 2) as usize;
+                a.d.s.mode = n.clamp(0, 3) as usize;
                 a.d.bag.clear();
                 a.d.back.clear();
                 a.d.save()
@@ -553,7 +600,7 @@ fn tray(u: &Studio) -> Option<tray_icon::TrayIcon> {
     use tray_icon::{menu::*, *};
     let menu = Menu::new();
     for (k, v) in [
-        ("open", "打开 SIDE B"),
+        ("open", "打开 Side B"),
         ("toggle", "播放 / 暂停"),
         ("prev", "上一首"),
         ("next", "下一首"),
@@ -581,7 +628,7 @@ fn tray(u: &Studio) -> Option<tray_icon::TrayIcon> {
     }
     let icon = tray_icon::Icon::from_rgba(pixels, 32, 32).ok()?;
     let tr = TrayIconBuilder::new()
-        .with_tooltip("SIDE B")
+        .with_tooltip("Side B")
         .with_menu(Box::new(menu))
         .with_icon(icon)
         .build()
@@ -1024,8 +1071,43 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
     source_ui::connect(&u);
     u.set_fps_limit(cadence::MAX_FPS as i32);
+    let mini = u.as_weak();
+    u.on_mini_clock(move || {
+        if let Some(u) = mini.upgrade()
+            && u.get_page() == 4
+            && u.window().is_visible()
+        {
+            APP.with_borrow(|a| listen::mini_clock(&u, &a.d));
+        }
+    });
     listen::connect(&u, validating);
     u.show()?;
+    #[cfg(windows)]
+    // Release allocator slack after first-load decoding and shader compilation.
+    // Request reclamation of *free* heap pages only, never evict live pages.
+    Timer::single_shot(Duration::from_secs(4), || {
+        std::thread::spawn(|| {
+            #[link(name = "kernel32")]
+            unsafe extern "system" {
+                fn HeapSetInformation(
+                    heap: *mut std::ffi::c_void,
+                    class: i32,
+                    info: *mut u32,
+                    len: usize,
+                ) -> i32;
+            }
+            let mut options = [1_u32, 0];
+            // HEAP_OPTIMIZE_RESOURCES_INFORMATION v1, flags=0, all process heaps.
+            unsafe {
+                HeapSetInformation(
+                    std::ptr::null_mut(),
+                    3,
+                    options.as_mut_ptr(),
+                    std::mem::size_of_val(&options),
+                );
+            }
+        });
+    });
     u.set_flat_bar(!i_slint_renderer_skia::liquid::available());
     #[cfg(feature = "view-tests")]
     if validating {

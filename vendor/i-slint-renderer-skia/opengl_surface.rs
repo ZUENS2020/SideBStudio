@@ -130,6 +130,13 @@ impl super::Surface for OpenGLSurface {
             )?;
         }
 
+        // Reserve room for active layers while bounding reusable offscreen
+        // surfaces after navigation and resizing. Sizes are physical pixels.
+        let pixels = size.width as usize * size.height as usize;
+        let budget = (pixels * 16 + 16 * 1024 * 1024).clamp(32 * 1024 * 1024, 160 * 1024 * 1024);
+        if gr_context.resource_cache_limit() != budget {
+            gr_context.set_resource_cache_limit(budget);
+        }
         let skia_canvas = surface.canvas();
 
         skia_canvas.save();

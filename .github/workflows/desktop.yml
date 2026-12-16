@@ -51,6 +51,7 @@ jobs:
         run: |
           python -m pip install psutil
           python tools/test_meter.py
+          node tools/test_lrclib.cjs
           cargo check --bin side-b --features view-tests --release --locked
       - name: Windows player, scripts and effects
         if: runner.os == 'Windows'
@@ -60,7 +61,7 @@ jobs:
         if: runner.os != 'Windows'
         run: cargo test --workspace --release --locked
       - name: Linux window integration
-        if: runner.os == 'Linux' && !startsWith(github.event.head_commit.message || '', 'Release v0.6.3 - fix custom minimize button')
+        if: runner.os == 'Linux'
         run: |
           cargo build --workspace --locked --release --bins --features view-tests
           pulseaudio --start --exit-idle-time=-1
@@ -85,12 +86,10 @@ jobs:
             dist/*/*.tar.gz
             dist/*/SHA256SUMS.txt
 
-  publish-minimize-hotfix:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.head_commit.message == 'Release v0.6.3 - fix custom minimize button'
+  release-artifacts:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: player
     runs-on: ubuntu-22.04
-    permissions:
-      contents: write
     steps:
       - uses: actions/checkout@v4
         with:
@@ -117,10 +116,8 @@ jobs:
           git archive --format=zip --prefix=SideB/ --output=release/SideB-Source.zip HEAD
           (cd release && sha256sum SideB-* > SHA256SUMS.txt)
           python tools/verify_release.py release
-      - name: Publish v0.6.3
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release create v0.6.3 release/* --target "$GITHUB_SHA" \
-            --title "Side B 0.6.3 · 最小化按钮修复" \
-            --notes "自绘标题栏的黄色按钮现在直接请求系统最小化，不改变播放状态。四个平台由 CI 构建并校验发布包；本次未做桌面手动验证。下载对应平台的安装包或压缩包，用 SHA256SUMS.txt 核对。"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SideB-release
+          path: release/*
+          if-no-files-found: error

@@ -79,7 +79,37 @@ pub(super) fn show(u: &Studio, a: &mut App, track: bool, index: i32) {
     u.set_drawer(true);
 }
 
-pub(super) fn editor(u: &Studio, a: &App, op: &str) {
+pub(super) fn editor(u: &Studio, a: &mut App, op: &str) {
+    let ids = match op {
+        "marked" => {
+            a.d.view
+                .iter()
+                .copied()
+                .filter(|i| a.files.marked.contains(i))
+                .collect()
+        }
+        "save" => a.d.preview().into_iter().collect(),
+        "batch" => a.d.view.clone(),
+        _ => Vec::new(),
+    };
+    choose(u, a, op, ids);
+}
+
+pub(super) fn choose(u: &Studio, a: &mut App, op: &str, ids: Vec<usize>) {
+    // The view, queue and index order can all change while the picker is open.
+    a.playlist_paths = ids
+        .iter()
+        .filter_map(|&i| a.d.tracks.get(i).map(|t| t.path.clone()))
+        .collect();
+    let label = if ids.len() == 1 {
+        a.d.tracks
+            .get(ids[0])
+            .map(|t| t.title.clone())
+            .unwrap_or_default()
+    } else {
+        format!("已选择 {} 首歌曲", ids.len())
+    };
+    u.set_playlist_source(label.into());
     u.set_drawer(false);
     u.set_editor(op.into());
     u.set_form_error("".into());
@@ -145,20 +175,20 @@ fn apply(a: &mut App, op: &str, name: &str) -> Result<(), String> {
             d.select(name);
             a.files.clear_selection();
         }
-        "save" => {
-            if d.preview().is_none() {
-                return Err("请先选择歌曲".into());
-            }
-            d.edit(name, false)
-        }
-        "marked" => {
-            let mut selected = d
-                .view
+        "save" | "marked" | "batch" => {
+            let index: std::collections::HashMap<_, _> = d
+                .tracks
                 .iter()
-                .filter(|v| a.files.marked.contains(v))
-                .copied()
-                .peekable();
-            if selected.peek().is_none() {
+                .enumerate()
+                .map(|(i, t)| (t.path.as_str(), i))
+                .collect();
+            let ids = a
+                .playlist_paths
+                .iter()
+                .map(|p| index.get(p.as_str()).copied())
+                .collect::<Option<Vec<_>>>()
+                .ok_or("曲库已更改，请重新选择歌曲")?;
+            if ids.is_empty() {
                 return Err("请先选择歌曲".into());
             }
             let list = d.s.lists.entry(name.into()).or_default();
@@ -166,10 +196,20 @@ fn apply(a: &mut App, op: &str, name: &str) -> Result<(), String> {
                 .iter()
                 .copied()
                 .collect::<std::collections::HashSet<_>>();
-            list.extend(selected.filter(|id| seen.insert(*id)));
-            a.files.clear_selection();
+            let before = list.len();
+            list.extend(ids.into_iter().filter(|i| seen.insert(*i)));
+            let added = list.len() - before;
+            a.playlist_paths.clear();
+            if op == "marked" {
+                a.files.clear_selection();
+            }
+            d.error = if added == 0 {
+                format!("歌曲已在「{name}」中")
+            } else {
+                format!("已添加 {added} 首歌曲到「{name}」")
+            };
         }
-        "rename" | "batch" | "smart" => d.arrange(op, name).map_err(|e| e.to_string())?,
+        "rename" | "smart" => d.arrange(op, name).map_err(|e| e.to_string())?,
         _ => return Err("请重新选择操作".into()),
     }
     d.s.playlists_collapsed = false;

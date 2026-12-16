@@ -48,10 +48,11 @@ fn playback(u: &Studio) {
     assert_ne!(u.get_speed(), before);
     click(u, r - 95., 199.);
     assert_eq!(u.get_speed(), before);
-    click(u, r - 60., 144.);
-    assert_eq!(u.get_mode(), "随机播放");
-    click(u, r - 249., 144.);
-    assert_eq!(u.get_mode(), "列表循环");
+    dispatch(u, "set-mode", 0);
+    for expected in ["单曲循环", "随机播放", "顺序播放", "列表循环"] {
+        click(u, r - 60., 144.);
+        assert_eq!(u.get_mode(), expected);
+    }
     click(u, 82., 272.);
     assert_eq!(u.get_page(), 3);
     after(u, 370, equalizer);

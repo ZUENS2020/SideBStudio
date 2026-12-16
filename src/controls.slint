@@ -32,6 +32,9 @@ export component Icon inherits Image {
  name=="vol" ? @image-url("icons/vol.svg") :
  name=="mute" ? @image-url("icons/mute.svg") :
  name=="shuffle" ? @image-url("icons/shuffle.svg") :
+ name=="repeat-one" ? @image-url("icons/repeat-one.svg") :
+ name=="pin" ? @image-url("icons/pin.svg") :
+ name=="ordered" ? @image-url("icons/ordered.svg") :
  name=="repeat" ? @image-url("icons/repeat.svg") :
  name=="back" ? @image-url("icons/back.svg") :
  name=="close" ? @image-url("icons/close.svg") :
@@ -48,6 +51,7 @@ export component Icon inherits Image {
 export component Btn inherits Rectangle {
  in property<string> text;
  in property<string> icon;
+ in property<bool> bare;
  in property<bool> red;
  in property<bool> adaptive;
  in property<bool> light-ink;
@@ -66,7 +70,7 @@ export component Btn inherits Rectangle {
  border-radius:self.height/2;
  property<float> magnification:hit.pressed ? 0.93 : hit.has-hover ? 1.065 : 1.0;
  animate magnification {duration:hit.pressed ? 75ms : 148ms;easing:cubic-bezier(0.2,0.7,0.28,1);}
- background:root.red ? (hit.pressed ? #c91b3d : hit.has-hover ? #e52947 : #f13151) : root.chosen ? #e9e9ee : hit.pressed ? (root.white ? #ffffff34 : #20203320) : hit.has-hover ? (root.white ? #ffffff21 : #1e203312) : root.plain || root.text=="" ? transparent : #efeff2;
+ background:root.bare ? transparent : root.red ? (hit.pressed ? #c91b3d : hit.has-hover ? #e52947 : #f13151) : root.chosen ? #e9e9ee : hit.pressed ? (root.white ? #ffffff34 : #20203320) : hit.has-hover ? (root.white ? #ffffff21 : #1e203312) : root.plain || root.text=="" ? transparent : #efeff2;
  animate background{duration:115ms;easing:ease-out;}
  if icon!="":Icon{
   x:root.text=="" ? (parent.width - self.width)/2 : 12px;

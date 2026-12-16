@@ -129,7 +129,64 @@ def archive(path, payload):
     print("Verified", path.name, len(payload), "files", flush=True)
 
 
-def setup(dist, files):
+BASIC = ("javascript", "lyrics", "cloudmusic", "translation", "lrclib",
+         "local-karaoke", "lines-json", "ncm", "converter", "find-artist")
+
+
+def windows_crt():
+    """Only use desktop x64 Microsoft redistributables from the build tools."""
+    if os.environ.get("VCToolsRedistDir"):
+        roots = [Path(os.environ["VCToolsRedistDir"])]
+    else:
+        vswhere = Path(os.environ["ProgramFiles(x86)"]) / "Microsoft Visual Studio/Installer/vswhere.exe"
+        vs = subprocess.check_output(
+            [vswhere, "-latest", "-products", "*", "-requires",
+             "Microsoft.VisualStudio.Component.VC.Tools.x86.x64",
+             "-property", "installationPath", "-utf8"], encoding="utf8").strip()
+        roots = sorted((Path(vs) / "VC/Redist/MSVC").glob("14.*"), reverse=True)
+    for folder in roots:
+        for crt in folder.glob("x64/Microsoft.VC*.CRT"):
+            names = ["vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll"]
+            if all((crt / n).is_file() for n in names):
+                subprocess.run([shutil.which("pwsh") or "powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
+                    "$ErrorActionPreference='Stop';foreach ($n in 'vcruntime140.dll','vcruntime140_1.dll','msvcp140.dll'){"
+                    "$s=Get-AuthenticodeSignature -LiteralPath (Join-Path $env:SIDEB_CRT $n);"
+                    "if($s.Status -ne 'Valid' -or $s.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation,'){throw $n}}"],
+                    env=dict(os.environ, SIDEB_CRT=str(crt)), check=True)
+                return {n: crt / n for n in names}
+    raise FileNotFoundError("Microsoft VC x64 Desktop CRT redistributable not found")
+
+
+def setup(dist, files, addons):
+    with tempfile.TemporaryDirectory(dir=OUT) as td:
+        crt = windows_crt()
+        payload = {**files, **crt}
+        pins = set(json.loads(files["sideb.catalog.json"].read_bytes()))
+        for name in BASIC:
+            sbp = addons["Plugins/" + name + ".sbp"]
+            payload["Plugins/" + sbp.name] = sbp
+            prefix = f"Data/Plugins/{name}/"
+            with zipfile.ZipFile(sbp) as z:
+                raw = z.read("plugin.json")
+                manifest = json.loads(raw)
+                assert manifest["id"] == name
+                assert set(z.namelist()) == {"plugin.json", *manifest["files"]}
+                for filename in z.namelist():
+                    assert filename in ("main.js", "worker.exe", "plugin.json")
+                    part = Path(td) / name / filename
+                    part.parent.mkdir(exist_ok=True)
+                    part.write_bytes(z.read(filename))
+                    if filename != "plugin.json":
+                        assert hashlib.sha256(part.read_bytes()).hexdigest() == manifest["files"][filename]
+                    if filename == "worker.exe":
+                        assert hashlib.sha256(raw).hexdigest() in pins
+                        for lib in ("vcruntime140.dll", "vcruntime140_1.dll"):
+                            payload[prefix + lib] = crt[lib]
+                    payload[prefix + filename] = part
+        compile_setup(dist, payload)
+
+
+def compile_setup(dist, files):
     entries = [
         f'({json.dumps(rel)},include_bytes!(r"{src.absolute()}") as &[u8])'
         for rel, src in files.items()
@@ -144,6 +201,8 @@ def setup(dist, files):
             "--edition=2024",
             "-C",
             "strip=symbols",
+            "-C",
+            "target-feature=+crt-static",
             "-O",
             "tools/setup.rs",
             "-o",
@@ -155,10 +214,16 @@ def setup(dist, files):
     with tempfile.TemporaryDirectory(dir=OUT) as tmp:
         install = Path(tmp) / "安装测试"
         subprocess.run([setup, install], check=True)
-        assert {p.name for p in install.iterdir()} == set(files)
+        assert {p.relative_to(install).as_posix() for p in install.rglob("*")
+                if p.is_file()} == set(files) | {"Data/instance.lock"}
+        marker = install / "Data/Plugins/lrclib/disabled"
+        marker.touch()
+        db = install / "Data/library.sqlite"
+        db.write_bytes(b"preserve")
         for rel, src in files.items():
             assert (install / rel).read_bytes() == src.read_bytes()
         subprocess.run([setup, install], check=True)
+        assert marker.exists() and db.read_bytes() == b"preserve"
         assert (install / "SideB.exe.previous").read_bytes() == files[
             "SideB.exe"
         ].read_bytes()
@@ -241,10 +306,13 @@ def main():
             "README.md": guide,
             "NOTICE.txt": notices(),
         }
+        if os_name == "windows":
+            from angle import runtime
+            files.update(runtime(OUT, tmp))
         assert all(p.is_file() for p in files.values())
         addon_files = {"Plugins/" + p.name: p for p in addons}
         if os_name == "windows":
-            setup(dist, files)
+            setup(dist, files, addon_files)
             (tmp / "portable.flag").touch()
             files["portable.flag"] = tmp / "portable.flag"
         if os_name == "macos":

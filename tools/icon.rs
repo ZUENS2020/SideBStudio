@@ -34,12 +34,15 @@ pub fn embed(svg: &str) {
     icon.append(&mut body);
     let file = out.join("SideB.ico");
     fs::write(&file, icon).unwrap();
+    let manifest = out.join("SideB.manifest");
+    fs::write(&manifest, include_str!("SideB.manifest")).unwrap();
     let rc = out.join("SideB.rc");
     fs::write(
         &rc,
         format!(
-            "1 ICON \"{}\"\r\n",
-            file.display().to_string().replace('\\', "/")
+            "1 ICON \"{}\"\r\n1 24 \"{}\"\r\n",
+            file.display().to_string().replace('\\', "/"),
+            manifest.display().to_string().replace('\\', "/")
         ),
     )
     .unwrap();

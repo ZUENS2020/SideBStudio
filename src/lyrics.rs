@@ -4,7 +4,7 @@ use crate::plugins;
 mod online;
 use lyric_api::Bundle;
 pub use lyric_api::{Cue, Sheet, Word};
-pub use online::invalidate;
+pub use online::{invalidate, metadata as cache_metadata, open_cache};
 use std::{path::Path, time::Duration};
 
 const MAX: usize = 16 * 1024 * 1024;
@@ -108,11 +108,25 @@ pub fn load(path: &str, manual: Option<&String>) -> Sheet {
     };
     resolve(&t, manual, "", None).0
 }
+pub use online::{batch_ready, batch_wait, current_batch, pending, restart_batch};
 pub fn resolve(
     track: &crate::media::Track,
     manual: Option<&String>,
     directory: &str,
     online: Option<u64>,
+) -> (Sheet, String) {
+    lookup_sheet(track, manual, directory, online, false)
+}
+pub fn prefetch(track: &crate::media::Track, directory: &str, epoch: u64) -> bool {
+    let (sheet, _) = lookup_sheet(track, None, directory, Some(epoch), true);
+    !sheet.plain && !sheet.cues.is_empty()
+}
+fn lookup_sheet(
+    track: &crate::media::Track,
+    manual: Option<&String>,
+    directory: &str,
+    online: Option<u64>,
+    batch: bool,
 ) -> (Sheet, String) {
     let path = &track.path;
     let lookup = lyric_api::Lookup {
@@ -150,7 +164,7 @@ pub fn resolve(
     if !forced
         && best.as_ref().is_none_or(|b| b.sheet.plain)
         && let Some(token) = online
-        && let Some((bundle, name)) = online::get(track, token, &mut notice)
+        && let Some((bundle, name)) = online::get(track, token, &mut notice, batch)
     {
         best = Some(bundle);
         owner = name;
@@ -158,6 +172,9 @@ pub fn resolve(
     let Some(mut bundle) = best else {
         return (Default::default(), notice);
     };
+    if batch {
+        return (bundle.sheet, owner);
+    }
     let timing = if bundle.sheet.plain {
         "纯文本"
     } else if bundle.sheet.cues.iter().any(|c| !c.words.is_empty()) {
