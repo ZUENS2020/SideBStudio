@@ -90,4 +90,18 @@ pub fn embed(svg: &str) {
             .unwrap();
     }
     fs::write(out.join("SideB.icon-source.svg"), source).unwrap();
+    // Cargo's intermediate layout is private and can differ between toolchains.
+    // Export just the installer resources to the directory chosen by CI.
+    println!("cargo:rerun-if-env-changed=SIDEB_PACKAGE_RESOURCES");
+    if let Some(dest) = env::var_os("SIDEB_PACKAGE_RESOURCES") {
+        let dest = PathBuf::from(dest);
+        fs::create_dir_all(&dest).unwrap();
+        #[cfg(target_os = "macos")]
+        let resource = "SideB.icns";
+        #[cfg(windows)]
+        let resource = "SideB.lib";
+        for file in [resource, "SideB.icon-source.svg"] {
+            fs::copy(out.join(file), dest.join(file)).unwrap();
+        }
+    }
 }

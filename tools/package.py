@@ -159,7 +159,13 @@ def windows_crt():
 
 def app_resource(release, filename):
     source = (HERE / "src/icons/app.svg").read_bytes()
-    markers = release.glob("build/side-b-*/out/SideB.icon-source.svg")
+    exported = os.environ.get("SIDEB_PACKAGE_RESOURCES")
+    if exported:
+        directory = Path(exported)
+        if (directory / "SideB.icon-source.svg").read_bytes() != source:
+            raise ValueError("Application icon changed after compilation")
+        return directory / filename
+    markers = release.rglob("SideB.icon-source.svg")
     for marker in sorted(markers, key=lambda f: f.stat().st_mtime, reverse=True):
         resource = marker.with_name(filename)
         if resource.is_file() and marker.read_bytes() == source:

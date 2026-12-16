@@ -24,6 +24,8 @@ jobs:
       matrix:
         host: ${{ fromJSON(inputs.host && inputs.host != 'all' && format('["{0}"]', inputs.host) || '["windows-2022","ubuntu-22.04","macos-15","macos-15-intel"]') }}
     runs-on: ${{ matrix.host }}
+    env:
+      SIDEB_PACKAGE_RESOURCES: ${{ github.workspace }}/target/sideb-resources
     timeout-minutes: 100
     steps:
       - uses: actions/checkout@v4
