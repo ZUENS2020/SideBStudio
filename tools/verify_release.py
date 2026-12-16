@@ -80,6 +80,7 @@ def core(archive):
             require_shipping_player(data)
     if "-macOS-" in archive.name:
         assert "SideB/Side B.app/Contents/MacOS/SideB" in files
+        assert files["SideB/Side B.app/Contents/Resources/SideB.icns"].startswith(b"icns")
         return set(
             json.loads(files["SideB/Side B.app/Contents/Resources/sideb.catalog.json"])
         )
@@ -87,7 +88,7 @@ def core(archive):
     expected.update(
         {"SideB/SideB.exe", "SideB/portable.flag"}
         if "-Windows-" in archive.name
-        else {"SideB/SideB"}
+        else {"SideB/SideB", "SideB/SideB.svg"}
     )
     if "-Windows-" in archive.name:
         expected.update({"SideB/libEGL.dll", "SideB/libGLESv2.dll", "SideB/LICENSES.chromium.html", "SideB/LICENSE.electron.txt"})

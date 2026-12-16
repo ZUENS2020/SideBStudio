@@ -157,7 +157,17 @@ def windows_crt():
     raise FileNotFoundError("Microsoft VC x64 Desktop CRT redistributable not found")
 
 
-def setup(dist, files, addons):
+def app_resource(release, filename):
+    source = (HERE / "src/icons/app.svg").read_bytes()
+    markers = release.glob("build/side-b-*/out/SideB.icon-source.svg")
+    for marker in sorted(markers, key=lambda f: f.stat().st_mtime, reverse=True):
+        resource = marker.with_name(filename)
+        if resource.is_file() and marker.read_bytes() == source:
+            return resource
+    raise FileNotFoundError(f"Rebuild side-b to generate {filename}")
+
+
+def setup(dist, files, addons, release):
     with tempfile.TemporaryDirectory(dir=OUT) as td:
         crt = windows_crt()
         payload = {**files, **crt}
@@ -183,10 +193,12 @@ def setup(dist, files, addons):
                         for lib in ("vcruntime140.dll", "vcruntime140_1.dll"):
                             payload[prefix + lib] = crt[lib]
                     payload[prefix + filename] = part
-        compile_setup(dist, payload)
+        compile_setup(dist, payload, app_resource(release, "SideB.lib"))
 
 
-def compile_setup(dist, files):
+def compile_setup(dist, files, icon):
+    resource = OUT / "setup.res"
+    shutil.copyfile(icon, resource)
     entries = [
         f'({json.dumps(rel)},include_bytes!(r"{src.absolute()}") as &[u8])'
         for rel, src in files.items()
@@ -204,6 +216,7 @@ def compile_setup(dist, files):
             "-C",
             "target-feature=+crt-static",
             "-O",
+            "-C", f"link-arg={resource}",
             "tools/setup.rs",
             "-o",
             str(OUT / setup.name),
@@ -309,10 +322,12 @@ def main():
         if os_name == "windows":
             from angle import runtime
             files.update(runtime(OUT, tmp))
+        elif os_name == "linux":
+            files["SideB.svg"] = HERE / "src/icons/app.svg"
         assert all(p.is_file() for p in files.values())
         addon_files = {"Plugins/" + p.name: p for p in addons}
         if os_name == "windows":
-            setup(dist, files, addon_files)
+            setup(dist, files, addon_files, release)
             (tmp / "portable.flag").touch()
             files["portable.flag"] = tmp / "portable.flag"
         if os_name == "macos":
@@ -322,9 +337,11 @@ def main():
             shutil.copy2(exe, mac / name)
             resources = app / "Contents/Resources"
             resources.mkdir()
+            shutil.copy2(app_resource(args.bin.resolve(), "SideB.icns"), resources / "SideB.icns")
             shutil.copy2(files["sideb.catalog.json"], resources / "sideb.catalog.json")
             meta = {
                 "CFBundleExecutable": name,
+                "CFBundleIconFile": "SideB.icns",
                 "CFBundleIdentifier": "local.sideb.player",
                 "CFBundleName": "Side B",
                 "CFBundlePackageType": "APPL",

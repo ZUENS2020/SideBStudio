@@ -608,25 +608,8 @@ fn tray(u: &Studio) -> Option<tray_icon::TrayIcon> {
     ] {
         menu.append(&MenuItem::with_id(k, v, true, None)).ok()?;
     }
-    let mut pixels = vec![];
-    for y in 0..32 {
-        for x in 0..32 {
-            pixels.extend_from_slice(
-                if (7..12).contains(&x) && (5..27).contains(&y)
-                    || ((x - 15i32).pow(2) + (y - 11i32).pow(2) < 60
-                        || (x - 16i32).pow(2) + (y - 21i32).pow(2) < 55)
-                        && x >= 12
-                        && (!(14..19).contains(&x)
-                            || !(9..13).contains(&y) && !(19..23).contains(&y))
-                {
-                    &[255, 248, 214, 255]
-                } else {
-                    &[255, 68, 113, 255]
-                },
-            )
-        }
-    }
-    let icon = tray_icon::Icon::from_rgba(pixels, 32, 32).ok()?;
+    let pixels = include_bytes!(concat!(env!("OUT_DIR"), "/tray.rgba"));
+    let icon = tray_icon::Icon::from_rgba(pixels.to_vec(), 32, 32).ok()?;
     let tr = TrayIconBuilder::new()
         .with_tooltip("Side B")
         .with_menu(Box::new(menu))

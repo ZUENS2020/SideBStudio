@@ -93,6 +93,7 @@ required-features=["vst3-host"]
 
 [target.'cfg(windows)'.build-dependencies]
 embed-resource = "=3.0.12"
+[target.'cfg(any(windows, target_os = "macos"))'.build-dependencies]
 resvg = { version = "=0.49.0", default-features = false }
 
 [profile.release]

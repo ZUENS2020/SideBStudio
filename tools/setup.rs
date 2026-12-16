@@ -16,6 +16,35 @@ fn local(name: &str) -> io::Result<PathBuf> {
         .map(PathBuf::from)
         .ok_or_else(|| io::Error::other(name.to_owned()))
 }
+// Stage the link with the rest of the installation for rollback.
+fn shortcut(root: &std::path::Path) -> io::Result<Vec<u8>> {
+    use std::os::windows::process::CommandExt;
+    let script = r#"
+$ErrorActionPreference='Stop'
+$path=Join-Path ([IO.Path]::GetTempPath()) (([Guid]::NewGuid().ToString())+'.lnk')
+try {
+    $link=(New-Object -ComObject WScript.Shell).CreateShortcut($path)
+    $link.TargetPath=$env:SIDEB_SETUP_EXE
+    $link.WorkingDirectory=[IO.Path]::GetDirectoryName($link.TargetPath)
+    $link.IconLocation=$link.TargetPath+',0'
+    $link.Description='Side B'
+    $link.Save()
+    $bytes=[IO.File]::ReadAllBytes($path)
+    [Console]::OpenStandardOutput().Write($bytes,0,$bytes.Length)
+} finally {Remove-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue}
+"#;
+    let output =
+        Command::new(local("SystemRoot")?.join("System32/WindowsPowerShell/v1.0/powershell.exe"))
+            .args(["-NoProfile", "-NonInteractive", "-Command", script])
+            .env("SIDEB_SETUP_EXE", root.join("SideB.exe"))
+            .creation_flags(0x08000000)
+            .output()?;
+    if !output.status.success() || !output.stdout.starts_with(&[76, 0, 0, 0]) {
+        return Err(io::Error::other("无法创建 Side B 快捷方式"));
+    }
+    Ok(output.stdout)
+}
+
 fn install(test: Option<PathBuf>) -> io::Result<PathBuf> {
     let root = match &test {
         Some(dir) => dir.clone(),
@@ -54,12 +83,11 @@ fn install(test: Option<PathBuf>) -> io::Result<PathBuf> {
             }
         })
         .collect();
+    let link;
     if test.is_none() {
         let programs = local("APPDATA")?.join("Microsoft/Windows/Start Menu/Programs");
-        plan.push((
-            programs.join("Side B.cmd"),
-            b"@start \" \" \"%LOCALAPPDATA%\\Programs\\SideB\\SideB.exe\"\r\n",
-        ));
+        link = shortcut(&root)?;
+        plan.push((programs.join("Side B.lnk"), link.as_slice()));
     }
     // Keep user-owned files (library, translations, disabled markers and
     // grants) outside the replacement set. Grants are bound to manifest hashes.
@@ -123,6 +151,17 @@ fn install(test: Option<PathBuf>) -> io::Result<PathBuf> {
                 let _ = fs::rename(previous, path.with_added_extension("previous"));
             } else {
                 let _ = fs::remove_file(previous);
+            }
+        }
+    }
+    if test.is_none() {
+        let programs = local("APPDATA")?.join("Microsoft/Windows/Start Menu/Programs");
+        for name in ["Side B.cmd", "Side B Player.cmd"] {
+            let path = programs.join(name);
+            if fs::read(&path).is_ok_and(|s| {
+                s == b"@start \" \" \"%LOCALAPPDATA%\\Programs\\SideB\\SideB.exe\"\r\n"
+            }) {
+                let _ = fs::remove_file(path);
             }
         }
     }

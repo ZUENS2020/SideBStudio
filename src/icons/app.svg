@@ -1,5 +1,25 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
-<defs><linearGradient id="h" x2="0" y2="1"><stop stop-color="#ff6576"/><stop offset=".52" stop-color="#fb315d"/><stop offset="1" stop-color="#dc1747"/></linearGradient></defs>
-<rect x="2" y="2" width="124" height="124" rx="31" fill="url(#h)"/>
-<path fill="white" d="M38 26Q38 22 42 22H67C96 22 102 52 84 63C106 74 96 106 68 106H53Q49 106 49 102V94Q49 90 53 90H66C82 90 82 71 65 71H60V55H66C81 55 80 38 65 38H54V73C54 90 28 94 25 82C22 71 32 65 38 65Z"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <defs>
+    <linearGradient id="red" x1=".25" y1="0" x2=".65" y2="1">
+      <stop stop-color="#ff6b64"/><stop offset=".4" stop-color="#ff334c"/>
+      <stop offset=".78" stop-color="#f91849"/><stop offset="1" stop-color="#d70750"/>
+    </linearGradient>
+    <radialGradient id="light" cx=".10" cy=".05" r=".98">
+      <stop stop-color="#ffb598" stop-opacity=".56"/><stop offset=".73" stop-color="#ff6061" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="rim" x2="0" y2="1">
+      <stop stop-color="white" stop-opacity=".72"/><stop offset=".4" stop-color="#fff" stop-opacity=".07"/>
+      <stop offset=".8" stop-color="#830027" stop-opacity=".06"/><stop offset="1" stop-color="#800028" stop-opacity=".35"/>
+    </linearGradient>
+    <linearGradient id="porcelain" x1=".3" y1=".1" x2=".6" y2="1">
+      <stop stop-color="white"/><stop offset=".5" stop-color="#fffafa"/><stop offset="1" stop-color="#ffe2ea"/>
+    </linearGradient>
+    <path id="tile" d="M128 3C181 3 207 3 228 21C253 42 253 68 253 128S253 214 228 235C207 253 181 253 128 253S49 253 28 235C3 214 3 188 3 128S3 42 28 21C49 3 75 3 128 3Z"/>
+    <path id="mark" fill-rule="evenodd" d="M81 73Q81 65 90 63L138 53C170 46 193 61 193 87C193 102 186 113 173 121C190 123 201 135 201 152C201 176 184 192 155 198L132 203Q125 204 125 197V182Q125 177 131 176L152 171C165 168 171 162 171 152C171 142 163 137 150 140L130 144Q125 145 125 140V125Q125 120 130 119L145 116C157 113 164 106 164 95C164 84 156 79 143 82L110 89V171C110 194 94 208 69 208C54 208 44 199 44 186C44 170 56 161 74 157L81 155Z"/>
+  </defs>
+  <use href="#tile" fill="url(#red)"/>
+  <use href="#tile" fill="url(#light)" stroke="url(#rim)" stroke-width="3"/>
+  <use href="#mark" transform="translate(2 7)" fill="#94042f" opacity=".14"/>
+  <use href="#mark" transform="translate(2 3)" fill="#b50036" opacity=".27"/>
+  <use href="#mark" transform="translate(2 0)" fill="url(#porcelain)" stroke="#fff" stroke-opacity=".56" stroke-width="1.5"/>
 </svg>
