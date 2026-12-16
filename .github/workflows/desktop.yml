@@ -2,6 +2,12 @@ name: Desktop
 on:
   push:
     branches: ['**']
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+    paths-ignore:
+      - 'docs/media/**'
+      - 'docs/performance/**'
+      - 'tools/showcase/**'
+      - 'README.md'
   pull_request:
   workflow_dispatch:
     inputs:
@@ -89,7 +95,7 @@ jobs:
             dist/*/SHA256SUMS.txt
 
   release-artifacts:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref_type == 'tag')
     needs: player
     runs-on: ubuntu-22.04
     steps:
@@ -118,8 +124,48 @@ jobs:
           git archive --format=zip --prefix=SideB/ --output=release/SideB-Source.zip HEAD
           (cd release && sha256sum SideB-* > SHA256SUMS.txt)
           python tools/verify_release.py release
+          version=$(python -c 'import tomllib; print(tomllib.load(open("Cargo.toml","rb"))["workspace"]["package"]["version"])')
+          tag="v$version"
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then tag="$GITHUB_REF_NAME"; fi
+          python tools/release_notes.py release "$tag" "$GITHUB_SHA" > notes.md
       - uses: actions/upload-artifact@v4
         with:
           name: SideB-release
           path: release/*
           if-no-files-found: error
+
+  publish:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: release-artifacts
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    concurrency: publish-${{ github.ref }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+      - uses: actions/download-artifact@v4
+        with:
+          name: SideB-release
+          path: release
+      - name: Verify tag, main history, release notes and checksums
+        run: |
+          set -euo pipefail
+          git merge-base --is-ancestor HEAD origin/main
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python tools/verify_release.py release
+          python tools/release_notes.py release "$GITHUB_REF_NAME" "$GITHUB_SHA" > notes.md
+      - name: Stage assets, verify uploaded bytes, then publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="$GITHUB_REF_NAME"
+          gh release create "$tag" release/* --verify-tag --draft --title "Side B ${tag#v}" --notes-file notes.md
+          gh release view "$tag" --json assets --jq .assets | python tools/release_notes.py release --verify-upload
+          gh release edit "$tag" --draft=false

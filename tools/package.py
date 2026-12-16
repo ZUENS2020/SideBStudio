@@ -311,12 +311,12 @@ def main():
         require_shipping_player(exe.read_bytes())
         guide = tmp / "README.md"
         guide.write_text(
-            (HERE / "README.md")
+            (HERE / "docs" / "GUIDE.md")
             .read_text(encoding="utf8")
-            .replace("[SDK](sdk/README.md)", "SideB-SDK.zip 内的 sdk/README.md")
-            .replace("[构建与验证](docs/TESTS.md)", "源码包中的 docs/TESTS.md")
-            .replace("[设计记录](docs/PLAN.md)", "源码包中的 docs/PLAN.md")
-            .replace("[材质与对照图](docs/GLASS.md)", "源码包中的 docs/GLASS.md"),
+            .replace("[SDK](../sdk/README.md)", "SideB-SDK.zip 内的 sdk/README.md")
+            .replace("[构建与验证](TESTS.md)", "源码包中的 docs/TESTS.md")
+            .replace("[设计记录](PLAN.md)", "源码包中的 docs/PLAN.md")
+            .replace("[材质与对照图](GLASS.md)", "源码包中的 docs/GLASS.md"),
             encoding="utf8",
         )
         files = {
