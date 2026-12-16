@@ -7,7 +7,6 @@ mod glass;
 mod hooks;
 mod library_ui;
 mod listen;
-mod lyric_batch;
 mod preferences;
 mod source_ui;
 mod ui;
@@ -200,7 +199,6 @@ fn rescan(u: &Studio, a: &mut App) {
                     a.shelf.reset_art();
                 }
                 a.d.install(data);
-                lyric_batch::schedule(&u, a, false);
                 a.files.prune(&a.d);
                 hooks::notify(&u, &a.d, Some("library.changed"));
                 if let Some(p) = a.pending.take()
@@ -501,10 +499,6 @@ fn dispatch(u: &Studio, k: &str, n: i32) {
                 };
                 *flag = !*flag;
                 a.d.save();
-            }
-            "sync-lyrics" => {
-                lyric_batch::toggle(u, a);
-                return;
             }
             "open-lyric-cache" => {
                 let rows =

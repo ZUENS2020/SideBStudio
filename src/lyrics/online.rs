@@ -174,70 +174,17 @@ fn cacheable(bundle: &Bundle) -> bool {
         && bundle.sheet.valid()
         && bundle.translation.as_ref().is_none_or(Sheet::valid)
 }
-static BATCH: AtomicU64 = AtomicU64::new(0);
-pub fn restart_batch() -> u64 {
-    BATCH.fetch_add(1, Ordering::AcqRel) + 1
-}
-pub fn current_batch(token: u64) -> bool {
-    BATCH.load(Ordering::Acquire) == token
-}
-fn batch_provider(p: &plugins::Plugin) -> bool {
-    p.active()
-        && p.info.kind == "js-provider"
-        && p.info.id == "lrclib"
-        && p.grants().contains("lrclib.net")
-}
-pub fn batch_ready() -> bool {
-    plugins::by_kind("javascript").is_some() && plugins::current().iter().any(batch_provider)
-}
-pub fn batch_wait() -> u64 {
-    read::<u64>(&platform::home().join("LyricCache/lrclib/cooldown.json"))
-        .unwrap_or(0)
-        .saturating_sub(now())
-}
-pub fn pending(t: &Track) -> bool {
-    let Some(track) = metadata(t) else {
-        return false;
-    };
-    let list = plugins::current();
-    let Some(p) = list.iter().find(|p| batch_provider(p)) else {
-        return false;
-    };
-    let path = signature(&platform::home().join("LyricCache/lrclib"), p, &track);
-    if cooldown(&path.with_extension("retry")) {
-        return false;
-    }
-    if let Some(b) = read::<Bundle>(&path).filter(cacheable) {
-        let _ = export(&lrc_file(&track), &b.sheet);
-        return false;
-    }
-    true
-}
-pub fn get(t: &Track, token: u64, notice: &mut String, batch: bool) -> Option<(Bundle, String)> {
+pub fn get(t: &Track, token: u64, notice: &mut String) -> Option<(Bundle, String)> {
     let worker = plugins::by_kind("javascript")?;
     let track = metadata(t)?;
-    // Foreground playback never queues behind a background network request.
-    let _lock = if batch {
-        None
-    } else {
-        Some(REMOTE.lock().ok()?)
-    };
-    let valid = || {
-        if batch {
-            current_batch(token)
-        } else {
-            GENERATION.load(Ordering::Acquire) == token
-        }
-    };
+    let _lock = REMOTE.lock().ok()?;
+    let valid = || GENERATION.load(Ordering::Acquire) == token;
     for plugin in plugins::current()
         .iter()
         .filter(|p| p.active() && p.info.kind == "js-provider")
     {
         if !valid() {
             return None;
-        }
-        if batch && !batch_provider(plugin) {
-            continue;
         }
         let root = platform::home().join("LyricCache").join(&plugin.info.id);
         let file = signature(&root, plugin, &track);
@@ -260,11 +207,6 @@ pub fn get(t: &Track, token: u64, notice: &mut String, batch: bool) -> Option<(B
         }
         let Ok(script) = plugin.script_text() else {
             continue;
-        };
-        let grants = if batch {
-            ["lrclib.net".to_string()].into_iter().collect()
-        } else {
-            grants
         };
         let data = json!({"source":script,"grants":grants,"input":{"api":1,"track":track}});
         if !valid() {

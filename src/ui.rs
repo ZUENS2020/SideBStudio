@@ -464,8 +464,6 @@ export component Studio inherits Window {
  in property<string> menu-title;
  in-out property<int> menu-cursor:-1;
  in-out property<string> form-error;
- in property<bool> fetching-lyrics;
- in property<string> fetch-count;
  in property<string> playlist-source;
  in property<string> editor:"create";
  property<length> command-x:root.width - 64px;
@@ -560,8 +558,7 @@ export component Studio inherits Window {
  active:i==0 ? root.browser==0 : i==1 ? root.browser==10 : i==2 ? root.browser==9 : root.browser==1 && root.collection<0 && root.query=="" && root.group==["","","","全部歌曲","我喜欢的","最近播放","常听歌曲"][i];
  fire=>{keys.focus();root.action("nav",i);}
  }
- Nav{x:3px;y:291px;width:root.side - 64px;title:root.fetch-count=="" ? "歌词缓存" : "歌词 "+root.fetch-count;icon:"lyrics";fire=>{keys.focus();root.action("open-lyric-cache",0);}}
- Btn{x:root.side - 60px;y:291px;icon:root.fetching-lyrics ? "pause" : "down";muted:true;accessible-label:root.fetching-lyrics ? "暂停批量匹配歌词" : "补齐曲库歌词";fire=>{root.action("sync-lyrics",0);}}
+ Nav{x:3px;y:291px;width:root.side - 27px;title:"歌词缓存";icon:"lyrics";fire=>{keys.focus();root.action("open-lyric-cache",0);}}
  Rectangle{x:14px;y:343px;height:1px;width:root.side - 48px;background:#dfdfe2;}
  Disclosure{x:14px;y:355px;width:root.side - 80px;title:"音乐文件夹";arrow-x:64px;expanded:!root.folders-collapsed;still:root.still;toggle=>{keys.focus();root.action("toggle-folders",0);}}
  Btn{x:root.side - 60px;y:355px;icon:"plus";plain:true;accessible-label:"添加音乐文件夹";fire=>{keys.focus();root.action("folder",0);}}
