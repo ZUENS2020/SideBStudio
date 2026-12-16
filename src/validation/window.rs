@@ -104,7 +104,17 @@ fn library_controls(u: &Studio) {
             u.set_mini_secondary("在朝霞中渐渐散开".into());
             press(u, 496., 50.);
             assert!(u.get_mini_translated());
+            assert_eq!(u.get_mini_caption(), "在朝霞中渐渐散开");
             shot(u, "pinned-mini");
+            u.set_actual_sub("制作人 · 专辑".into());
+            u.set_mini_line("".into());
+            assert!(u.get_mini_caption().is_empty());
+            u.set_mini_secondary("".into());
+            assert!(u.get_mini_caption().is_empty());
+            u.set_mini_line("下一句".into());
+            assert_eq!(u.get_mini_caption(), "下一句");
+            u.set_mini_secondary("Next line".into());
+            assert_eq!(u.get_mini_caption(), "Next line");
             press(u, 496., 50.);
             assert!(!u.get_mini_translated());
             press(u, 474., 26.);

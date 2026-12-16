@@ -176,6 +176,8 @@ export component Studio inherits Window {
  in property<string> mini-line;
  in property<string> mini-secondary;
  in-out property<bool> mini-translated:false;
+ // Empty intervals belong to the timeline. Never substitute the track byline.
+ out property<string> mini-caption:root.mini-line=="" ? "" : root.mini-translated && root.mini-secondary!="" ? root.mini-secondary : root.mini-line;
  callback mini-clock();
  Timer{running:root.page==4 && root.playing && !root.minimized;interval:65ms;triggered=>{root.mini-clock();}}
  in-out property<bool> mini-pinned:false;
@@ -984,8 +986,8 @@ if page==4:Rectangle{
  if root.chrome:TitleStrip{immediate:root.direct-drag;grab=>{root.drag-window();}x:6px;y:6px;width:parent.width - 92px;height:54px;zoom=>{root.zoom-window();}}
  T{x:130px;y:12px;height:25px;width:parent.width - 218px;text:root.actual;font-size:16px;font-weight:700;}
  T{x:130px;y:39px;height:31px;width:parent.width - (root.mini-secondary!="" ? 193px : 158px);
-   text:root.mini-line=="" ? root.actual-sub : root.mini-translated && root.mini-secondary!="" ? root.mini-secondary : root.mini-line;
-   color:root.mini-line=="" ? #737378 : #303036;font-size:root.mini-line=="" ? 15px : 18px;font-weight:root.mini-line=="" ? 400 : 500;}
+   text:root.mini-caption;
+   color:#303036;font-size:18px;font-weight:root.mini-line=="" ? 400 : 500;}
  if root.mini-secondary!="":Btn{x:parent.width - 58px;y:40px;width:36px;height:29px;plain:true;bare:true;
   text:root.mini-translated ? "译" : "原";accessible-label:root.mini-translated ? "显示原文" : "显示译文";
   fire=>{root.mini-translated=!root.mini-translated;}}
