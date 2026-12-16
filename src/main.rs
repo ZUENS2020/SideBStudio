@@ -703,6 +703,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Err(std::fs::TryLockError::Error(e)) => return Err(e.into()),
     }
     i_slint_renderer_skia::liquid::enable();
+    #[cfg(windows)]
+    {
+        // Slint supplies ICON_SMALL. Set ICON_BIG on every native window creation,
+        // including when the player is restored from the notification area.
+        use slint::winit_030::winit;
+        use winit::platform::windows::{IconExtWindows, WindowAttributesExtWindows};
+        slint::BackendSelector::new()
+            .with_winit_window_attributes_hook(|attributes| {
+                attributes.with_taskbar_icon(winit::window::Icon::from_resource(1, None).ok())
+            })
+            .select()?;
+    }
     let u = Studio::new()?;
     #[cfg(windows)]
     u.set_ui_font("Microsoft YaHei UI".into());
