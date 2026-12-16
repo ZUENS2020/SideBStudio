@@ -397,7 +397,8 @@ export component Studio inherits Window {
  property<length> visual-width:root.ease-resize ? clamp(root.eased-width,root.width - 18px,root.width + 18px) : root.width;
  property<length> visual-height:root.ease-resize ? clamp(root.eased-height,root.height - 18px,root.height + 18px) : root.height;
  property<length> deck-w:min(root.visual-width*0.37,root.visual-height*0.42);
- property<float> artwork-column:root.full-screen || (root.has-lyrics && root.show-words) || root.panel ? 0.25 : 0.5;
+ property<bool> lyrics-visible:root.has-lyrics && root.show-words && !root.panel;
+ property<float> artwork-column:root.lyrics-visible || root.panel ? 0.25 : 0.5;
  property<length> center-x:root.visual-width*root.artwork-column;
  property<length> artwork-y:root.visual-height*0.38;
  property<length> meta-y:root.visual-height*0.634;
@@ -842,10 +843,10 @@ export component Studio inherits Window {
  if root.panel:TouchArea{clicked=>{root.panel=false;}}
  if root.has-lyrics:Rectangle{
   x:parent.width*0.50 + 2px + 18px*(1 - self.opacity);y:0;width:root.text-w;height:100%;
-  opacity:root.show-words && !root.panel ? root.expansion : 0;visible:self.opacity>0.001;
+  opacity:root.lyrics-visible ? root.expansion : 0;visible:self.opacity>0.001;
   animate opacity{duration:root.still ? 0ms : 215ms;easing:ease-out;}
   for line in root.verses:Image{x:parent.width * line.left;y:parent.height * line.top;width:parent.width * line.span;height:parent.height * line.extent;source:line.pic;image-fit:fill;}
-  TouchArea{enabled:root.show-words && !root.panel;mouse-cursor:pointer;
+  TouchArea{enabled:root.lyrics-visible;mouse-cursor:pointer;
     changed has-hover=>{if !self.has-hover{root.reader("leave",0);}}
     moved=>{root.reader("move",self.mouse-y/1px);}
     clicked=>{root.reader("click",self.mouse-y/1px);}
