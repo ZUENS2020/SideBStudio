@@ -16,22 +16,6 @@
         "path": "windows-x86_64/effects.sbp",
         "sha256": "b73770f74deebc3fa7c3bd285127f89b8cb36598e848b3e9cbb4cb43e2466d1c"
       },
-      "find-artist": {
-        "path": "portable/find-artist.sbp",
-        "sha256": "72d2e580fcbe4b408b13c8d690350d9ff64e94eed1155edcdf5ed01593515401"
-      },
-      "iris": {
-        "path": "portable/iris.sbp",
-        "sha256": "4c28d8c3ecea70ccc8e077b2af3d13e7618aed06435305294e0017346bb06cc5"
-      },
-      "lines-json": {
-        "path": "portable/lines-json.sbp",
-        "sha256": "21062983793957aa1697cae655605157fee4d6264d190d6582c84c774f93bd25"
-      },
-      "local-karaoke": {
-        "path": "portable/local-karaoke.sbp",
-        "sha256": "3cea20b945dcbb99290d3841dd9d4bf0fcb169aae019c83857f5f59787a909c9"
-      },
       "lrclib": {
         "path": "portable/lrclib.sbp",
         "sha256": "fc5571589f6907c70f3f9f5ec0d7c5e07bf9c741915eb308e9ae3ad2d03ef9b0"
@@ -39,10 +23,6 @@
       "ncm": {
         "path": "windows-x86_64/ncm.sbp",
         "sha256": "a51b3a626616b1d5d104b4c02359542c8c8a16d7e075225aa4a499173531b289"
-      },
-      "track-inspector": {
-        "path": "portable/track-inspector.sbp",
-        "sha256": "a5fbb7a9e4a933a9009e92c517a77caa00af656cc38739fc34ce3af3f4073d6a"
       }
     }
   }

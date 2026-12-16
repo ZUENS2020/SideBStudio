@@ -98,10 +98,15 @@ def run(args, data):
     data.mkdir(parents=True, exist_ok=True)
     stage_dir = data / "stage"
     app, _ = stage(args.bin, stage_dir, host_target(), not args.without_sandbox)
-    sys.path.insert(0, str(sdk_root() / "sdk"))
+    sdk = sdk_root() / "sdk"
+    sys.path.insert(0, str(sdk))
     from pack import package
 
-    package(sdk_root() / "sdk/domain-example", stage_dir / "Plugins/domain-example.sbp")
+    # Examples live only in the disposable integration-test profile.
+    for folder in ("domain-example","track-inspector","lined","artist","sidecar"):
+        fixture = sdk / folder
+        name = json.loads((fixture / "plugin.json").read_bytes())["id"]
+        package(fixture, stage_dir / "Plugins" / (name + ".sbp"))
     fixture_provider = data / "synthetic-provider"
     fixture_provider.mkdir()
     # Verify grants and caching end-to-end without an HTTP request.

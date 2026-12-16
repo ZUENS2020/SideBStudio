@@ -38,8 +38,10 @@ def main():
                 or pin["path"] not in [f"{d}/{name}.sbp" for d in (target, "portable")]
                 or not re.fullmatch("[a-f0-9]{64}", pin["sha256"])):
             raise ValueError(name)
-    for name in BASIC:
-        del receipt["targets"][target][name]
+    approved = {"ncm","converter","cloudmusic","effects","lrclib"}
+    receipt["targets"][target] = {k:v for k,v in receipt["targets"][target].items() if k in approved}
+    if set(receipt["targets"][target]) != approved:
+        raise ValueError("Unexpected optional plugin set")
     script = HERE / "tools/essentials.py"
     contents = script.read_text(encoding="utf8")
     for key, value in [("COMMIT", args.essentials), ("LOCK_SHA", sha(data))]:

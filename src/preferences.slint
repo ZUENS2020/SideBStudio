@@ -514,7 +514,11 @@ export component Preferences inherits Rectangle {
             if root.addons.length>0:Group{y:36px;height:root.addons.length*93px;
                 for ext[i] in root.addons:Rectangle{x:0px;y:i*93px;width:100%;height:93px;
                     property<bool> confirm:ext.id==root.removing && ext.installed;
-                    property<length> reserve:ext.network ? 266px : 183px;
+                    property<length> primary:self.confirm ? 80px : ext.repair ? 64px : !ext.installed ? 94px : 42px;
+                    property<length> right:parent.width - 16px - self.primary;
+                    property<length> remove-x:self.right - 10px - 61px;
+                    property<length> network-x:self.remove-x - 10px - 84px;
+                    property<length> reserve:parent.width - (!ext.installed ? self.right : ext.network && !self.confirm ? self.network-x : self.remove-x) + 12px;
                     if i>0:Line{y:0px;x:73px;width:parent.width - 90px;}
                     Badge{x:17px;y:17px;width:41px;height:41px;icon:ext.icon;
                         tint:ext.bad ? #d2882c : !ext.active ? #94949c : ext.icon=="lyrics" ? #ef8332 : ext.icon=="vol" ? #ec3257 : ext.icon=="translate" ? #328daf : #6757d2;}
@@ -526,18 +530,18 @@ export component Preferences inherits Rectangle {
                         text:parent.confirm ? "移除此插件并关闭相关功能？" : ext.summary;
                         color:ext.bad || parent.confirm ? #ad530e : #606069;font-size:13px;}
                     if ext.network && !self.confirm:Btn{
-                        x:parent.width - (ext.repair ? 250px : 222px);y:17px;width:84px;height:29px;
+                        x:parent.network-x;y:17px;width:84px;height:29px;
                         text:"联网权限";fire=>{root.manage("access",ext.id,"");}}
                     if ext.installed:Btn{
-                        x:parent.width - (parent.confirm || ext.repair ? 163px : 125px);y:17px;height:29px;width:61px;
+                        x:parent.remove-x;y:17px;height:29px;width:61px;
                         text:parent.confirm ? "取消" : "移除";
                         fire=>{root.removing=ext.id==root.removing ? "" : ext.id;}}
-                    if self.confirm:Btn{x:parent.width - 95px;y:17px;width:80px;height:29px;text:"确定移除";red:true;
+                    if self.confirm:Btn{x:parent.right;y:17px;width:80px;height:29px;text:"确定移除";red:true;
                         fire=>{if !root.installing {root.manage("remove",ext.id,"");}}}
                     if !self.confirm && (!ext.installed || ext.repair):Btn{
-                        x:parent.width - 110px;y:17px;width:94px;height:29px;text:ext.repair ? "更新或修复" : "安装并启用";
+                        x:parent.right;y:17px;width:parent.primary;height:29px;text:ext.repair ? "修复" : "安装并启用";
                         fire=>{if !root.installing {root.manage(root.market-open ? "download" : "get",ext.id,"");}}}
-                    if !self.confirm && ext.installed && !ext.repair:Switch{x:parent.width - 56px;y:15px;
+                    if !self.confirm && ext.installed && !ext.repair:Switch{x:parent.right;y:15px;
                         reduced:root.still;checked:ext.enabled;label:ext.name;
                         toggle=>{if !root.installing{root.manage(ext.enabled ? "off" : "on",ext.id,"");}}}
                 }

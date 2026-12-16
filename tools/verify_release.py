@@ -159,7 +159,7 @@ def verify(folder):
                     else:
                         assert m["platforms"] == [platform]
                         found.add(digest(raw))
-        assert found == pins and len(ids) >= 10
+        assert found == pins
         assert ids.isdisjoint({"domain-example", "studio", "qa-timed", "scripts"})
         assert {
             "lyrics",
@@ -167,9 +167,9 @@ def verify(folder):
             "cloudmusic",
             "ncm",
             "javascript",
-            "track-inspector",
+            "converter",
             "lrclib",
-        } <= ids
+        } <= ids <= {"lyrics","translation","cloudmusic","ncm","javascript","converter","lrclib","effects"}
         print(platform, len(ids), "plugins,", len(pins), "native pins OK")
         count += 1
     assert count > 0

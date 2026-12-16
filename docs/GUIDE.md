@@ -51,7 +51,7 @@ Windows 构建从 [Electron v43.9.2](https://github.com/electron/electron/releas
 | 网易云本地歌词导出文件 | `cloudmusic.sbp` |
 | 已有译文的时间对齐和显示 | 一个歌词来源与 `translation.sbp`。不自动生成翻译 |
 | 自动从 LRCLIB 补充时间轴 | `javascript.sbp` 与 `lrclib.sbp`，另需为该插件授权 `lrclib.net` |
-| JS 命令、歌词脚本或界面扩展 | `javascript.sbp` 与对应脚本包，可试 `track-inspector.sbp` 曲目信息卡 |
+| JS 命令、歌词脚本或界面扩展 | `javascript.sbp` 与对应脚本包。开发示例只在 SDK 中提供 |
 | Windows x64 VST3 效果器 | 启用 `effects.sbp`，运行条件见 [SDK](../sdk/README.md) |
 
 ## 自动匹配歌词

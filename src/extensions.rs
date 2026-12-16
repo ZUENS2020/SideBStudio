@@ -48,6 +48,19 @@ pub fn seed_essentials() {
     }
 }
 fn offers(store: &Store) -> Offers {
+    // Old installers left optional packages next to the executable. They are
+    // not an update source, even if they have a different manifest.
+    BASIC
+        .iter()
+        .filter_map(|id| {
+            let path = folder(store).join(format!("{id}.sbp"));
+            let m = store.inspect(&path).ok()?;
+            (m.id == *id && m.kind == *id).then(|| (m.id.clone(), (m, path)))
+        })
+        .collect()
+}
+#[cfg(feature = "view-tests")]
+fn fixtures(store: &Store) -> Offers {
     std::fs::read_dir(folder(store))
         .into_iter()
         .flatten()
@@ -66,6 +79,26 @@ fn offers(store: &Store) -> Offers {
             Some((meta.id.clone(), (meta, path)))
         })
         .collect()
+}
+fn upgrade(current: &Manifest, candidate: &Manifest) -> bool {
+    fn number(v: &str) -> Option<[u64; 3]> {
+        v.split('.')
+            .map(str::parse)
+            .collect::<Result<Vec<_>, _>>()
+            .ok()?
+            .try_into()
+            .ok()
+    }
+    if current == candidate || current.id != candidate.id || current.kind != candidate.kind {
+        return false;
+    }
+    if current.signature.is_some() && candidate.signature.is_none() {
+        return false;
+    }
+    match (number(&current.version), number(&candidate.version)) {
+        (Some(a), Some(b)) => b >= a,
+        _ => false,
+    }
 }
 fn group(kind: &str) -> (&'static str, &'static str) {
     match kind {
@@ -94,7 +127,6 @@ fn rows(known: &[Plugin], offers: &Offers, online: bool) -> Vec<Addon> {
         "ncm",
         "converter",
         "javascript",
-        "track-inspector",
         "scripts",
         "effects",
     ];
@@ -114,7 +146,7 @@ fn rows(known: &[Plugin], offers: &Offers, online: bool) -> Vec<Addon> {
             let enabled = local.is_some_and(|p| p.enabled);
             let active = local.is_some_and(Plugin::active);
             let problem = local.map(|p| p.problem.as_str()).unwrap_or("");
-            let update = local.zip(offer).is_some_and(|(p, m)| p.info != *m);
+            let update = online && local.zip(offer).is_some_and(|(p, m)| upgrade(&p.info, m));
             let info = if broken && offer.is_some() {
                 "已安装的版本与播放器不匹配，可重新安装。".to_owned()
             } else if !problem.is_empty() {
@@ -207,19 +239,38 @@ fn change(
             } else {
                 None
             };
-            let catalog = offers(store);
+            let catalog = if selected.is_some() {
+                Offers::new()
+            } else {
+                offers(store)
+            };
+            #[cfg(feature = "view-tests")]
+            let catalog = if op == "get"
+                && !catalog.contains_key(id)
+                && std::env::var_os("SIDEB_FIXTURES").is_some()
+            {
+                fixtures(store)
+            } else {
+                catalog
+            };
             let meta = if op == "download" {
                 &selected.as_ref().ok_or("请刷新插件市场")?.0
             } else {
                 &catalog.get(id).ok_or("未找到插件包，请从文件安装")?.0
             };
+            let current = store.list();
+            let local = current.iter().find(|p| p.info.id == id);
+            let repairing =
+                local.is_some_and(|p| p.info.kind.is_empty() || p.problem.contains("校验失败"));
+            if let Some(p) = local
+                && !repairing
+                && (op == "get" || !upgrade(&p.info, meta))
+            {
+                return Err("已安装此版本或更新的版本，请刷新列表".into());
+            }
             // Only allow explicit activation of the item shown. Dependencies
             // are separate user choices. No network permission is implied.
-            if let Some(dep) = meta
-                .requires
-                .iter()
-                .find(|dep| !has_kind(&store.list(), dep))
-            {
+            if let Some(dep) = meta.requires.iter().find(|dep| !has_kind(&current, dep)) {
                 return Err(format!("请先启用{}", dependency(dep)).into());
             }
             let installed = if let Some((m, pin)) = selected {
@@ -229,6 +280,9 @@ fn change(
             };
             if installed.id != id {
                 return Err("安装期间插件已发生改变，请重试".into());
+            }
+            if local.is_some_and(|p| !p.enabled) {
+                return Ok(format!("已更新{}，保持停用", installed.name));
             }
             store.enable(id, true)?;
             return Ok(if installed.domains.is_empty() {
@@ -377,11 +431,6 @@ pub fn manage(u: &Studio, op: String, id: String, host: String, paths: Option<Ve
                 .collect()
         } else {
             offers(&store)
-                .into_iter()
-                .filter(|(id, _)| {
-                    BASIC.contains(&id.as_str()) || all.iter().any(|p| p.info.id == *id)
-                })
-                .collect()
         };
         let visible = all
             .iter()
@@ -531,6 +580,87 @@ fn watch_plugins(weak: slint::Weak<Studio>) {
                 .is_err()
         {
             break;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn offline_packages_do_not_offer_rollback() {
+        let mut latest = Manifest {
+            id: "demo".into(),
+            kind: "js-command".into(),
+            version: "1.2.0".into(),
+            ..Default::default()
+        };
+        let mut old = latest.clone();
+        old.version = "1.1.0".into();
+        assert!(upgrade(&old, &latest));
+        assert!(!upgrade(&latest, &old));
+        assert!(!upgrade(&latest, &latest));
+        let p = Plugin {
+            info: latest.clone(),
+            dir: Default::default(),
+            enabled: true,
+            problem: String::new(),
+        };
+        let offers = Offers::from([("demo".into(), (old.clone(), PathBuf::new()))]);
+        assert!(!rows(&[p], &offers, false)[0].repair);
+        latest.signature = Some("signed".into());
+        old.version = latest.version.clone();
+        assert!(!upgrade(&latest, &old));
+    }
+    #[test]
+    #[ignore = "uses a disposable profile and the live plugin marketplace"]
+    fn live_upgrade() {
+        let root = std::path::PathBuf::from(std::env::var_os("SIDEB_UPGRADE_FIXTURE").unwrap());
+        assert!(root.join("isolated-test").is_file());
+        let s = Store::at(root.join("Plugins"), root.join("App/sideb.catalog.json"));
+        let offline = offers(&s);
+        assert_eq!(offline.len(), 3);
+        market::refresh(&s).unwrap();
+        let listings = market::cached();
+        for name in [
+            "iris",
+            "track-inspector",
+            "local-karaoke",
+            "lines-json",
+            "find-artist",
+        ] {
+            assert!(!listings.contains_key(name));
+        }
+        for key in [
+            "lyrics",
+            "translation",
+            "javascript",
+            "cloudmusic",
+            "converter",
+            "effects",
+            "lrclib",
+            "ncm",
+        ] {
+            let (m, _) = &listings[key];
+            if !s.list().iter().any(|p| &p.info == m) {
+                let status =
+                    change(&s, "download", key, "", None).unwrap_or_else(|e| panic!("{key} {e}"));
+                println!("{key} {status}");
+            } else {
+                println!("{key} matches");
+            }
+            let all = s.list();
+            let p = all.iter().find(|p| p.info.id == key).unwrap();
+            assert_eq!(&p.info, m);
+            assert!(p.active(), "{}", p.problem);
+            assert!(
+                !rows(&all, &offline, false)
+                    .iter()
+                    .find(|r| r.id == key)
+                    .unwrap()
+                    .repair
+            );
+            assert!(change(&s, "get", key, "", None).is_err());
         }
     }
 }

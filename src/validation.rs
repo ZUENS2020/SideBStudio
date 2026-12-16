@@ -542,7 +542,7 @@ fn scenario(u: &Studio) {
             until(u, 200, indexed, |u| {
                 u.invoke_manage("market".into(), "".into(), "".into());
                 until(u, 1050, indexed, |u| {
-                    assert!(u.get_addons().row_count() >= 13, "{}", u.get_addon_notice());
+                    assert!(u.get_addons().row_count() >= 8, "{}", u.get_addon_notice());
                     assert_eq!(
                         u.invoke_filter_addons(u.get_addons(), "nCm".into(), 1)
                             .row_count(),
