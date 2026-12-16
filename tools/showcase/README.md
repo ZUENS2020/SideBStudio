@@ -16,3 +16,7 @@ python tools/showcase/measure.py side
 ## 更新测试数据
 
 确认 out/showcase/Side B.csv 中两个场景各有 20 条有效记录，将该文件和 startup.csv 分别复制到 docs/performance/samples.csv 与 docs/performance/startup.csv。运行 `python tools/showcase/report.py` 生成性能表和页头，核对首页数字、版本、测试环境及启动统计。
+
+## 窗口尺寸回归检查
+
+先生成上述测试曲库，在 Windows 100% 缩放、至少 1650 × 940 可用空间下运行 `python tools/showcase/resize_check.py <测试程序目录>`。目录需包含 SideB.exe、插件目录和对应清单。脚本只调整独立测试窗口，测量首页推荐区下沿的垂直步长，并在拖动左上边的等效窗口尺寸序列中检查右下边界与窗口按钮。测量的是程序客户区与窗口矩形，不含显示器或桌面合成延时。

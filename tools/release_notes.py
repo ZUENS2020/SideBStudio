@@ -24,12 +24,9 @@ def check(folder, tag, commit):
         "SideB-Source.zip",
         "SideB-SDK.zip",
     }
-    for target in ("Windows-x86_64", "macOS-aarch64", "macOS-x86_64", "Linux-x86_64"):
-        prefix = "SideB-" + target
-        expected.add(prefix + (".tar.gz" if target.startswith("Linux") else ".zip"))
-        expected.add(prefix + "-Plugins.zip")
+    expected.update({"SideB-Windows-x86_64.zip", "SideB-Windows-x86_64-Plugins.zip"})
     if {p.name for p in folder.iterdir()} != expected:
-        raise ValueError("Release assets do not match the four supported platforms")
+        raise ValueError("Release assets do not match Windows x64")
     sections = re.split(
         r"(?m)^## ([^\n]+)\n", Path("CHANGELOG.md").read_text(encoding="utf-8")
     )
@@ -37,7 +34,7 @@ def check(folder, tag, commit):
         raise ValueError("Add this release at the top of CHANGELOG.md")
     return (
         sections[2].strip()
-        + "\n\n**Windows x64** · `SideB-Setup-x64.exe` 包含运行库和基础插件。升级前请从托盘退出。\n\n**macOS / Linux** · 选择对应架构的主程序和可选插件包。校验值见 `SHA256SUMS.txt`。\n"
+        + "\n\n**Windows x64** · `SideB-Setup-x64.exe` 包含运行库和基础插件。升级前请从托盘退出。\n\n校验值见 `SHA256SUMS.txt`。\n"
     )
 
 

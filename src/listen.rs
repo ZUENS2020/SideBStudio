@@ -425,8 +425,7 @@ pub fn connect(u: &Studio, validating: bool) {
     let mut occluded = false;
     let mut pointer = None;
     let mut pressed = false;
-    let mut last_resize = None;
-    let resize_end = Timer::default();
+    let mut surface_changed = false;
     let art_resize = Timer::default();
     u.window().on_winit_window_event(move |window, event| {
         if let Some(u) = weak.upgrade() {
@@ -516,37 +515,11 @@ pub fn connect(u: &Studio, validating: bool) {
                             }
                         });
                     }
-                    // A burst of distinct normal-window bounds is a live resize;
-                    // a single startup/restore event should keep the old behavior.
-                    if !u.get_still() {
-                        let now = Instant::now();
-                        if let Some((previous, at)) = last_resize
-                            && *size != previous
-                            && now.duration_since(at) <= Duration::from_millis(150)
-                        {
-                            u.set_resize_motion(true);
-                            if resize_end.running() {
-                                resize_end.restart();
-                            } else {
-                                let weak = u.as_weak();
-                                resize_end.start(
-                                    slint::TimerMode::SingleShot,
-                                    Duration::from_millis(200),
-                                    move || {
-                                        if let Some(u) = weak.upgrade() {
-                                            u.set_resize_motion(false);
-                                        }
-                                    },
-                                );
-                            }
-                        }
-                        last_resize = Some((*size, now));
-                    }
                 }
-                if !regular || u.get_still() {
-                    last_resize = None;
-                    resize_end.stop();
-                    u.set_resize_motion(false);
+                // A resized swap chain must receive a frame at its new pixel size.
+                surface_changed = size.width > 0 && size.height > 0;
+                if surface_changed {
+                    window.request_redraw();
                 }
             }
             if let WindowEvent::Focused(active) = event {
@@ -617,7 +590,11 @@ pub fn connect(u: &Studio, validating: bool) {
             }
             if matches!(event, WindowEvent::RedrawRequested) {
                 let start = Instant::now();
-                if !occluded && !window.is_minimized() && pacer.too_early(start) {
+                if !std::mem::take(&mut surface_changed)
+                    && !occluded
+                    && !window.is_minimized()
+                    && pacer.too_early(start)
+                {
                     return EventResult::PreventDefault;
                 }
                 let mut again = false;

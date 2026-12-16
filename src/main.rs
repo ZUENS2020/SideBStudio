@@ -7,7 +7,11 @@ mod glass;
 mod hooks;
 mod library_ui;
 mod listen;
+mod market;
 mod preferences;
+#[cfg(windows)]
+mod resize_win;
+
 mod source_ui;
 mod ui;
 #[cfg(feature = "view-tests")]
@@ -696,6 +700,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         Err(std::fs::TryLockError::Error(e)) => return Err(e.into()),
     }
+    extensions::seed_essentials();
     i_slint_renderer_skia::liquid::enable();
     #[cfg(windows)]
     {
@@ -770,14 +775,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     });
     let w = u.as_weak();
+    let art_settle = Timer::default();
     u.on_refract(move || {
         if let Some(u) = w.upgrade() {
             if u.get_page() == 12 {
-                APP.with(|state| {
-                    if let Ok(mut app) = state.try_borrow_mut() {
-                        library_ui::resize_home(&u, &mut app);
-                    }
-                });
+                let weak = u.as_weak();
+                art_settle.start(
+                    TimerMode::SingleShot,
+                    Duration::from_millis(95),
+                    move || {
+                        if let Some(u) = weak.upgrade().filter(|u| u.get_page() == 12) {
+                            APP.with(|state| {
+                                if let Ok(mut app) = state.try_borrow_mut() {
+                                    library_ui::resize_home(&u, &mut app);
+                                }
+                            });
+                        }
+                    },
+                );
             }
             listen::request(&u)
         }
@@ -1071,6 +1086,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
     listen::connect(&u, validating);
     u.show()?;
+    #[cfg(windows)]
+    resize_win::attach(u.window());
+
     #[cfg(windows)]
     // Release allocator slack after first-load decoding and shader compilation.
     // Request reclamation of *free* heap pages only, never evict live pages.

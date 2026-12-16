@@ -1,10 +1,10 @@
-# Side B 0.6.1 构建与验证
+# Side B Windows x64 构建与验证
 
 更新于 2026 年 12 月 15 日。历史数据见 [0.5 验收记录](history/TESTS-0.5.md)。0.6 的主程序直接打开完整界面，以前测得的目录小播放器启动和内存数据不适用于此版本。
 
 ## 从源码构建
 
-使用支持 Rust 2024 edition 和 Cargo.lock 的稳定工具链。Python 3.11 以上可打包，Windows 可选运行时构建使用 Python 3.14。这里的命令从仓库根目录执行。
+使用支持 Rust 2024 edition 和 Cargo.lock 的稳定工具链。Python 3.11 以上可打包。这里的命令从仓库根目录执行。
 
 ```sh
 cargo fmt --all --check
@@ -12,12 +12,10 @@ cargo test --workspace --release --locked
 cargo build --workspace --release --bins --locked
 python tools/package_tests.py
 python tools/package.py
-python tools/verify_release.py dist/0.6.1
+python tools/verify_release.py
 ```
 
-- Windows x64 使用 Visual C++ 与 Windows SDK。完整构建请在 PowerShell 里用 `./tools/build.ps1`，会构建 Python、VST3 可选宿主，执行隔离测试并生成安装包。对应的 Node 测试使用 `C:\Program Files\nodejs\node.exe`。跳过可选宿主时用 `-WithoutSandbox`，单独执行 Python 打包与集成测试命令时给它们都加上 `--without-sandbox`。
-- Linux x86_64 需要 pkg-config、ALSA 和 Fontconfig 开发库及可用的桌面和字体。自动化验证可在 Xvfb 内使用 `SLINT_BACKEND=winit-software` 和虚拟音频输出。发行版的 glibc 下限通过 `readelf --version-info` 逐文件检查。
-- macOS 需要原生工具链和 Xcode Command Line Tools。打包脚本对插件工作进程和应用进行本机临时签名。持续集成配置见 [desktop.yml](../.github/workflows/desktop.yml)。本轮未向远程仓库推送或触发远程任务。
+- Windows x64 使用 Visual C++ 与 Windows SDK。完整构建请在 PowerShell 里用 `./tools/build.ps1`，会校验并下载锁定的官方插件，生成安装包。跳过可选宿主时用 `-WithoutSandbox`，单独执行 Python 打包与集成测试命令时给它们都加上 `--without-sandbox`。
 - `python tools/package.py --source` 额外用 `git archive HEAD` 创建源码包。应先提交源码。主程序、插件、SDK 和源代码独立归档，`SHA256SUMS.txt` 记录发行文件摘要。应用打包和解包检查均拒绝含有测试标记开关的二进制文件。程序目录中用户自己的 Data 不进发行包。
 
 ## 界面与插件回归
@@ -117,14 +115,14 @@ Windows 主屏为 2560×1440、200 Hz，播放器最高 120 帧/秒。计时器�
 
 - Windows 和 Linux 各通过 38 项单元测试。另用实际插件包验证了分发目录、启用和停用、依赖、脚本、目录监听、一次性旧配置导入、无插件完整界面、界面扩展的四个位置、10 万项曲库末页及搜索。Linux 使用 WSL、Xvfb、软件渲染与 PulseAudio 空输出，系统设置总线不可用的警告未影响操作流程。未测试实体 Linux 显卡或 Wayland。
 - 两个平台均读取了 38 首实际音乐，其中 33 首 NCM。逐个测试初始解码、跳转和封面，并对比批量读取结果及坏文件处理。自制夹具覆盖 WAV、FLAC、MP3、AAC/M4A、Vorbis/OGG、Opus、AIFF、WMA、中文、日文、长文件名、无封面和无标签。测试前后校验夹具内容。`playcheck` 以零增益输出到 Windows 设备，检查浏览不切歌、暂停、继续、跳转与下一首。`soak` 在 132 秒内累计解码 86471.6 秒 PCM，覆盖 399 个文件播放轮次。这是加速解码，未进行整天的设备播放。
-- Windows AppContainer 验证 Python、Node、禁止回环访问和超时。`tools/fxcheck.py` 与 `extensions` 使用本地另行构建的立体声增益模块，8192 个输入 0.4 的采样在 0.5 增益下输出约 0.2。未穷举第三方音效器。
+- Windows AppContainer 仅用于 VST3。`tools/fxcheck.py` 与 `extensions` 使用本地另行构建的立体声增益模块，8192 个输入 0.4 的采样在 0.5 增益下输出约 0.2。未穷举第三方音效器。
 - 本地时间轴和译文、网易云 JSON 导出、独立目录、权限拒绝与撤销、缓存、切歌废弃旧请求和本地优先均有回归。`python tools/provider_probe.py` 验证默认拒绝。另以 `--online` 仅提交 [LRCLIB 公开示例](https://lrclib.net/docs.txt)，收到 43 行带时间轴的结果。没有上传本地曲库，正式用户目录没有赋予该权限。
 - macOS 的 `aarch64-apple-darwin` 和 `x86_64-apple-darwin` 做了跨目标编译检查，没有真实 Mac 运行、音频、签名或公证结论。
 
 ## 发行与升级复验
 
 ```sh
-python tools/verify_release.py dist/0.6.1
+python tools/verify_release.py
 python tools/archive_probe.py dist/0.6.1 --library "音乐目录" --ncm 33
 ```
 

@@ -3,25 +3,8 @@
 use crate::plugins::{self, Plugin};
 use lofty::{file::AudioFile, prelude::*};
 use rodio::Source;
-use serde::{Deserialize, Serialize};
+pub use sideb_media_api::{Result, Track};
 use std::{fs::File, path::Path, time::Duration};
-pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
-#[derive(Clone, Serialize, Deserialize, Default, Debug, PartialEq)]
-#[serde(default)]
-pub struct Track {
-    pub path: String,
-    pub title: String,
-    pub artist: String,
-    pub album: String,
-    pub seconds: f32,
-    pub stamp: u64,
-    #[serde(default)]
-    pub embedded: Option<bool>,
-    #[serde(default)]
-    pub sidecar: bool,
-    #[serde(default)]
-    pub offline: bool,
-}
 
 pub const STANDARD: &[&str] = &[
     "mp3", "mp2", "flac", "ogg", "oga", "wav", "wave", "m4a", "mp4", "aac", "aif", "aiff", "alac",

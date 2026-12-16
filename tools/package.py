@@ -13,8 +13,9 @@ import tomllib
 import zipfile
 from pathlib import Path
 
-from bundles import HERE, NATIVE, host_target, stage
+from bundles import HERE, sdk_root, host_target, stage
 from verify_release import require_shipping_player
+from essentials import BASIC
 
 OUT = HERE / "out"
 VERSION = tomllib.loads((HERE / "Cargo.toml").read_text(encoding="utf8"))["workspace"][
@@ -129,8 +130,6 @@ def archive(path, payload):
     print("Verified", path.name, len(payload), "files", flush=True)
 
 
-BASIC = ("javascript", "lyrics", "cloudmusic", "translation", "lrclib",
-         "local-karaoke", "lines-json", "ncm", "converter", "find-artist")
 
 
 def windows_crt():
@@ -235,7 +234,7 @@ def compile_setup(dist, files, icon):
         subprocess.run([setup, install], check=True)
         assert {p.relative_to(install).as_posix() for p in install.rglob("*")
                 if p.is_file()} == set(files) | {"Data/instance.lock"}
-        marker = install / "Data/Plugins/lrclib/disabled"
+        marker = install / "Data/Plugins/lyrics/disabled"
         marker.touch()
         db = install / "Data/library.sqlite"
         db.write_bytes(b"preserve")
@@ -300,10 +299,10 @@ def main():
         tmp = Path(tmp)
         release = args.bin.resolve()
         if os_name == "macos":
-            # Sign workers before computing the pinned hash. Never modify the original binary.
+            # Never modify the original binary.
             signed = tmp / "signed"
             signed.mkdir()
-            for binary in ["side-b", *NATIVE.values()]:
+            for binary in ["side-b"]:
                 shutil.copy2(release / binary, signed / binary)
                 sign(signed / binary)
             release = signed
@@ -332,6 +331,9 @@ def main():
             files["SideB.svg"] = HERE / "src/icons/app.svg"
         assert all(p.is_file() for p in files.values())
         addon_files = {"Plugins/" + p.name: p for p in addons}
+        for plugin in BASIC:
+            key = f"Plugins/{plugin}.sbp"
+            files[key] = addon_files[key]
         if os_name == "windows":
             setup(dist, files, addon_files, release)
             (tmp / "portable.flag").touch()
@@ -345,6 +347,9 @@ def main():
             resources.mkdir()
             shutil.copy2(app_resource(args.bin.resolve(), "SideB.icns"), resources / "SideB.icns")
             shutil.copy2(files["sideb.catalog.json"], resources / "sideb.catalog.json")
+            (resources / "Plugins").mkdir()
+            for plugin in BASIC:
+                shutil.copy2(files[f"Plugins/{plugin}.sbp"], resources / "Plugins")
             meta = {
                 "CFBundleExecutable": name,
                 "CFBundleIconFile": "SideB.icns",
@@ -386,13 +391,15 @@ def main():
                 "NOTICE.txt": files["NOTICE.txt"],
             },
         )
+    source_sdk = sdk_root()
     sdk = {
-        p.relative_to(HERE).as_posix(): p
-        for p in (HERE / "sdk").rglob("*")
+        p.relative_to(source_sdk).as_posix(): p
+        for p in source_sdk.rglob("*")
         if p.is_file()
         and not p.is_symlink()
         and "__pycache__" not in p.parts
-        and p.suffix in (".py", ".js", ".json", ".md")
+        and (p.relative_to(source_sdk).parts[0] in ("sdk", "crates") or p.parent == source_sdk)
+        and p.suffix in (".py", ".js", ".json", ".md", ".cjs", ".ts", ".rs", ".toml", ".lock")
     }
     archive(dist / "SideB-SDK.zip", sdk)
     if args.source:

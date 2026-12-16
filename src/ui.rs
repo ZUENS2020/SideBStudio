@@ -1,11 +1,14 @@
 slint::slint! {
 #[edition = "1.19"]
 import { WindowLights, TitleStrip } from "window.slint";
-import { T, Icon, Btn, GlassPill } from "controls.slint";
+export { Skin } from "controls.slint";
+import { Skin, T, Icon, Btn, GlassPill } from "controls.slint";
 import { Preferences, SettingsSidebar, OutputChoice, Addon } from "preferences.slint";
+import { EdgeScroll } from "edge-scroll.slint";
 import { ScrollView } from "std-widgets.slint";
 export struct VerseImage {pic:image,left:float,top:float,span:float,extent:float}
 export struct Widget {key:string,title:string,badge:string}
+export struct UiBlock {col:int,line:int,span:int,kind:string,label:string,value:string}
 export struct FieldValue {label:string,value:string}
 export struct Access {host:string,allowed:bool}
 export struct MenuEntry {key:string,label:string,icon:string,split:bool}
@@ -47,8 +50,8 @@ component Nav inherits Rectangle {
  accessible-role:button;accessible-label:root.title;accessible-action-default=>{root.fire();}
  height:36px;border-radius:10px;animate background{duration:145ms;}background:highlight ? #ffffffdc : active ? #2020340f : hit.has-hover ? #1c203309 : transparent;
  border-width:highlight ? 1.35px : 0px;border-color:#eb3152;
- Icon{x:13px;name:root.icon;ink:root.active || root.highlight ? #e82448 : #36363a;width:18px;height:18px;}
- T{x:43px;width:parent.width - (root.badge=="" ? 50px : 92px);text:root.title;color:root.active ? #d81d42 : #212126;font-weight:root.active ? 600 : 400;}
+ Icon{x:13px;name:root.icon;ink:root.active || root.highlight ? Skin.accent : #36363a;width:18px;height:18px;}
+ T{x:43px;width:parent.width - (root.badge=="" ? 50px : 92px);text:root.title;color:root.active ? Skin.accent : #212126;font-weight:root.active ? 600 : 400;}
  if root.badge!="":T{x:parent.width - 55px;width:42px;text:root.highlight ? "+" : root.badge;font-size:12px;horizontal-alignment:right;color:root.highlight ? #df2043 : #73737b;}
  hit:=TouchArea{mouse-cursor:pointer;clicked=>{root.fire();}}
 }
@@ -186,7 +189,7 @@ export component Studio inherits Window {
  in-out property<bool> mini-pinned:false;
  always-on-top:page==4 && root.mini-pinned;
  min-width:page==4 ? 540px : 930px;min-height:page==4 ? 146px : 610px;
- max-width:page==4 ? 540px : 32767px;max-height:page==4 ? 146px : 32767px;background:#fff;
+ max-width:page==4 ? 540px : 32767px;max-height:page==4 ? 146px : 32767px;background:root.skin-canvas;
  in property<bool> custom-frame:true;
  in property<bool> flat-bar;
  in property<bool> direct-drag;
@@ -279,6 +282,8 @@ export component Studio inherits Window {
  callback widget(string,string);
  callback choose-widget(int);
  in property<[Addon]> addons;
+ in property<bool> market-open;
+ in property<string> addon-notice;
  in property<bool> installing;
  in property<[Access]> domains;
  in property<string> permission-title;
@@ -330,8 +335,8 @@ export component Studio inherits Window {
  in-out property<int> page:12;
  in property<int> browser:12;
  property<int> last-library:12;
- changed browser=>{if !root.preferences && root.last-library!=root.browser {gridview.content-y=0px;tableview.content-y=0px;root.last-library=root.browser;}}
- changed chunk=>{gridview.content-y=0px;tableview.content-y=0px;}
+ changed browser=>{if !root.preferences && root.last-library!=root.browser {gridview.content-y=0px;root.grid-anchor=0;root.grid-residual=0px;tableview.content-y=0px;root.last-library=root.browser;}}
+ changed chunk=>{gridview.content-y=0px;root.grid-anchor=0;root.grid-residual=0px;tableview.content-y=0px;}
  // The backdrop finishes before the cover, avoiding a full rebuild
  // of the library beneath an almost opaque surface on high-DPI displays.
  property<float> blend: min(1,root.expansion*1.15);
@@ -388,14 +393,9 @@ export component Studio inherits Window {
    else if root.can-read{root.action("attach",0);}
  }
  changed show-words=>{root.reader("reset",0);}
- in property<bool> resize-motion;
- property<bool> ease-resize:root.resize-motion && !root.still && !root.maximized && !root.full-screen && root.page!=4;
- // Only ease the content bounds. The native frame, hit targets and clips stay live.
- property<length> eased-width:root.width;
- property<length> eased-height:root.height;
- animate eased-width, eased-height{duration:root.ease-resize ? 85ms : 0ms;easing:cubic-bezier(0.18,0.8,0.24,1);}
- property<length> visual-width:root.ease-resize ? clamp(root.eased-width,root.width - 18px,root.width + 18px) : root.width;
- property<length> visual-height:root.ease-resize ? clamp(root.eased-height,root.height - 18px,root.height + 18px) : root.height;
+ // Every control uses the same live bounds as the native surface.
+ property<length> visual-width:root.width;
+ property<length> visual-height:root.height;
  property<length> deck-w:min(root.visual-width*0.37,root.visual-height*0.42);
  property<bool> lyrics-visible:root.has-lyrics && root.show-words && !root.panel;
  property<float> artwork-column:root.lyrics-visible || root.panel ? 0.25 : 0.5;
@@ -418,13 +418,19 @@ export component Studio inherits Window {
  // White foreground and a restrained dimming layer travel together over
  // media. The surrounding page stays unchanged. A plain list needs neither.
  out property<length> home-scroll;
- out property<int> home-cols:clamp(floor((root.width - root.side - 62px)/208px),3,6);
- out property<length> home-target-tile:(root.width - root.side - 76px - (root.home-cols - 1)*18px)/root.home-cols;
- property<length> home-eased-tile:root.home-target-tile;
- animate home-eased-tile{duration:root.ease-resize ? 105ms : 0ms;easing:cubic-bezier(0.20,0.8,0.24,1);}
- property<length> home-tile:root.ease-resize ? clamp(root.home-eased-tile,root.home-target-tile - 44px,root.home-target-tile + 44px) : root.home-target-tile;
- property<length> home-height:root.home-tile*1.18;
- property<length> recent-height:ceil(min(root.albums.length,root.columns*2)/root.columns)*(root.w + 67px);
+ property<length> available:max(1px,root.width - root.side - 62px);
+ // Keep the two baselines independent of integer column counts. Once all
+ // six recommendations fit, let the row grow continuously on wide screens.
+ property<length> home-step:min(root.skin-tile*1px + 15px, (root.available + 6px)/3);
+ property<int> home-fit:clamp(floor((root.available + 6px)/root.home-step),3,6);
+ property<int> home-count:0;
+ out property<int> home-cols:root.home-count==0 ? root.home-fit : root.home-count;
+ property<bool> flow-shelf:!root.still && root.page!=4 && !root.maximized && !root.full-screen;
+ out property<length> home-target-tile:max(root.home-step,(root.available + 6px)/6) - 18px;
+ property<length> home-tile:round(root.home-target-tile/1px)*1px;
+ out property<length> home-card-height:root.home-tile;
+ property<length> home-height:root.home-card-height;
+ property<length> recent-height:root.albums.length==0 ? 0px : (1 + clamp(root.albums.length - root.grid-span,0,1))*(root.w + 67px);
  property<length> home-end:82px + root.home-scroll + root.home-height + 125px + root.recent-height - 67px;
  // Cache just the bounded cover rows, never the scrolling viewport or
  // the glass itself. Screen-size limits also bound the high-DPI backing.
@@ -490,12 +496,44 @@ export component Studio inherits Window {
    if !root.create {keys.focus();}
  }
 
- property<length> side:page==4 ? 0px : clamp(self.width*0.19,197px,238px);
- out property<int> columns:max(3,round((self.width - self.side - 42px)/185px));
- out property<length> target-tile:floor((self.width - self.side - 62px - (columns - 1)*20px - 12px)/columns / 1px)*1px;
- property<length> eased-tile:root.target-tile;
- animate eased-tile{duration:root.ease-resize ? 105ms : 0ms;easing:cubic-bezier(0.20,0.8,0.24,1);}
- property<length> w:root.ease-resize ? clamp(root.eased-tile,root.target-tile - 44px,root.target-tile + 44px) : root.target-tile;
+ in property<color> skin-canvas:#fff;
+ in property<color> skin-side:#f4f4f6;
+ in property<int> skin-width:0;
+ in property<int> skin-tile:208;
+ in property<int> skin-radius:14;
+ in property<string> skin-heading:"为你精选";
+ in property<[Widget]> home-tools;
+ in property<bool> widget-page;
+ in property<[UiBlock]> widget-blocks;
+ in property<int> widget-lines;
+ property<length> side:page==4 ? 0px : root.skin-width>0 ? min(root.skin-width*1px,max(197px,self.width - 640px)) : clamp(round(self.width*0.19/1px)*1px,197px,238px);
+ property<int> grid-count:0;
+ property<int> grid-fit:max(3,floor((root.available + 18px)/178px));
+ out property<int> columns:root.grid-count==0 ? root.grid-fit : root.grid-count;
+ // Only the second row's origin moves. Nothing is reparented mid-flight.
+ property<float> grid-span:root.columns;
+ animate grid-span{duration:root.flow-shelf && root.browser==12 ? 360ms : 0ms;easing:cubic-bezier(0.36,0,0.25,1);}
+ out property<length> target-tile:160px;
+ property<length> stride:178px;
+ property<length> w:root.target-tile;
+ property<int> grid-anchor:0;
+ property<length> grid-residual:0px;
+ changed available=>{
+    // Keep an existing last card inside the right margin on a small reversal.
+    if root.home-count==0 || root.home-fit>root.home-count || root.available + 18px<root.home-count*root.home-step {
+        root.home-count=root.home-fit;
+    }
+    if root.grid-count==0 || root.grid-fit>root.grid-count || root.available + 30px<root.grid-count*178px {
+        root.grid-count=root.grid-fit;
+    }
+ }
+ changed columns=>{
+    if root.grid && root.grid-anchor>0 && gridview.content-y<0px {
+        gridview.content-y=clamp(-floor(root.grid-anchor/root.columns)*(root.w + 73px) - root.grid-residual,min(0px,gridview.height - gridview.content-height),0px);
+    }
+    root.refract();
+ }
+ changed home-cols=>{root.refract();}
  property<bool> grid:browser==0 || browser==9 || browser==10;
  property<bool> table:browser==1 || browser==11;
  callback action(string,int);
@@ -544,7 +582,7 @@ export component Studio inherits Window {
  if e.text==Key.LeftArrow{root.action("next",-1);return accept;}
  return reject;}}
  if root.preferences && root.underlay:Rectangle{background:#f7f7f9;}
- Rectangle{visible:root.underlay;x:0;y:0;width:root.side;height:100%;background:#f4f4f6;
+ Rectangle{visible:root.underlay;x:0;y:0;width:root.side;height:100%;background:root.skin-side;
  Image{source:root.ambient;width:100%;height:100%;image-fit:ImageFit.cover;opacity:0.085;}
  Rectangle{x:parent.width - 1px;width:1px;background:#dedee0;}
  Image{x:root.chrome ? root.side - 97px : 21px;y:root.chrome ? 19px : 21px;width:root.chrome ? 22px : 29px;height:self.width;source:@image-url("icons/app.svg");}
@@ -553,7 +591,7 @@ export component Studio inherits Window {
  Rectangle{visible:!root.preferences;x:0;y:0;width:100%;height:100%;
  Field{x:15px;y:69px;width:parent.width - 30px;search:true;hint:"搜索";dismiss=>{keys.focus();if root.query!=""{root.query="";root.named("search","");}else{root.action("back",0);}}focused=>{if root.query==""{root.action("nav",8);}}text <=> root.query;edited(s)=>{root.named("search",s);}accepted=>{root.action("enter",0);keys.focus();}}
  Nav{x:11px;y:111px;width:parent.width - 24px;title:"主页";active:root.browser==12;icon:"grid";fire=>{keys.focus();root.action("nav",7);}}
- side-scroll:=ScrollView{x:8px;y:158px;width:parent.width - 16px;height:parent.height - 219px;content-height:403px + root.folder-space + root.list-space + (root.widgets-side.length>0 ? 41px + root.widgets-side.length*37px : 0px);horizontal-scrollbar-policy:always-off;
+ side-scroll:=EdgeScroll{edge:8px;x:8px;y:158px;width:parent.width - 16px;height:parent.height - 219px;content-height:403px + root.folder-space + root.list-space + (root.widgets-side.length>0 ? 41px + root.widgets-side.length*37px : 0px);
  T{x:14px;y:3px;height:25px;text:"资料库";font-size:12px;font-weight:700;color:#808086;}
  for item[i] in ["最近添加","艺人","专辑","全部歌曲","喜欢的歌曲","最近播放","常听歌曲"]:Nav{
  x:3px;y:32px + i*37px;width:root.side - 27px;title:item;icon:["time","artist","album","music","heart","list","star"][i];
@@ -627,7 +665,7 @@ export component Studio inherits Window {
  if root.browser==12:Rectangle{
  Rectangle{
  T{x:0;y:0;height:50px;text:"主页";font-size:31px;font-weight:800;}
- if root.albums.length>0:Btn{x:parent.width - 126px;y:8px;width:122px;text:"随机播放";icon:"shuffle";plain:true;fire=>{root.action("random",0);}}
+ if root.home-tools.length>0:Btn{x:parent.width - 155px;y:8px;width:150px;icon:"plugin";text:root.home-tools.length>1 ? "扩展" : root.home-tools[0].title;fire=>{root.widget("home","");}}
  if root.albums.length==0:Rectangle{
   y:54px;height:parent.height - 145px;
   Rectangle{width:88px;height:88px;y:parent.height*0.37 - 58px;border-radius:22px;background:@linear-gradient(145deg,#ff6981,#ec214a 60%,#d81842);drop-shadow-color:#ec244832;drop-shadow-blur:23px;drop-shadow-offset-y:7px;
@@ -640,21 +678,22 @@ export component Studio inherits Window {
    Btn{x:174px;width:126px;height:36px;border-radius:18px;text:"管理插件";icon:"plugin";fire=>{root.action("page",15);}}
   }
  }
- if root.albums.length>0:ScrollView{
- content-y <=> root.home-scroll;
- x:0;y:58px;width:100%;height:parent.height - 58px;horizontal-scrollbar-policy:always-off;
+ if root.albums.length>0:EdgeScroll{
+ edge:31px;content-y <=> root.home-scroll;
+ x:0;y:58px;width:100%;height:parent.height - 58px;
 
  content-height:root.home-height + 225px + root.recent-height;
- T{x:0;y:0;height:42px;text:"为你精选";font-size:21px;font-weight:700;}
+ T{x:0;y:0;height:42px;text:root.skin-heading;font-size:21px;font-weight:700;}
  for idx[i] in root.picks:Rectangle{
  property<Tile> a:root.albums[idx];
  property<bool> in-layout:i<root.home-cols;
  opacity:self.in-layout ? 1 : 0;
+ animate opacity{duration:root.flow-shelf ? 200ms : 0ms;easing:ease-out;}
  visible:self.opacity>0.001;
- animate opacity{duration:root.ease-resize ? 105ms : 0ms;easing:ease-out;}
+
  cache-rendering-hint:root.cache-covers;
- x:i*(root.home-tile + 18px);y:50px;width:root.home-tile;height:root.home-height;
- border-radius:14px;clip:true;background:#eeeef0;
+ x:round(i*(root.home-tile + 18px)/1px)*1px;y:50px;width:root.home-tile;height:self.width;
+ border-radius:root.skin-radius*1px;clip:true;background:#eeeef0;
  property<float> grow:featurehit.has-hover || play.has-hover ? 1.035 : 1;
  animate grow {duration:root.still ? 0ms : 270ms;easing:ease-out;}
  Art{width:100%;height:100%;transform-scale-x:parent.grow*100%;transform-scale-y:parent.grow*100%;pic:a.art;}
@@ -669,19 +708,23 @@ export component Studio inherits Window {
  }
  T{x:0;y:root.home-height + 77px;height:40px;text:"最近添加";font-size:21px;font-weight:700;}
  Btn{x:root.width - root.side - 166px;y:root.home-height + 81px;text:"查看全部";plain:true;fire=>{root.action("nav",0);}}
- Rectangle{x:0;y:root.home-height + 125px;width:100%;height:root.recent-height;cache-rendering-hint:root.cache-covers;
+ Rectangle{x:0;y:root.home-height + 125px;width:100%;height:root.recent-height;clip:true;cache-rendering-hint:root.cache-covers;
  for a[i] in root.albums:Rectangle{
- visible:i<root.columns*2;
- property<float> motion-col:mod(i,root.columns);
- property<float> motion-row:floor(i/root.columns);
- animate motion-col, motion-row{duration:root.ease-resize && i<12 ? 145ms : 0ms;easing:cubic-bezier(0.20,0.8,0.24,1);}
- x:self.motion-col*(root.w + 20px);y:self.motion-row*(root.w + 67px);width:root.w;height:root.w + 54px;
+ // Separate row instances let a cover exit and enter concurrently.
+ visible:i<ceil(root.grid-span)*2;
+ x:0;y:0;width:100%;height:100%;
+ for row in [0,1]:Rectangle{
+ opacity:row==0 ? clamp(root.grid-span - i,0,1) : clamp(i + 1 - root.grid-span,0,1)*clamp(root.grid-span*2 - i,0,1);
+ visible:self.opacity>0.001;
+ x:(i - row*root.grid-span)*root.stride;
+ y:row*(root.w + 67px);width:root.w;height:root.w + 54px;
  Art{x:0;y:0;width:root.w;height:root.w;pic:a.art;}
  T{x:0;y:root.w + 6px;height:20px;width:100%;text:a.name;font-weight:600;}
  T{x:0;y:root.w + 26px;height:20px;width:100%;text:a.sub;font-size:13px;color:#77777d;}
  recenthit:=TouchArea{mouse-cursor:pointer;clicked=>{root.action("album",i);}}
  recenthitsave:=TouchArea{x:10px;y:10px;width:32px;height:32px;mouse-cursor:pointer;accessible-role:button;accessible-label:"添加到播放列表";clicked=>{root.action("save-tile",i);}
  Rectangle{background:#fffffff2;border-radius:16px;opacity:recenthit.has-hover || parent.has-hover ? 1 : 0;Icon{name:"plus";ink:#e92749;}}}
+ }
  }
  }
  }
@@ -710,15 +753,11 @@ export component Studio inherits Window {
  T{x:parent.width/2 - 59px;width:118px;text:(root.chunk+1)+"  /  "+root.chunks;horizontal-alignment:center;}
  Btn{x:parent.width/2 + 68px;text:"下一页";plain:true;fire=>{root.action("chunk",1);}}}
  Rectangle{visible:root.grid;x:0;y:101px;width:parent.width;height:parent.height - (root.chunks>1 ? 142px : 101px);
- gridview:=ScrollView{x:0;y:0;height:100%;width:100%;horizontal-scrollbar-policy:always-off;content-height:102px + ceil(root.albums.length/root.columns)*(root.w + 73px);
+ gridview:=EdgeScroll{edge:31px;
+ scrolled=>{let index=round(-self.content-y/(root.w + 73px));root.grid-anchor=index*root.columns + floor(root.columns/2);root.grid-residual=-self.content-y - index*(root.w + 73px);}
+ x:0;y:0;height:100%;width:100%;content-height:102px + ceil(root.albums.length/root.columns)*(root.w + 73px);
  for a[i] in root.albums:Rectangle{
- property<float> motion-col:mod(i,root.columns);
- property<float> target-row:floor(i/root.columns);
- property<float> motion-row:self.target-row;
- property<length> target-y:gridview.content-y + self.target-row*(root.w + 73px);
- property<bool> near-view:self.target-y >= -(root.w + 73px) && self.target-y <= gridview.height + root.w + 73px;
- animate motion-col, motion-row{duration:root.ease-resize && self.near-view ? 145ms : 0ms;easing:cubic-bezier(0.20,0.8,0.24,1);}
- x:self.motion-col*(root.w + 20px);y:self.motion-row*(root.w + 73px);
+ x:round(mod(i,root.columns)*root.stride/1px)*1px;y:floor(i/root.columns)*(root.w + 73px);
  width:root.w;height:self.width + 64px;
  Art{x:0;y:0;width:parent.width;height:parent.width;pic:a.art;round:root.browser==10;}
  T{x:1px;y:parent.width + 7px;width:parent.width - 2px;height:20px;text:a.name;font-weight:600;font-size:14px;horizontal-alignment:root.browser==10 ? center : left;}
@@ -736,7 +775,7 @@ export component Studio inherits Window {
 
  Rectangle{visible:root.table && root.songs.length>0;x:0;y:82px + parent.offset;width:100%;height:parent.height - parent.offset - (root.chunks>1 ? 120px : 82px);
  for k[i] in ["歌曲","艺人","专辑","时长"]:T{x:[root.marks>0 ? 83px : 56px,(parent.width - 14px) * 0.39,(parent.width - 14px) * 0.60,parent.width - 119px][i];y:0;height:36px;width:110px;font-size:12px;font-weight:600;color:#737378;text:k;}
- tableview:=ScrollView{property<float> last:root.scroll-test;changed last=>{self.content-y=-max(0px,self.content-height - self.height)*self.last;}x:0;y:38px;height:parent.height - 38px;width:100%;content-height:102px + root.songs.length*53px;horizontal-scrollbar-policy:always-off;
+ tableview:=EdgeScroll{edge:31px;property<float> last:root.scroll-test;changed last=>{self.content-y=-max(0px,self.content-height - self.height)*self.last;}x:0;y:38px;height:parent.height - 38px;width:100%;content-height:102px + root.songs.length*53px;
  for song[i] in root.songs:Rectangle{x:0;y:i*53px;width:root.width - root.side - 76px;height:53px;
  // Keep the three nearest rows at either end for smooth scrolling.
  // Off-screen artwork and text need no widgets until they approach the viewport.
@@ -804,7 +843,7 @@ export component Studio inherits Window {
   delay:root.delay;lyric-directory:root.lyric-directory;mode:root.mode;speed:root.speed;
   eq:root.eq;preset:root.preset;effects:root.effects;scripts:root.scripts;chosen:root.chosen;
   devices:root.devices;checking-outputs:root.checking-outputs;output-missing:root.output-missing;device:root.device;
-  addons:root.addons;installing:root.installing;removing <=> root.removing;
+  addons:root.addons;market-open:root.market-open;addon-notice:root.addon-notice;installing:root.installing;removing <=> root.removing;
   manage(k,id,host)=>{root.manage(k,id,host);}
   action(k,n)=>{root.action(k,n);}
   named(k,s)=>{root.named(k,s);}
@@ -983,7 +1022,7 @@ export component Studio inherits Window {
  if root.queue-count>0:Btn{x:parent.width - 124px;y:43px;width:106px;text:"全部加入…";plain:true;white:queue-card.night;fire=>{root.action("save-queue",0);}}
  T{x:22px;y:51px;width:parent.width - 146px;height:22px;text:root.queue-count==0 ? "播放歌曲后会显示在这里" : (root.playing ? "正在播放" : "已暂停")+"   ·   "+(root.cursor+1)+" / "+root.queue-count;color:queue-card.night ? #ffffffc8 : #727277;font-size:13px;}
  if queue-card.night:Rectangle{x:20px;y:77px;height:1px;width:parent.width - 46px;background:#ffffff30;}
- queue-scroll:=ScrollView{x:12px;y:86px;width:parent.width - 24px;height:parent.height - 104px;horizontal-scrollbar-policy:always-off;content-height:root.queue-count*58px;
+ queue-scroll:=EdgeScroll{edge:12px;dark:queue-card.night;x:12px;y:86px;width:parent.width - 24px;height:parent.height - 104px;content-height:root.queue-count*58px;
  scrolled=>{root.queue-window();}
  for entry[i] in root.upcoming:Rectangle{
  property<int> pos:root.queue-first + i;
@@ -1070,7 +1109,7 @@ if page==4:Rectangle{
     if root.form-error!="":T{y:73px;height:21px;color:#bf223c;font-size:12px;text:root.form-error;}
     if parent.choices>0px:Rectangle{x:0px;y:95px;width:100%;height:list-editor.choices;
         T{y:0px;height:22px;text:"已有播放列表";color:#72727b;font-size:12px;font-weight:600;}
-        ScrollView{x:0px;y:26px;width:100%;height:parent.height - 26px;content-height:root.editable-lists.length*36px;horizontal-scrollbar-policy:always-off;
+        EdgeScroll{x:0px;y:26px;width:100%;height:parent.height - 26px;content-height:root.editable-lists.length*36px;
             for list[i] in root.editable-lists:Rectangle{x:0px;y:i*36px;width:356px;height:35px;border-radius:9px;
                 background:pick.has-hover || root.target==list ? #e8e8ee : transparent;
                 Icon{x:9px;name:"list";ink:#db294b;}
@@ -1112,7 +1151,7 @@ if page==4:Rectangle{
  }
  if root.widget-key!="":Rectangle{
   background:#0d0b1a45;TouchArea{clicked=>{root.widget-key="";}}
-  Rectangle{width:478px;height:min(root.height - 48px,258px + root.widget-rows.length*36px + (root.widget-choices.length>1 ? 43px : 0px));
+  Rectangle{width:root.widget-page ? min(940px,root.width - 68px) : 478px;height:root.widget-page ? root.height - 70px : min(root.height - 48px,258px + root.widget-rows.length*36px + (root.widget-choices.length>1 ? 43px : 0px));
    border-radius:24px;backdrop-blur:16px;background:#fffffff3;border-width:1px;border-color:#ffffffda;drop-shadow-blur:32px;drop-shadow-color:#16102142;drop-shadow-offset-y:10px;
    TouchArea{}
    Icon{x:26px;y:23px;width:19px;height:19px;ink:#e62b4d;name:"plugin";}
@@ -1121,16 +1160,25 @@ if page==4:Rectangle{
    if root.widget-choices.length>1:ScrollView{x:23px;y:54px;width:parent.width - 46px;height:42px;content-width:root.widget-choices.length*145px;vertical-scrollbar-policy:always-off;
     for which[i] in root.widget-choices:Btn{x:i*145px;y:0;width:136px;chosen:which.key==root.widget-key;text:which.title;fire=>{root.widget(root.widget-target,which.key);}}
    }
-   Rectangle{x:26px;y:root.widget-choices.length>1 ? 104px : 61px;width:parent.width - 52px;height:parent.height - self.y - 80px;
+   EdgeScroll{x:26px;y:root.widget-choices.length>1 ? 104px : 61px;width:parent.width - 52px;height:parent.height - self.y - 80px;content-height:96px + root.widget-lines*92px + root.widget-rows.length*36px;
     T{x:0;y:0;height:36px;width:100%;font-size:22px;font-weight:700;text:root.widget-title;}
     T{x:0;y:41px;height:50px;vertical-alignment:top;width:100%;color:#676770;wrap:word-wrap;text:root.widget-summary;}
-    for row[i] in root.widget-rows:Rectangle{x:0;y:96px+i*36px;height:36px;width:100%;
+    for block in root.widget-blocks:Rectangle{
+     x:parent.width*block.col/12;y:86px + block.line*92px;width:max(1px,parent.width*block.span/12 - 10px);height:82px;border-radius:15px;background:Skin.accent.transparentize(94%);clip:true;
+     T{x:16px;y:9px;width:parent.width - 28px;height:24px;color:#6d6879;font-size:13px;text:block.kind=="volume" ? "音量" : block.kind=="progress" ? "播放进度" : block.label;}
+     if block.kind=="metric" || block.kind=="text":T{x:16px;y:33px;width:parent.width - 28px;height:40px;font-size:block.kind=="metric" ? 22px : 14px;font-weight:block.kind=="metric" ? 700 : 500;text:block.value;}
+     if block.kind=="volume" || block.kind=="progress":Bar{x:19px;y:43px;width:max(1px,parent.width - 38px);ink:Skin.accent;ratio:block.kind=="volume" ? root.volume : root.position;
+      seek(v)=>{if block.kind=="volume"{root.action("volume",round(v*100));}else{root.action("seek",round(v*1000));}}}
+    }
+    for row[i] in root.widget-rows:Rectangle{x:0;y:96px + root.widget-lines*92px + i*36px;height:36px;width:100%;
      Rectangle{y:0;height:1px;background:#dcdce080;}
      T{x:0;width:107px;color:#74747a;text:row.label;}
      T{x:118px;width:parent.width - 118px;horizontal-alignment:right;font-weight:600;text:row.value;}
     }
    }
-   for action[i] in root.widget-actions:Btn{x:24px+i*145px;y:parent.height - 59px;width:136px;red:i==0;text:action;fire=>{root.choose-widget(i);}}
+   ScrollView{x:24px;y:parent.height - 62px;height:54px;width:parent.width - 48px;content-width:root.widget-actions.length*142px;vertical-scrollbar-policy:always-off;
+    for action[i] in root.widget-actions:Btn{x:i*142px;y:3px;width:136px;red:i==0;text:action;fire=>{root.choose-widget(i);}}
+   }
   }
  }
  if root.track-dragging:Rectangle{
@@ -1163,7 +1211,7 @@ if page==4:Rectangle{
    Btn{x:parent.width - 52px;y:19px;icon:"close";fire=>{root.action("cancel-source",0);}}
    T{x:26px;y:55px;height:24px;width:parent.width - 52px;font-size:13px;color:#727279;text:parent.choose ? "保留原文件，同名的不同歌曲会自动另存。" : "每个文件夹对应一个集合，全部歌曲会汇总所有集合。";}
    if root.sources.length==0:T{y:98px;height:38px;horizontal-alignment:center;color:#7b7b83;text:"尚未添加音乐文件夹";}
-   ScrollView{x:18px;y:90px;height:parent.height - 158px;width:parent.width - 36px;content-height:root.sources.length*64px;horizontal-scrollbar-policy:always-off;
+   EdgeScroll{x:18px;y:90px;height:parent.height - 158px;width:parent.width - 36px;content-height:root.sources.length*64px;
     for item[i] in root.sources:Rectangle{x:0;y:i*64px;height:62px;width:549px;border-radius:11px;background:open-folder.has-hover ? #efeff3 : root.collection==i && root.source-dialog==1 ? #ededf2 : transparent;
      Icon{x:11px;name:"folder";width:23px;height:23px;ink:#e9244b;}
      T{x:48px;y:9px;height:22px;width:parent.width - 222px;text:item.name + "   ·   " + item.count + " 首";font-size:14px;font-weight:600;}

@@ -363,7 +363,7 @@ fn library(u: &Studio, mode: &str) -> bool {
                 shot(u, "empty");
                 dispatch(u, "page", 15);
                 until(u, 150, indexed, |u| {
-                    assert!(u.get_addons().row_count() >= 7);
+                    assert_eq!(u.get_addons().row_count(), 3);
                     after(u, 420, |u| {
                         shot(u, "plugins");
                         assert!(plugins::current().is_empty());

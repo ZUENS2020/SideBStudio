@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["engine", "plugins/*"]
+members = ["engine"]
 exclude = ["vendor/i-slint-renderer-skia"]
 default-members = ["."]
 
@@ -13,8 +13,8 @@ edition = "2024"
 
 [workspace.dependencies]
 sideb-engine = { path = "engine" }
-lyric-api = { path = "plugins/lyric-api" }
-lyric-format = { path = "plugins/lyric-format" }
+lyric-api = { git = "https://github.com/ZUENS2020/SideB-SDK.git", rev = "c0624bfd66b98b6e9418f935419362b42363af1d" }
+lyric-format = { git = "https://github.com/ZUENS2020/SideB-SDK.git", rev = "c0624bfd66b98b6e9418f935419362b42363af1d" }
 slint = { version="=1.19.1", default-features=false, features=["std","backend-winit","renderer-software","unstable-winit-030","compat-1-2"] }
 rfd = { version = "0.15.4", default-features = false, features = ["xdg-portal", "async-std"] }
 rodio = { version = "=0.22.2", default-features = false, features=["playback"] }
@@ -65,7 +65,6 @@ slint={workspace=true,features=["renderer-skia-opengl"]}
 windows = {version="0.62.2", features=["Win32_Graphics_Dxgi","Win32_Graphics_Dxgi_Common","Win32_Graphics_Gdi","Win32_UI_WindowsAndMessaging"]}
 tray-icon = "0.21"
 global-hotkey = "0.7"
-vst3-host = { version="=0.12.0",default-features=false,optional=true }
 
 [dev-dependencies]
 lyric-format.workspace = true
@@ -85,11 +84,6 @@ path = "src/main.rs"
 name="gpui-player"
 path="src/bin/gpui-player.rs"
 required-features=["gpui"]
-
-[[bin]]
-name="side-b-fx"
-path="src/bin/side-b-fx.rs"
-required-features=["vst3-host"]
 
 [target.'cfg(windows)'.build-dependencies]
 embed-resource = "=3.0.12"

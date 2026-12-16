@@ -29,12 +29,13 @@ impl Shelf {
 // Home has exactly two rows of recent records. The recommendations may use
 // any index in the page, so request them separately and ahead of those rows.
 fn home_count(u: &Studio) -> usize {
-    2 * u.get_columns().max(3) as usize
+    // Warm the next column before it starts entering the viewport.
+    2 * (u.get_columns().max(3) as usize + 1)
 }
 fn featured(u: &Studio, a: &App) -> Vec<usize> {
     u.get_picks()
         .iter()
-        .take(u.get_home_cols() as usize)
+        .take(u.get_home_cols() as usize + 1)
         .filter_map(|i| a.shelf.source.get(i as usize)?.first().copied())
         .collect()
 }
@@ -152,7 +153,7 @@ fn load_art(u: &Studio, a: &mut App, ids: Vec<usize>) {
             .saturating_mul(32)
             .clamp(96, full)
     };
-    let card = bucket(u.get_home_target_tile() * 1.18 * 1.035);
+    let card = bucket(u.get_home_target_tile().max(u.get_home_card_height()) * 1.035);
     let recent = bucket(u.get_target_tile());
     let table = matches!(u.get_browser(), 1 | 11);
     let hero = if u.get_browser() == 11 {
@@ -395,7 +396,7 @@ pub fn rebuild(u: &Studio, a: &mut App) {
             pending.extend(
                 picks
                     .iter()
-                    .take(u.get_home_cols() as usize)
+                    .take(u.get_home_cols() as usize + 1)
                     .map(|i| groups[*i][0]),
             );
             u.set_picks(ModelRc::new(VecModel::from(

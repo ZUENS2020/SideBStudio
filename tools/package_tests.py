@@ -15,7 +15,7 @@ import time
 import wave
 from pathlib import Path
 
-from bundles import HERE, host_target, stage
+from bundles import HERE, host_target, stage, sdk_root
 
 
 def fixtures(folder):
@@ -98,10 +98,10 @@ def run(args, data):
     data.mkdir(parents=True, exist_ok=True)
     stage_dir = data / "stage"
     app, _ = stage(args.bin, stage_dir, host_target(), not args.without_sandbox)
-    sys.path.insert(0, str(HERE / "sdk"))
+    sys.path.insert(0, str(sdk_root() / "sdk"))
     from pack import package
 
-    package(HERE / "sdk/domain-example", stage_dir / "Plugins/domain-example.sbp")
+    package(sdk_root() / "sdk/domain-example", stage_dir / "Plugins/domain-example.sbp")
     fixture_provider = data / "synthetic-provider"
     fixture_provider.mkdir()
     # Verify grants and caching end-to-end without an HTTP request.

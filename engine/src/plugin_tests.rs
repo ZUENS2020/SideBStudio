@@ -225,3 +225,47 @@ fn script_packages_do_not_smuggle_native_code_or_inherit_grants() {
         assert!(f.store.install(&p).is_err());
     }
 }
+
+#[test]
+fn repair_trusted_worker_preserves_existing_data() {
+    let mut f = Fixture::new();
+    let m = f.manifest();
+    let p = f.pack(&m, true, &[(worker_name(), b"data")]);
+    let dest = f.store.root().join(&m.id);
+    fs::create_dir_all(&dest).unwrap();
+    fs::write(dest.join("note"), b"preserve").unwrap();
+    assert!(f.store.install(&p).is_err());
+    fs::write(dest.join(worker_name()), b"data").unwrap();
+    f.store.install(&p).unwrap();
+    assert!(!f.store.list()[0].enabled);
+    assert!(
+        fs::read_dir(f.store.root())
+            .unwrap()
+            .flatten()
+            .any(|d| d.path().join("note").exists())
+    );
+    f.store.enable(&m.id, true).unwrap();
+    f.store.uninstall(&m.id).unwrap();
+    assert!(f.store.list().is_empty());
+}
+
+#[test]
+fn detached_publisher_trust_binds_every_manifest_byte() {
+    use ring::signature::{Ed25519KeyPair, KeyPair};
+    let signer = Ed25519KeyPair::from_seed_unchecked(&[7; 32]).unwrap();
+    let body = br#"{"api":1,"id":"sample"}"#;
+    let mut msg = b"SideB-SBP-1\0".to_vec();
+    msg.extend_from_slice(body);
+    let sig = signer
+        .sign(&msg)
+        .as_ref()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect::<String>();
+    let raw = format!(r#"{{"api":1,"id":"sample","signature":"{sig}"}}"#);
+    let key = signer.public_key().as_ref();
+    assert!(verify_signature(raw.as_bytes(), &sig, key).is_ok());
+    assert!(verify_signature(raw.replace("sample", "edited").as_bytes(), &sig, key).is_err());
+    assert!(verify_signature(raw.as_bytes(), &sig, include_bytes!("official.ed25519")).is_err());
+    assert!(verify_signature(body, &sig, key).is_err());
+}

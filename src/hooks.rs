@@ -13,11 +13,25 @@ use std::{
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 struct Presentation {
+    page: bool,
     title: String,
     summary: String,
     badge: String,
+    blocks: Vec<Block>,
     rows: Vec<Detail>,
     actions: Vec<Choice>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Block {
+    col: u8,
+    row: u8,
+    span: u8,
+    kind: String,
+    #[serde(default)]
+    label: String,
+    #[serde(default)]
+    value: String,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -40,22 +54,45 @@ impl Presentation {
         short(&self.title, 72)
             && short(&self.summary, 280)
             && short(&self.badge, 12)
-            && self.rows.len() <= 8
+            && self.blocks.len() <= 48
+            && self.blocks.iter().enumerate().all(|(i, b)| {
+                (2..=12).contains(&b.span)
+                    && b.col <= 12 - b.span
+                    && b.row < 20
+                    && matches!(b.kind.as_str(), "metric" | "volume" | "progress" | "text")
+                    && short(&b.label, 48)
+                    && short(&b.value, 144)
+                    && !self.blocks[..i]
+                        .iter()
+                        .any(|a| a.row == b.row && a.col < b.col + b.span && b.col < a.col + a.span)
+            })
+            && self.rows.len() <= 48
             && self
                 .rows
                 .iter()
                 .all(|r| short(&r.label, 20) && short(&r.value, 144))
-            && self.actions.len() <= 3
+            && self.actions.len() <= 12
             && self.actions.iter().all(|a| {
                 !a.label.trim().is_empty()
                     && short(&a.label, 14)
                     && short(&a.value, 192)
                     && match a.kind.as_str() {
                         "search" => !a.value.is_empty(),
-                        "toggle" | "listen" | "queue" | "close" => a.value.is_empty(),
+                        "toggle" | "listen" | "queue" | "close" | "next" | "previous" | "mode"
+                        | "mute" | "like-now" | "mini" | "full" => a.value.is_empty(),
                         "navigate" => matches!(
                             a.value.as_str(),
-                            "songs" | "albums" | "artists" | "home" | "plugins"
+                            "songs"
+                                | "albums"
+                                | "artists"
+                                | "home"
+                                | "plugins"
+                                | "settings"
+                                | "eq"
+                                | "display"
+                                | "playback"
+                                | "favorites"
+                                | "recent"
                         ),
                         _ => false,
                     }
@@ -80,7 +117,7 @@ struct Job {
 }
 struct Hub {
     extensions: Vec<Plugin>,
-    send: SyncSender<Job>,
+    send: std::cell::LazyCell<SyncSender<Job>, Box<dyn FnOnce() -> SyncSender<Job>>>,
     last: History,
     badges: BTreeMap<String, String>,
     ticket: u64,
@@ -88,6 +125,7 @@ struct Hub {
     generation: u64,
 }
 thread_local! {
+    static READY:std::cell::Cell<bool>=const{std::cell::Cell::new(false)};
     static HUB:RefCell<Option<Hub>>=const{RefCell::new(None)};
     static GENERATION:std::cell::Cell<u64>=const{std::cell::Cell::new(0)};
 }
@@ -148,6 +186,7 @@ fn entries(h: &Hub, target: &str) -> Vec<Widget> {
     list
 }
 fn publish(u: &Studio, h: &Hub) {
+    u.set_home_tools(ModelRc::new(VecModel::from(entries(h, "home"))));
     u.set_widgets_side(ModelRc::new(VecModel::from(entries(h, "sidebar"))));
     u.set_widgets_player(!entries(h, "player").is_empty());
     u.set_widgets_track(!entries(h, "track").is_empty());
@@ -176,6 +215,20 @@ pub fn configure(u: &Studio) {
     });
     HUB.with_borrow_mut(|h| *h = None);
     u.set_widget_key("".into());
+    u.set_home_tools(ModelRc::default());
+    let skin = extensions
+        .iter()
+        .find_map(|p| p.info.appearance.clone())
+        .unwrap_or_default();
+    let rgb = |v: u32| slint::Color::from_rgb_u8((v >> 16) as u8, (v >> 8) as u8, v as u8);
+    use slint::Global;
+    ui::Skin::get(u).set_accent(rgb(skin.accent.unwrap_or(0xe52346)));
+    u.set_skin_canvas(rgb(skin.canvas.unwrap_or(0xffffff)));
+    u.set_skin_side(rgb(skin.sidebar.unwrap_or(0xf4f4f6)));
+    u.set_skin_width(skin.sidebar_width.unwrap_or(0).into());
+    u.set_skin_tile(skin.tile_width.unwrap_or(208).into());
+    u.set_skin_radius(skin.radius.unwrap_or(14).into());
+    u.set_skin_heading(skin.heading.unwrap_or_else(|| "为你精选".into()).into());
     u.set_widgets_side(ModelRc::default());
     u.set_widgets_track(false);
     u.set_widgets_player(false);
@@ -186,70 +239,97 @@ pub fn configure(u: &Studio) {
     let Some(worker) = plugins::by_kind("javascript") else {
         return;
     };
-    let (send, rx) = mpsc::sync_channel::<Job>(24);
     let weak = u.as_weak();
-    std::thread::spawn(move || {
-        while let Ok(job) = rx.recv() {
-            if !plugins::current().iter().any(|p| {
-                p.active()
-                    && p.info.id == job.plugin.info.id
-                    && p.info.files == job.plugin.info.files
-            }) {
-                continue;
-            }
-            let value = invoke(&worker, &job.plugin, &job.input).unwrap_or_else(|e| Presentation {
-                title: job.plugin.info.name.clone(),
-                summary: format!("无法显示此扩展 · {e}"),
-                ..Default::default()
-            });
-            let id = job.plugin.info.id;
-            if weak
-                .upgrade_in_event_loop(move |u| {
-                    HUB.with_borrow_mut(|s| {
-                        let Some(h) = s.as_mut().filter(|h| h.generation == generation) else {
-                            return;
-                        };
-                        if !value.badge.is_empty() && h.badges.get(&id) != Some(&value.badge) {
-                            h.badges.insert(id, value.badge);
-                            publish(&u, h)
-                        }
-                        if job.key.is_empty()
-                            || u.get_widget_key() != job.key
-                            || h.ticket != job.ticket
-                        {
-                            return;
-                        }
-                        u.set_widget_title(value.title.into());
-                        u.set_widget_summary(value.summary.into());
-                        u.set_widget_rows(ModelRc::new(VecModel::from(
-                            value
-                                .rows
-                                .into_iter()
-                                .map(|r| FieldValue {
-                                    label: r.label.into(),
-                                    value: r.value.into(),
-                                })
-                                .collect::<Vec<_>>(),
-                        )));
-                        u.set_widget_actions(ModelRc::new(VecModel::from(
-                            value
-                                .actions
-                                .iter()
-                                .map(|a| slint::SharedString::from(a.label.as_str()))
-                                .collect::<Vec<_>>(),
-                        )));
-                        h.actions = value.actions;
+    let start: Box<dyn FnOnce() -> SyncSender<Job>> = Box::new(move || {
+        let (send, rx) = mpsc::sync_channel::<Job>(24);
+        std::thread::spawn(move || {
+            while let Ok(job) = rx.recv() {
+                if !plugins::current().iter().any(|p| {
+                    p.active()
+                        && p.info.id == job.plugin.info.id
+                        && p.info.files == job.plugin.info.files
+                }) {
+                    continue;
+                }
+                let value =
+                    invoke(&worker, &job.plugin, &job.input).unwrap_or_else(|e| Presentation {
+                        title: job.plugin.info.name.clone(),
+                        summary: format!("无法显示此扩展 · {e}"),
+                        ..Default::default()
+                    });
+                let id = job.plugin.info.id;
+                if weak
+                    .upgrade_in_event_loop(move |u| {
+                        HUB.with_borrow_mut(|s| {
+                            let Some(h) = s.as_mut().filter(|h| h.generation == generation) else {
+                                return;
+                            };
+                            if !value.badge.is_empty() && h.badges.get(&id) != Some(&value.badge) {
+                                h.badges.insert(id, value.badge);
+                                publish(&u, h)
+                            }
+                            if job.key.is_empty()
+                                || u.get_widget_key() != job.key
+                                || h.ticket != job.ticket
+                            {
+                                return;
+                            }
+                            u.set_widget_page(value.page);
+                            u.set_widget_lines(
+                                value
+                                    .blocks
+                                    .iter()
+                                    .map(|b| i32::from(b.row) + 1)
+                                    .max()
+                                    .unwrap_or(0),
+                            );
+                            u.set_widget_blocks(ModelRc::new(VecModel::from(
+                                value
+                                    .blocks
+                                    .into_iter()
+                                    .map(|b| UiBlock {
+                                        col: b.col.into(),
+                                        line: b.row.into(),
+                                        span: b.span.into(),
+                                        kind: b.kind.into(),
+                                        label: b.label.into(),
+                                        value: b.value.into(),
+                                    })
+                                    .collect::<Vec<_>>(),
+                            )));
+                            u.set_widget_title(value.title.into());
+                            u.set_widget_summary(value.summary.into());
+                            u.set_widget_rows(ModelRc::new(VecModel::from(
+                                value
+                                    .rows
+                                    .into_iter()
+                                    .map(|r| FieldValue {
+                                        label: r.label.into(),
+                                        value: r.value.into(),
+                                    })
+                                    .collect::<Vec<_>>(),
+                            )));
+                            u.set_widget_actions(ModelRc::new(VecModel::from(
+                                value
+                                    .actions
+                                    .iter()
+                                    .map(|a| slint::SharedString::from(a.label.as_str()))
+                                    .collect::<Vec<_>>(),
+                            )));
+                            h.actions = value.actions;
+                        })
                     })
-                })
-                .is_err()
-            {
-                break;
+                    .is_err()
+                {
+                    break;
+                }
             }
-        }
+        });
+        send
     });
     let h = Hub {
         extensions,
-        send,
+        send: std::cell::LazyCell::new(start),
         last: Default::default(),
         badges: Default::default(),
         ticket: 0,
@@ -261,6 +341,9 @@ pub fn configure(u: &Studio) {
 }
 pub fn notify(u: &Studio, d: &Deck, extra: Option<&'static str>) {
     HUB.with_borrow_mut(|state| {
+        if !READY.get() {
+            return;
+        }
         let Some(h) = state.as_mut() else { return };
         let mut events = vec![];
         let old = &h.last;
@@ -331,6 +414,9 @@ fn select(u: &Studio, target: &str, key: &str) {
         input["id"] = json!(command);
         input["target"] = json!(target);
         u.set_widget_target(target.into());
+        u.set_widget_page(false);
+        u.set_widget_lines(0);
+        u.set_widget_blocks(ModelRc::default());
         u.set_widget_title(item.title.clone());
         u.set_widget_summary("正在读取…".into());
         u.set_widget_rows(ModelRc::default());
@@ -353,6 +439,13 @@ fn select(u: &Studio, target: &str, key: &str) {
     })
 }
 pub fn bind(u: &Studio) {
+    let initial = u.as_weak();
+    Timer::single_shot(Duration::from_millis(1250), move || {
+        READY.set(true);
+        if let Some(u) = initial.upgrade() {
+            APP.with_borrow(|a| notify(&u, &a.d, None))
+        }
+    });
     let weak = u.as_weak();
     u.on_widget(move |target, key| {
         if let Some(u) = weak.upgrade() {
@@ -372,7 +465,15 @@ pub fn bind(u: &Studio) {
         u.set_widget_key("".into());
         if let Some((kind, value)) = action {
             match kind.as_str() {
-                "toggle" => dispatch(&u, "toggle", 0),
+                "toggle" | "mode" | "mute" | "like-now" => dispatch(&u, &kind, 0),
+                "full" => {
+                    if u.get_page() != 2 {
+                        dispatch(&u, "listen", 0)
+                    }
+                    dispatch(&u, "full", 0)
+                }
+                "next" | "previous" => dispatch(&u, "next", if kind == "next" { 1 } else { -1 }),
+                "mini" => dispatch(&u, "page", 4),
                 "queue" => {
                     if !u.get_panel() {
                         dispatch(&u, "panel", 0)
@@ -394,8 +495,15 @@ pub fn bind(u: &Studio) {
                     if u.get_page() == 2 {
                         dispatch(&u, "listen", 0)
                     }
-                    if value == "plugins" {
-                        dispatch(&u, "page", 15)
+                    if let Some(page) = match value.as_str() {
+                        "plugins" => Some(15),
+                        "settings" => Some(16),
+                        "eq" => Some(3),
+                        "display" => Some(14),
+                        "playback" => Some(8),
+                        _ => None,
+                    } {
+                        dispatch(&u, "page", page)
                     } else {
                         dispatch(
                             &u,
@@ -404,6 +512,8 @@ pub fn bind(u: &Studio) {
                                 "songs" => 3,
                                 "albums" => 2,
                                 "artists" => 1,
+                                "favorites" => 4,
+                                "recent" => 5,
                                 _ => 7,
                             },
                         )

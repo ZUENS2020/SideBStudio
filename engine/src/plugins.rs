@@ -35,7 +35,31 @@ pub const EVENTS: &[&str] = &[
 ];
 #[derive(Clone, Debug, Serialize, Deserialize, Default, PartialEq)]
 #[serde(deny_unknown_fields)]
+pub struct Appearance {
+    #[serde(default)]
+    pub accent: Option<u32>,
+    #[serde(default)]
+    pub sidebar: Option<u32>,
+    #[serde(default)]
+    pub canvas: Option<u32>,
+    #[serde(default)]
+    pub sidebar_width: Option<u16>,
+    #[serde(default)]
+    pub tile_width: Option<u16>,
+    #[serde(default)]
+    pub radius: Option<u16>,
+    #[serde(default)]
+    pub heading: Option<String>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize, Default, PartialEq)]
+#[serde(deny_unknown_fields)]
 pub struct Manifest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_commit: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signature: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub appearance: Option<Appearance>,
     pub api: u32,
     pub id: String,
     pub name: String,
@@ -143,6 +167,29 @@ pub fn domain_name(s: &str) -> bool {
                     .all(|v| v.is_ascii_lowercase() || v.is_ascii_digit() || v == b'-')
         })
 }
+// SBP v1: Ed25519 over a domain separator and the exact unsigned manifest
+// bytes. The signature is the last JSON field; do not reserialize untrusted
+// JSON. Every worker hash, capability, platform and source SHA is covered.
+fn verify_signature(raw: &[u8], sig: &str, key: &[u8]) -> Result<()> {
+    if sig.len() != 128 || !sig.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err("官方签名格式错误".into());
+    }
+    let tail = format!(",\"signature\":\"{sig}\"}}");
+    let body = raw
+        .strip_suffix(tail.as_bytes())
+        .ok_or("签名清单格式错误")?;
+    let mut msg = b"SideB-SBP-1\0".to_vec();
+    msg.extend_from_slice(body);
+    msg.push(b'}');
+    let mut signature = [0u8; 64];
+    for (i, byte) in signature.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&sig[i * 2..i * 2 + 2], 16)?;
+    }
+    ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, key)
+        .verify(&msg, &signature)
+        .map_err(|_| "官方插件签名校验失败".into())
+}
+
 impl Manifest {
     pub fn script(&self) -> bool {
         matches!(
@@ -155,6 +202,21 @@ impl Manifest {
             return Err("插件清单超出上限".into());
         }
         let m: Self = serde_json::from_slice(raw)?;
+        let signed = match (&m.source_commit, &m.signature) {
+            (None, None) => false,
+            (Some(rev), Some(sig))
+                if rev.len() == 40
+                    && rev.bytes().all(|b| b.is_ascii_hexdigit())
+                    && rev.bytes().any(|b| b != b'0') =>
+            {
+                verify_signature(raw, sig, include_bytes!("official.ed25519"))?;
+                true
+            }
+            _ => return Err("插件来源或签名不完整".into()),
+        };
+        if m.kind == "scripts" {
+            return Err("旧版 Python / Node 运行时已停用，请使用 JavaScript 插件".into());
+        }
         if m.api != 1
             || (m.probe_batch && m.kind != "decoder")
             || !valid_id(&m.id)
@@ -181,6 +243,21 @@ impl Manifest {
         if m.kind == "frontend" || m.id == "studio" {
             return Err("完整界面已经内置，无需安装旧版 Studio".into());
         }
+        if let Some(a) = &m.appearance
+            && (m.kind != "js-ui"
+                || a.sidebar_width.is_some_and(|v| !(197..=260).contains(&v))
+                || a.tile_width.is_some_and(|v| !(165..=285).contains(&v))
+                || a.radius.is_some_and(|v| v > 36)
+                || a.heading
+                    .as_ref()
+                    .is_some_and(|s| s.chars().count() > 24 || s.chars().any(char::is_control))
+                || a.accent.is_some_and(|v| v > 0xffffff)
+                || [a.sidebar, a.canvas].into_iter().flatten().any(|v| {
+                    v > 0xffffff || v & 255 < 190 || (v >> 8) & 255 < 190 || v >> 16 < 190
+                }))
+        {
+            return Err("界面主题参数超出范围".into());
+        }
         if m.kind == "js-ui" {
             let mut ids = BTreeSet::new();
             if m.placements.is_empty()
@@ -188,7 +265,7 @@ impl Manifest {
                 || m.placements.iter().any(|p| {
                     !matches!(
                         p.target.as_str(),
-                        "sidebar" | "track" | "player" | "settings"
+                        "sidebar" | "track" | "player" | "settings" | "home"
                     ) || !valid_id(&p.id)
                         || !ids.insert(&p.id)
                         || p.title.trim().is_empty()
@@ -256,8 +333,14 @@ impl Manifest {
             if !m.platforms.contains(&target()) {
                 return Err(format!("此插件不支持 {}", target()).into());
             }
-            if !pins.contains(&sha(raw)) {
-                return Err("此版本未收录这个原生插件，已拒绝执行".into());
+            let digest = sha(raw);
+            if !signed
+                && !pins.contains(&digest)
+                && !include_str!("legacy-windows.txt")
+                    .lines()
+                    .any(|pin| pin == digest)
+            {
+                return Err("原生插件未受信任，需有效官方签名或随包指纹".into());
             }
             if !m.files.contains_key(worker_name())
                 || m.files.len() > 512
@@ -286,6 +369,9 @@ impl Plugin {
     pub fn executable(&self) -> Result<PathBuf> {
         if !self.active() || self.info.kind == "sidecar" || self.info.script() {
             return Err("插件未启用".into());
+        }
+        if self.info.files.len() > 1 {
+            verify(&self.dir, &self.info)?;
         }
         let file = self.dir.join(worker_name());
         if !regular(&file) || self.info.files.get(worker_name()) != Some(&digest(&file)?) {
@@ -442,6 +528,12 @@ impl Store {
             catalog,
         }
     }
+    pub fn market_manifest(&self, raw: &[u8]) -> Result<Manifest> {
+        Manifest::parse(raw, &self.pins)
+    }
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
     fn path(&self, id: &str) -> Result<PathBuf> {
         if !valid_id(id) {
             return Err("插件标识无效".into());
@@ -451,6 +543,9 @@ impl Store {
     /// Inventory before resolving dependencies. Used only when migrating a
     /// profile that referenced older, now retired plug-in types.
     pub fn installed(&self) -> Vec<Plugin> {
+        self.inventory(true)
+    }
+    fn inventory(&self, check: bool) -> Vec<Plugin> {
         let mut out = vec![];
         let Ok(dirs) = fs::read_dir(&self.root) else {
             return out;
@@ -478,6 +573,7 @@ impl Store {
             match parsed {
                 Ok(m) if m.id == id => {
                     if p.enabled
+                        && check
                         && let Err(e) = verify(&dir, &m)
                     {
                         p.problem = e.to_string();
@@ -498,7 +594,10 @@ impl Store {
         out
     }
     pub fn list(&self) -> Vec<Plugin> {
-        let mut out = self.installed();
+        self.resolve(true)
+    }
+    fn resolve(&self, check: bool) -> Vec<Plugin> {
+        let mut out = self.inventory(check);
         for _ in 0..out.len() {
             let kinds: BTreeSet<_> = out
                 .iter()
@@ -556,10 +655,18 @@ impl Store {
             return Err("插件目录无效".into());
         }
         let dest = self.path(&info.id)?;
-        if dest.exists() && (!directory(&dest) || !regular(&dest.join("plugin.json"))) {
-            return Err("同名目录已存在".into());
+        let repair = dest.exists() && !regular(&dest.join("plugin.json"));
+        if dest.exists() && !directory(&dest) {
+            return Err("插件目录无效".into());
         }
-        if dest.exists() {
+        if repair {
+            // Never claim arbitrary same-name directories. An interrupted uninstall
+            // can leave a locked native worker after removing its manifest.
+            if !info.files.contains_key(worker_name()) || verify(&dest, &info).is_err() {
+                return Err("同名目录不完整且内容不匹配，请先备份并移出该目录".into());
+            }
+        }
+        if dest.exists() && !repair {
             let old: Manifest = serde_json::from_slice(&read_small(&dest.join("plugin.json"))?)?;
             if old.kind != info.kind {
                 return Err("已有同名的其他类型插件，请先移除它".into());
@@ -568,9 +675,14 @@ impl Store {
         let staging = self
             .root
             .join(format!(".new-{}-{}", info.id, std::process::id()));
-        let backup = self
-            .root
-            .join(format!(".old-{}-{}", info.id, std::process::id()));
+        let backup = self.root.join(format!(
+            ".old-{}-{}-{}",
+            info.id,
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)?
+                .as_nanos()
+        ));
         fs::create_dir(&staging)?;
         let result = (|| -> Result<()> {
             let mut left = if info.script() {
@@ -598,6 +710,15 @@ impl Store {
                 }
             }
             verify(&staging, &info)?;
+            #[cfg(windows)]
+            if info.files.contains_key(worker_name()) {
+                for lib in ["vcruntime140.dll", "vcruntime140_1.dll"] {
+                    let src = platform::app_dir().join(lib);
+                    if regular(&src) && !info.files.contains_key(lib) {
+                        fs::copy(src, staging.join(lib))?;
+                    }
+                }
+            }
             fs::write(staging.join("plugin.json"), raw)?;
             File::create_new(staging.join("disabled"))?;
             let replacing = dest.exists();
@@ -610,7 +731,7 @@ impl Store {
                 }
                 return Err(e.into());
             }
-            if replacing {
+            if replacing && !repair {
                 let _ = fs::remove_dir_all(&backup);
             }
             Ok(())
@@ -667,7 +788,16 @@ impl Store {
         if !directory(&dir) || !regular(&dir.join("plugin.json")) {
             return Err("插件目录无效".into());
         }
-        fs::remove_dir_all(dir)?;
+        // Detach the whole plugin before cleanup. A running worker can be locked on Windows.
+        let removed = self.root.join(format!(
+            ".removed-{id}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)?
+                .as_nanos()
+        ));
+        fs::rename(dir, &removed).map_err(|e| format!("插件仍在使用，请切换歌曲后重试 · {e}"))?;
+        let _ = fs::remove_dir_all(removed);
         Ok(())
     }
 }
@@ -675,7 +805,7 @@ impl Store {
 type Shared = Arc<Vec<Plugin>>;
 fn registry() -> &'static RwLock<Shared> {
     static REG: OnceLock<RwLock<Shared>> = OnceLock::new();
-    REG.get_or_init(|| RwLock::new(Arc::new(Store::local().list())))
+    REG.get_or_init(|| RwLock::new(Arc::new(Store::local().resolve(false))))
 }
 pub fn current() -> Shared {
     registry().read().unwrap().clone()

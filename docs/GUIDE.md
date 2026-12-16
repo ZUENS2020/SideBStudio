@@ -1,16 +1,14 @@
 # Side B 使用手册
 
-[下载最新版本](https://github.com/ZUENS2020/SideBStudio/releases/latest) · [更新记录](https://github.com/ZUENS2020/SideBStudio/blob/main/CHANGELOG.md) · [插件开发](https://github.com/ZUENS2020/SideBStudio/blob/main/sdk/README.md) · [构建与测试](https://github.com/ZUENS2020/SideBStudio/blob/main/docs/TESTS.md)
+[下载最新版本](https://github.com/ZUENS2020/SideBStudio/releases/latest) · [更新记录](https://github.com/ZUENS2020/SideBStudio/blob/main/CHANGELOG.md) · [插件开发](https://github.com/ZUENS2020/SideB-SDK) · [构建与测试](https://github.com/ZUENS2020/SideBStudio/blob/main/docs/TESTS.md)
 
 Side B 是一款本地桌面音乐播放器。打开程序直接进入完整资料库。首页、专辑、艺人、歌曲、喜欢、最近播放、普通和智能播放列表、队列、十段均衡器、迷你模式与沉浸播放页都在同一个窗口中。播放独立于壁纸和系统播放器。默认离线，重新打开时恢复位置并保持暂停。
 
 ## 开始使用
 
 - **Windows x64**　解压便携版到可写目录，双击 `SideB.exe`。请完整解压，保留 `portable.flag`、`sideb.catalog.json` 和图形运行库。安装版运行 `SideB-Setup-x64.exe`，在开始菜单打开 Side B。托盘可用时，关窗可继续播放，完全退出可用托盘菜单或「设置 → 关于 → 退出」。
-- **Linux x86_64**　解压 `SideB-Linux-x86_64.tar.gz`，进入 `SideB` 运行 `./SideB`。需要 glibc 2.35 或更新版本、桌面环境、ALSA、Fontconfig 和合适的中文字体。选择文件使用桌面门户。如显卡驱动不支持默认渲染器，可试 `SLINT_BACKEND=winit-software ./SideB`。
-- **macOS**　Apple 芯片选择 aarch64，Intel 选择 x86_64。解压后打开 Side B。
 
-Windows 和 Linux 的左上角有三枚窗口按钮。红色关闭窗口，有托盘时继续后台播放。黄色最小化，绿色最大化或还原。拖动顶部空白处移动窗口，双击切换大小。迷你模式固定为 540 × 146，点图钉切换置顶，返回大窗自动解除置顶。再次进入小窗会保留本次置顶选择。歌曲有时间轴时，第二行显示当前歌词；点「原 / 译」切换原文和译文，缺少译文时显示原文。点绿色按钮可回到完整窗口。播放页全屏时隐藏三色按钮，按 F 或 F11 退出全屏。macOS 使用系统窗口控件。
+Windows 的左上角有三枚窗口按钮。红色关闭窗口，有托盘时继续后台播放。黄色最小化，绿色最大化或还原。拖动顶部空白处移动窗口，双击切换大小。迷你模式固定为 540 × 146，点图钉切换置顶，返回大窗自动解除置顶。再次进入小窗会保留本次置顶选择。歌曲有时间轴时，第二行显示当前歌词；点「原 / 译」切换原文和译文，缺少译文时显示原文。点绿色按钮可回到完整窗口。播放页全屏时隐藏三色按钮，按 F 或 F11 退出全屏。
 
 第一次点「添加音乐文件夹」，播放器会递归读取标签、时长和封面并监听目录变化。可以继续添加其他目录。音乐文件保持原样。点歌曲开始播放，点底部封面或歌名进入播放页。点封面切换歌词，滚轮浏览，点击歌词行可跳到对应时间。右下角可打开队列。
 
@@ -25,7 +23,7 @@ Windows 和 Linux 的左上角有三枚窗口按钮。红色关闭窗口，有�
 - 点侧栏「音乐文件夹」旁的「＋」，可一次选取多个文件夹，也可分次添加。集合沿用目录名，包含子目录的歌曲。点击标题或箭头展开、收起集合。箭头朝下表示已展开，朝右表示已收起，重新打开会保留状态。在「设置 → 通用 → 音乐文件夹」查看路径、重新扫描或移除集合。
 - 「全部歌曲」汇总所有集合。同一文件同时属于父目录和子目录时只显示一次。独立副本有各自的文件路径，会分别收录。
 - 进入集合后点「添加歌曲」选择一首或多首音频，也可以把文件拖入打开的集合。Windows 上还可以把文件直接拖到侧栏的目标文件夹。拖到「全部歌曲」页面后会让你选择目标。
-- 在歌曲表里直接拖一行到侧栏文件夹，或按住 Ctrl（macOS 用 ⌘）逐首多选、Shift 连选，再拖入另一集合。也可点击「复制到…」。Ctrl+A 选择当前列表的所有歌曲，Esc 取消选择。选择多首后，点「加入列表…」可选已有播放列表或输入新名称。右键歌曲或点行尾的「…」可安排下一首、加入队列或选择复制目标。
+- 在歌曲表里直接拖一行到侧栏文件夹，或按住 Ctrl逐首多选、Shift 连选，再拖入另一集合。也可点击「复制到…」。Ctrl+A 选择当前列表的所有歌曲，Esc 取消选择。选择多首后，点「加入列表…」可选已有播放列表或输入新名称。右键歌曲或点行尾的「…」可安排下一首、加入队列或选择复制目标。
 - 添加歌曲只复制选中的音频，内嵌封面和标签会随文件保留。已有同名同内容的歌曲会跳过，内容不同会自动加编号。移除集合只取消收录，磁盘文件保留。自定义播放列表只记录引用，不会复制文件。
 
 ## 设置与显示
@@ -42,7 +40,7 @@ Windows 构建从 [Electron v43.9.2](https://github.com/electron/electron/releas
 
 ## 按需添加功能
 
-Windows 安装版离线附带应用所需的 VC++ 运行库及 10 个基础插件，包括本地歌词、翻译文件读取、NCM、JavaScript 和 LRCLIB。联网权限默认关闭。便携版或需要额外插件时，将同一版本和平台的 `-Plugins.zip` 解开，把 `Plugins` 目录放在程序旁边，在「设置 → 插件」中点「安装并启用」。也可点「从文件安装」选择一个或多个 `.sbp`，此路径安装或更新的插件需要手动启用。有依赖时请先启用依赖。旧版 `studio.sbp` 已停用，完整界面随主程序启动。
+安装版和便携版随附 [Side B Essentials](https://github.com/ZUENS2020/SideB-Essentials)，包含本地歌词、双语对齐与 JavaScript 引擎。新资料库可离线使用，无需先下载插件。打开「设置 → 插件」可选「从文件安装」或「插件市场」。市场固定使用 [SideB-Plugins](https://github.com/ZUENS2020/SideB-Plugins)，打开时通过系统 curl 拉取目录，点击单项后从作者仓库锁定的提交下载，校验 SHA-256 与清单后启用，网络权限需另行授权。离线安装可选择同一发布版本和平台的 .sbp 文件，安装后手动启用。停用或启用插件无需重启，音效和解码器下次载入曲目时应用。已安装的可选插件不会因升级主动删除。
 
 | 功能 | 所需插件 |
 | --- | --- |
@@ -54,7 +52,7 @@ Windows 安装版离线附带应用所需的 VC++ 运行库及 10 个基础插�
 | 已有译文的时间对齐和显示 | 一个歌词来源与 `translation.sbp`。不自动生成翻译 |
 | 自动从 LRCLIB 补充时间轴 | `javascript.sbp` 与 `lrclib.sbp`，另需为该插件授权 `lrclib.net` |
 | JS 命令、歌词脚本或界面扩展 | `javascript.sbp` 与对应脚本包，可试 `track-inspector.sbp` 曲目信息卡 |
-| Windows x64 Python、Node 脚本或 VST3 效果器 | 分别启用 `scripts.sbp` 或 `effects.sbp`，运行条件见 [SDK](../sdk/README.md) |
+| Windows x64 VST3 效果器 | 启用 `effects.sbp`，运行条件见 [SDK](../sdk/README.md) |
 
 ## 自动匹配歌词
 
@@ -72,8 +70,6 @@ Windows 安装版离线附带应用所需的 VC++ 运行库及 10 个基础插�
 | --- | --- |
 | Windows 便携版 | 程序旁的 `Data` |
 | Windows 安装版 | `%LOCALAPPDATA%\SideB` |
-| Linux | `$XDG_DATA_HOME/SideB`，通常为 `~/.local/share/SideB` |
-| macOS | `~/Library/Application Support/SideB` |
 
 退出程序和托盘后备份整个用户目录。`library.sqlite` 保存曲库、队列、歌单、历史和进度。程序旁的 `Plugins` 存放可选安装包，用户目录的 `Plugins` 存放已安装插件与授权。移除插件保留音乐文件和歌单。原生插件需与发行清单匹配。只安装可信扩展，逐插件和域名管理授权。
 

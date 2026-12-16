@@ -1,25 +1,14 @@
 """Build optional .sbp packages and a separate, offline release catalog."""
 
 import argparse
-import hashlib
+import subprocess
 import json
 import platform
 import shutil
-import stat
 import zipfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parents[1]
-NATIVE = {
-    "ncm": "sideb-ncm",
-    "converter": "sideb-converter",
-    "lyrics": "sideb-lyrics",
-    "cloudmusic": "sideb-cloudmusic",
-    "translation": "sideb-translation",
-    "javascript": "sideb-javascript",
-}
-
-
 def host_target():
     os_name = {"Darwin": "macos", "Linux": "linux", "Windows": "windows"}[
         platform.system()
@@ -30,84 +19,41 @@ def host_target():
     return f"{os_name}-{arch}"
 
 
-def sha(data):
-    return hashlib.sha256(data).hexdigest()
-
-
-def entry(z, name, data):
-    info = zipfile.ZipInfo(name, (2026, 1, 1, 0, 0, 0))
-    info.external_attr = (stat.S_IFREG | 0o644) << 16
-    z.writestr(info, data, compress_type=zipfile.ZIP_DEFLATED, compresslevel=5)
+def sdk_root():
+    host = subprocess.check_output(["rustc", "-vV"], text=True).split("host: ")[1].splitlines()[0]
+    meta = json.loads(subprocess.check_output([
+        "cargo", "metadata", "--locked", "--format-version", "1", "--filter-platform", host,
+    ]))
+    api = next(p for p in meta["packages"] if p["name"] == "lyric-api")
+    return Path(api["manifest_path"]).parents[2]
 
 
 def packages(release, root, target, sandbox=True):
-    win = target.startswith("windows-")
-    suffix = ".exe" if win else ""
-    worker = "worker" + suffix
+    from essentials import BASIC, CACHE, fetch, materialize, sha
+
+    lock = json.loads((HERE / "tools/official.lock.json").read_bytes())
     out = root / "Plugins"
     out.mkdir(parents=True, exist_ok=True)
-    catalog = []
+    CACHE.mkdir(parents=True, exist_ok=True)
     files = []
-
-    def add(folder, data):
-        manifest = json.loads(
-            (HERE / folder / "plugin.json").read_text(encoding="utf-8")
-        )
-        if data:
-            manifest.update(
-                platforms=[target],
-                files={name: sha(file.read_bytes()) for name, file in data.items()},
-            )
-        raw = json.dumps(
-            manifest, sort_keys=True, ensure_ascii=False, separators=(",", ":")
-        ).encode()
-        if data:
-            catalog.append(sha(raw))
-        path = out / (manifest["id"] + ".sbp")
-        with zipfile.ZipFile(path, "w") as z:
-            entry(z, "plugin.json", raw)
-            for name, file in sorted(data.items()):
-                entry(z, name, file.read_bytes())
-        with zipfile.ZipFile(path) as z:
-            assert not z.testzip()
-        files.append(path)
-
-    for addon, binary in NATIVE.items():
-        add("plugins/" + addon, {worker: release / (binary + suffix)})
-    if target == "windows-x86_64" and sandbox:
-        helper = release / "side-b-worker.exe"
-        scripts = {worker: helper}
-        for name in [
-            "python.exe",
-            "python314.dll",
-            "vcruntime140.dll",
-            "vcruntime140_1.dll",
-            "python314.zip",
-            "python314._pth",
-            "LICENSE.txt",
-        ]:
-            scripts["python/" + name] = release / "python" / name
-        for p in (HERE / "sdk/scripts").iterdir():
-            if p.suffix in (".py", ".js"):
-                scripts["scripts/" + p.name] = p
-        add("sandbox/scripts", scripts)
-        add(
-            "sandbox/effects",
-            {worker: helper, "side-b-fx.exe": release / "side-b-fx.exe"},
-        )
-    import sys
-
-    sys.path.insert(0, str(HERE / "sdk"))
-    from pack import package
-
-    for project in ("sidecar", "artist", "lined", "lrclib", "track-inspector"):
-        folder = HERE / "sdk" / project
-        meta = json.loads((folder / "plugin.json").read_text(encoding="utf-8"))
-        files.append(package(folder, out / (meta["id"] + ".sbp")))
-    (root / "sideb.catalog.json").write_text(
-        json.dumps(sorted(catalog)) + "\n", encoding="utf-8"
-    )
-    return files
+    for name, pin in lock["targets"][target].items():
+        if name in BASIC or (name == "effects" and not sandbox):
+            continue
+        digest = pin["sha256"]
+        cached = CACHE / (digest + ".sbp")
+        if not cached.exists():
+            data = fetch(f"SideB-Official-Plugins/{lock['commit']}/releases/{lock['source']}/{pin['path']}", digest)
+            cached.write_bytes(data)
+        if sha(cached.read_bytes()) != digest:
+            raise ValueError("Invalid cached package " + name)
+        with zipfile.ZipFile(cached) as z:
+            m = json.loads(z.read("plugin.json"))
+            if m["id"] != name or ("worker.exe" in m["files"] and
+                    (not m.get("signature") or m["source_commit"] != lock["source"] or m["platforms"] != [target])):
+                raise ValueError("Invalid pinned manifest " + name)
+        files.append(Path(shutil.copyfile(cached, out / (name + ".sbp"))))
+    materialize(target, root, files)
+    return files + [out / (name + ".sbp") for name in BASIC]
 
 
 def stage(release, root, target, sandbox=True):

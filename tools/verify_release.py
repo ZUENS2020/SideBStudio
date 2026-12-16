@@ -10,6 +10,9 @@ import zipfile
 from pathlib import Path, PurePosixPath
 
 
+from essentials import pins as essential_pins, validate as validate_essential
+
+
 def digest(data):
     return hashlib.sha256(data).hexdigest()
 
@@ -66,9 +69,17 @@ def core(archive):
             files = {f.name: tar.extractfile(f).read() for f in tar if f.isfile()}
             assert len(files) == len(tar.getmembers())
             assert tar.getmember("SideB/SideB").mode == 0o755
+    platform = archive.name.removesuffix(".tar.gz").removesuffix(".zip").removeprefix("SideB-").lower()
+    prefix = "SideB/Side B.app/Contents/Resources/" if platform.startswith("macos-") else "SideB/"
+    locked = essential_pins(platform)
+    bundled = {f"{prefix}Plugins/{key}.sbp" for key in locked}
+    assert {name for name in files if name.endswith(".sbp") or "Plugins" in PurePosixPath(name).parts} == bundled
+    trusted = set(json.loads(files[prefix + "sideb.catalog.json"]))
+    for key, pin in locked.items():
+        raw = files[f"{prefix}Plugins/{key}.sbp"]
+        assert validate_essential(raw, platform, key, pin) in trusted
     for name in files:
         clean(name)
-        assert not name.endswith(".sbp") and "Plugins" not in PurePosixPath(name).parts
     notice = files["SideB/NOTICE.txt"]
     assert b"Local changes to the Skia renderer" in notice
     assert any(
@@ -97,7 +108,7 @@ def core(archive):
             offset = int.from_bytes(pe[60:64],"little")
             assert pe[:2] == b"MZ" and pe[offset:offset+6] == b"PE\0\0\x64\x86"
         assert b"ANGLE" in files["SideB/LICENSES.chromium.html"]
-    assert set(files) == expected
+    assert set(files) == expected | bundled
     return set(json.loads(files["SideB/sideb.catalog.json"]))
 
 
@@ -149,7 +160,7 @@ def verify(folder):
                         assert m["platforms"] == [platform]
                         found.add(digest(raw))
         assert found == pins and len(ids) >= 10
-        assert ids.isdisjoint({"domain-example", "studio", "qa-timed"})
+        assert ids.isdisjoint({"domain-example", "studio", "qa-timed", "scripts"})
         assert {
             "lyrics",
             "translation",

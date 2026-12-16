@@ -5,19 +5,29 @@
 | 触发方式 | 结果 |
 |---|---|
 | PR、普通分支代码推送、手动运行 | 构建测试并保留 Actions 产物 |
-| main 代码推送 | 额外汇总四个平台包并校验发布说明 |
+| main 代码推送 | 额外汇总 Windows x64 包并校验发布说明 |
 | 推送符合 v数字.数字.数字 的版本标签 | 全部通过后创建草稿，核对远端文件摘要，再公开 |
 
-仅修改首页、展示素材、性能数据或展示工具的分支推送会跳过构建。手动运行可以单独选择平台，不发布。只有发布任务获得仓库内容写权限。
+仅修改首页、展示素材、性能数据或展示工具的分支推送会跳过构建。手动运行只构建 Windows x64，不发布。只有发布任务获得仓库内容写权限。
 
 ## 发布前
 
 1. 更新 Cargo 工作区版本、锁文件和 CHANGELOG.md 顶部的同名版本章节。检查 README 实测标注是否仍指向测试版本。
-2. 合并至 main，检查 Windows、Linux、macOS Intel 和 Apple 芯片任务，下载汇总包抽查。确认仓库允许 Actions 写入 Releases。
+2. 合并至 main，检查 Windows x64 任务，下载汇总包抽查。确认仓库允许 Actions 写入 Releases。
 3. 确认发布后，再给 main 历史中的目标提交推送精确的版本标签。普通 main 提交不会直接发布。
 
 ## 失败处理
 
-版本、源码提交、平台清单及校验和均须匹配。上传后校验 12 个文件的名称及 SHA-256。若草稿阶段中断，先核查草稿及日志。工作流不会覆盖同名 Release。对已公开的版本用新版本号修复。
+版本、源码提交、平台清单及校验和均须匹配。上传后校验 6 个文件的名称及 SHA-256。若草稿阶段中断，先核查草稿及日志。工作流不会覆盖同名 Release。对已公开的版本用新版本号修复。
 
 本地检查可运行 `python tools/verify_release.py <汇总目录>` 和 `python tools/release_notes.py <汇总目录> <版本标签> <完整提交哈希>`。
+
+## 插件市场与安装包
+
+[SideB-Plugins](https://github.com/ZUENS2020/SideB-Plugins) 只维护索引。作者在自己的 GitHub 仓库提交 .sbp，使用完整提交号在索引项目执行 `python catalog.py --add OWNER/REPO COMMIT path/plugin.sbp`，审核后合并。官方包由 [SideB-Official-Plugins](https://github.com/ZUENS2020/SideB-Official-Plugins) 托管。新原生包由宿主验证 Ed25519 签名，清单绑定源码提交与载荷哈希。旧版保留已知清单指纹。官方发行清单写入 tools/official.lock.json，commit 指向发行文件所在的提交。
+
+[SideB-Essentials](https://github.com/ZUENS2020/SideB-Essentials) 锁定Windows x64 的三个基础包。更新合集时先确认其Windows CI 作业通过，再同步 `tools/essentials.lock.json`，更新 `tools/essentials.py` 中的 COMMIT 和 LOCK_SHA。修改集合成员还需同步客户端首次安装列表。运行 `python tools/essentials.py --all` 核对远端锁文件和所有目标。构建只下载数据，不执行远端脚本。
+
+Desktop 工作流按目标预取并验证基础包。发行打包直接读取固定提交上的插件，重新计算实际分发的原生清单指纹。安装程序和便携包只随附三个基础插件，其他包保留在独立插件压缩包中。验证程序拒绝缺包、多包、摘要不符或未受信任的构建。
+
+同步依赖时运行 `python tools/pin_plugins.py <官方发行提交> <官方源码提交> <Essentials提交>`。核对差异后运行 `./tools/build.ps1`。签名密钥仅由官方插件发布者管理，主程序 CI 无需密钥。

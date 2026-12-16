@@ -11,11 +11,6 @@ on:
   pull_request:
   workflow_dispatch:
     inputs:
-      host:
-        description: Build a single platform or the full matrix
-        type: choice
-        default: all
-        options: [all, windows-2022, ubuntu-22.04, macos-15, macos-15-intel]
       source:
         description: Optional source tag or commit to rebuild
         type: string
@@ -25,11 +20,7 @@ permissions:
 
 jobs:
   player:
-    strategy:
-      fail-fast: false
-      matrix:
-        host: ${{ fromJSON(inputs.host && inputs.host != 'all' && format('["{0}"]', inputs.host) || '["windows-2022","ubuntu-22.04","macos-15","macos-15-intel"]') }}
-    runs-on: ${{ matrix.host }}
+    runs-on: windows-2022
     env:
       SIDEB_PACKAGE_RESOURCES: ${{ github.workspace }}/target/sideb-resources
     timeout-minutes: 100
@@ -41,15 +32,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.14'
-      - uses: actions/setup-node@v4
-        if: runner.os == 'Windows'
-        with:
-          node-version: '22'
-      - name: Linux libraries, desktop and virtual audio
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libasound2-dev libfontconfig1-dev libasound2-plugins libxkbcommon-x11-dev libxcb-xkb-dev libx11-xcb1 libxcursor1 libxi6 libxrandr2 pkg-config ffmpeg xvfb xauth pulseaudio pulseaudio-utils fonts-noto-cjk
+      - name: Verify commit-pinned Side B Essentials for this target
+        run: python tools/essentials.py
       - name: Rust
         run: rustup toolchain install stable --profile minimal --component rustfmt
       - run: rustup default stable
@@ -59,39 +43,20 @@ jobs:
         run: |
           python -m pip install psutil
           python tools/test_meter.py
-          node tools/test_lrclib.cjs
           cargo check --bin side-b --features view-tests --release --locked
-      - name: Windows player, scripts and effects
+      - name: Windows x64 player and pinned plugins
         if: runner.os == 'Windows'
         shell: pwsh
         run: ./tools/build.ps1
-      - name: Workspace tests
-        if: runner.os != 'Windows'
-        run: cargo test --workspace --release --locked
-      - name: Linux window integration
-        if: runner.os == 'Linux'
-        run: |
-          cargo build --workspace --locked --release --bins --features view-tests
-          pulseaudio --start --exit-idle-time=-1
-          pactl load-module module-null-sink sink_name=sideb_test
-          pactl set-default-sink sideb_test
-          SLINT_BACKEND=winit-software xvfb-run -a -s "-screen 0 1920x1080x24" python tools/package_tests.py --ui
-      - name: Native packages
-        if: runner.os != 'Windows'
-        run: |
-          cargo build --workspace --release --locked --bins
-          python tools/package_tests.py
-          python tools/package.py
       - name: Verify archives and compare plugin catalogs
         run: python tools/verify_release.py
       - uses: actions/upload-artifact@v4
         with:
-          name: SideB-${{ matrix.host }}
+          name: SideB-windows-2022
           if-no-files-found: error
           path: |
             dist/*/*.exe
             dist/*/*.zip
-            dist/*/*.tar.gz
             dist/*/SHA256SUMS.txt
 
   release-artifacts:
@@ -114,7 +79,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir release
-          for asset in SideB-Setup-x64.exe SideB-Windows-x86_64.zip SideB-Windows-x86_64-Plugins.zip SideB-Linux-x86_64.tar.gz SideB-Linux-x86_64-Plugins.zip SideB-macOS-aarch64.zip SideB-macOS-aarch64-Plugins.zip SideB-macOS-x86_64.zip SideB-macOS-x86_64-Plugins.zip; do
+          for asset in SideB-Setup-x64.exe SideB-Windows-x86_64.zip SideB-Windows-x86_64-Plugins.zip; do
             mapfile -t matches < <(find artifacts -type f -name "$asset")
             test "${#matches[@]}" = 1
             cp "${matches[0]}" "release/$asset"

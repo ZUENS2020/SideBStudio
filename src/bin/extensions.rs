@@ -4,7 +4,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let answer = scripts::run(&name, r#"{"track":{"artist":"夜行"},"api":1}"#)?;
         println!("{} {}", name, answer.message);
     }
-    assert!(scripts::available().len() >= 3);
+    assert!(!scripts::available().is_empty());
     let data = rodio::buffer::SamplesBuffer::new(
         2u16.try_into().unwrap(),
         48000u32.try_into().unwrap(),

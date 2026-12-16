@@ -29,6 +29,20 @@ fn installed_packages() -> Result<()> {
             .iter()
             .any(|p| p.ends_with(".opus") || p.ends_with(".ncm"))
     );
+    // Signed workers must install even when this player predates their build.
+    let detached = Store::at(dir.join("future"), dir.join("absent-catalog"));
+    let worker = detached.install(&packages.join("ncm.sbp"))?;
+    assert!(worker.signature.is_some() && worker.source_commit.is_some());
+    let manifest = detached.root().join("ncm/plugin.json");
+    let mut raw = fs::read_to_string(&manifest)?;
+    let pos = raw.find("\"signature\":\"").unwrap() + "\"signature\":\"".len();
+    let changed = if raw.as_bytes()[pos] == b'0' {
+        "1"
+    } else {
+        "0"
+    };
+    raw.replace_range(pos..pos + 1, changed);
+    assert!(detached.market_manifest(raw.as_bytes()).is_err());
     let mut ids = vec![];
     for e in fs::read_dir(&packages)? {
         let p = e?.path();
@@ -168,12 +182,9 @@ fn installed_packages() -> Result<()> {
         store.install(&packages.join("domain-example.sbp"))?;
         assert!(domain.grants().is_empty());
     }
-    #[cfg(windows)]
-    if ids.iter().any(|id| id == "scripts") {
-        for script in ["artist.py", "flat.py", "warm.js"] {
-            let result = scripts::run(script, request)?;
-            assert!(!result.message.is_empty());
-        }
+    assert!(!ids.iter().any(|id| id == "scripts"));
+    for script in ["artist.py", "flat.py", "warm.js"] {
+        assert!(scripts::run(script, request).is_err());
     }
     set("converter", false)?;
     assert!(media::files(&root).iter().all(|p| !p.ends_with(".opus")));

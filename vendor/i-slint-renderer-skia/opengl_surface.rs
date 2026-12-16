@@ -56,6 +56,8 @@ pub struct OpenGLSurface {
     gr_context: RefCell<skia_safe::gpu::DirectContext>,
     glutin_context: GlutinContext,
     glutin_surface: glutin::surface::Surface<glutin::surface::WindowSurface>,
+    #[cfg(windows)]
+    child: Option<child::Drawable>,
 }
 
 impl super::Surface for OpenGLSurface {
@@ -115,12 +117,24 @@ impl super::Surface for OpenGLSurface {
 
         let mut surface = self.surface.borrow_mut();
 
-        let width = size.width.try_into().ok();
-        let height = size.height.try_into().ok();
+        #[cfg(windows)]
+        let drawable = self.child.as_ref().map_or(size, |c| c.fit(size));
+        #[cfg(not(windows))]
+        let drawable = size;
+        let width = drawable.width.try_into().ok();
+        let height = drawable.height.try_into().ok();
 
         if let Some((width, height)) = width.zip(height)
             && (width != surface.width() || height != surface.height())
         {
+            // WGL adopts a new drawable allocation at the next swap. Retire
+            // the previous buffer before wrapping the new bottom-left origin.
+            #[cfg(windows)]
+            if self.child.is_some() {
+                self.glutin_surface.swap_buffers(current_context).map_err(|err| {
+                    PlatformError::from(format!("Failed to resize WGL buffers: {err}"))
+                })?;
+            }
             *surface = Self::create_internal_surface(
                 self.fb_info,
                 current_context,
@@ -140,6 +154,14 @@ impl super::Surface for OpenGLSurface {
         let skia_canvas = surface.canvas();
 
         skia_canvas.save();
+        #[cfg(windows)]
+        if drawable != size {
+            skia_canvas.clip_rect(
+                skia_safe::Rect::from_wh(size.width as f32, size.height as f32),
+                None,
+                false,
+            );
+        }
         let result = callback(
             skia_canvas,
             Some(gr_context),
@@ -253,6 +275,10 @@ impl OpenGLSurface {
             .display_handle()
             .map_err(|e| format!("error obtaining display handle for skia opengl renderer: {e}"))?;
 
+        #[cfg(windows)]
+        let child=child::Drawable::new(window_handle,size);
+        #[cfg(windows)]
+        let window_handle=child.as_ref().map_or(window_handle,|c| c.handle());
         let (current_glutin_context, glutin_surface) = Self::init_glutin(
             window_handle,
             display_handle,
@@ -326,6 +352,8 @@ impl OpenGLSurface {
             gr_context: RefCell::new(gr_context),
             glutin_context: GlutinContext::new(current_glutin_context),
             glutin_surface,
+            #[cfg(windows)]
+            child,
         })
     }
 
@@ -569,3 +597,6 @@ fn resolves_multisampled_r8_on_cpu(gl: &glow::Context) -> bool {
             || extensions.contains("GL_IMG_multisampled_render_to_texture"));
     !renders_to_texture
 }
+
+#[cfg(windows)]
+mod child;

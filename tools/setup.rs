@@ -173,7 +173,7 @@ fn main() {
     let dir = arg.filter(|_| !quiet).map(PathBuf::from);
     let interactive = dir.is_none() && !quiet;
     let result=install(dir).and_then(|root|{
-        if interactive && message("安装完成。已安装运行库和基础插件。\n在线歌词需在设置中授权 lrclib.net。\n\n现在打开 Side B 吗？",0x44)==6{
+        if interactive && message("安装完成。已安装运行库和基础插件。\n更多功能可从设置中的插件市场安装。\n\n现在打开 Side B 吗？",0x44)==6{
             Command::new(root.join("SideB.exe")).current_dir(root).spawn()?;
         }
         Ok(())

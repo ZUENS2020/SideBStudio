@@ -1,0 +1,32 @@
+{
+  "registry": "4390a0ba6554970188a6f03f0ccb99020afaa00f",
+  "schema": 1,
+  "targets": {
+    "windows-x86_64": {
+      "javascript": {
+        "commit": "92b6b66c1c6f12c8c85c241aa93c393d5d4a340e",
+        "path": "releases/4c3539bc01be749edf716767d1b05da9ee510873/windows-x86_64/javascript.sbp",
+        "repository": "ZUENS2020/SideB-Official-Plugins",
+        "revision": 6,
+        "sha256": "38ea7b67f2dc50475b883d7174f3b44d96693bca20afe74357e5a71c0ef67445",
+        "version": "0.6.0"
+      },
+      "lyrics": {
+        "commit": "92b6b66c1c6f12c8c85c241aa93c393d5d4a340e",
+        "path": "releases/4c3539bc01be749edf716767d1b05da9ee510873/windows-x86_64/lyrics.sbp",
+        "repository": "ZUENS2020/SideB-Official-Plugins",
+        "revision": 6,
+        "sha256": "f00cc906276fcecd26ed405a4f9f2246f12024bed058a84f466b8800c0dec090",
+        "version": "0.6.1"
+      },
+      "translation": {
+        "commit": "92b6b66c1c6f12c8c85c241aa93c393d5d4a340e",
+        "path": "releases/4c3539bc01be749edf716767d1b05da9ee510873/windows-x86_64/translation.sbp",
+        "repository": "ZUENS2020/SideB-Official-Plugins",
+        "revision": 6,
+        "sha256": "5c7f981910ec37786c6013c621fe3042e08644ef957c7ed7d239a72ebf5dc297",
+        "version": "0.6.0"
+      }
+    }
+  }
+}

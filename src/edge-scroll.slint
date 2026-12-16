@@ -1,0 +1,59 @@
+// Draw above the content so a change in scroll range never changes the grid width.
+export component EdgeScroll inherits Rectangle {
+    in property<length> edge:0px;
+    in property<bool> dark:false;
+    in-out property<length> content-height;
+    in-out property<length> content-y <=> viewport.content-y;
+    callback scrolled();
+    property<length> limit:max(0px,root.content-height - root.height);
+    property<bool> flash:false;
+    property<length> track:max(0px,root.height - 8px);
+    property<length> knob:min(root.track,max(30px,root.track * root.height/max(1px,root.content-height)));
+    property<length> travel:root.track - root.knob;
+    property<length> top:4px + root.travel * clamp(-root.content-y/max(1px,root.limit),0,1);
+    changed limit=>{if root.content-y < -root.limit || root.content-y>0px {root.content-y=clamp(root.content-y,-root.limit,0px);}}
+    function reveal(){
+        root.flash=true;
+        fade.running=false;
+        fade.running=true;
+        root.scrolled();
+    }
+    fade:=Timer{interval:790ms;running:false;triggered=>{self.running=false;root.flash=false;}}
+    viewport:=Flickable {
+        x:0;y:0;width:root.width + root.edge;height:root.height;
+        mouse-drag-pan-enabled:false;
+        content-height:max(root.height,root.content-height);
+        content-width:self.width;
+        flicked=>{root.reveal();}
+        Rectangle{x:0;y:0;width:root.width;height:root.content-height;@children}
+    }
+    if root.limit>0px:Rectangle{
+        x:root.width + root.edge - 16px;y:0;width:16px;height:root.height;
+        property<bool> engaged:hit.has-hover || hit.pressed;
+        opacity:engaged || root.flash ? 1 : 0;
+        animate opacity {duration:root.flash || engaged ? 70ms : 260ms;easing:ease-out;}
+        Rectangle{x:2px;y:1px;width:14px;height:parent.height - 2px;
+            background:parent.engaged ? (root.dark ? #100f1928 : #eeeeef94) : transparent;
+            animate background{duration:125ms;}}
+        Rectangle{width:parent.engaged ? 9px : 5px;x:parent.width - self.width - 3px;
+            y:root.top;height:root.knob;border-radius:self.width/2;
+            background:root.dark ? (hit.pressed ? #ffffffe6 : #ffffffa8) : hit.pressed ? #202024a6 : parent.engaged ? #2a2a307f : #20202665;
+            animate width,background{duration:125ms;easing:ease-out;}}
+        hit:=TouchArea{
+            property<length> grab;
+            pointer-event(e)=>{
+                if e.kind==PointerEventKind.down && e.button==PointerEventButton.left {
+                    if self.mouse-y<root.top || self.mouse-y>root.top + root.knob {
+                        root.content-y=clamp(root.content-y + (self.mouse-y<root.top ? 1 : -1)*root.height*0.9,-root.limit,0px);
+                    }
+                    self.grab=clamp(self.mouse-y - root.top,0px,root.knob);
+                    root.reveal();
+                }
+            }
+            moved=>{if self.pressed {
+                root.content-y=-root.limit * clamp((self.mouse-y - self.grab - 4px)/max(root.travel,1px),0,1);
+                root.reveal();
+            }}
+        }
+    }
+}

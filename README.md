@@ -1,7 +1,7 @@
-![Side B · 轻快的本地音乐播放器，支持 Windows、macOS 与 Linux](docs/media/header.svg)
+![Side B · 轻快的本地音乐播放器，Windows x64](docs/media/header.svg)
 
 <p align="center">
-  <a href="https://github.com/ZUENS2020/SideBStudio/releases/latest"><b>下载 Side B</b></a>　 ·　 <a href="docs/GUIDE.md">使用手册</a>　 ·　 <a href="docs/performance/README.md">性能实测</a>　 ·　 <a href="sdk/README.md">插件开发</a>　 ·　 <a href="CHANGELOG.md">更新记录</a>
+  <a href="https://github.com/ZUENS2020/SideBStudio/releases/latest"><b>下载 Side B</b></a>　 ·　 <a href="docs/GUIDE.md">使用手册</a>　 ·　 <a href="docs/performance/README.md">性能实测</a>　 ·　 <a href="https://github.com/ZUENS2020/SideB-Plugins">插件市场</a>　 ·　 <a href="https://github.com/ZUENS2020/SideB-SDK">插件开发</a>　 ·　 <a href="CHANGELOG.md">更新记录</a>
 </p>
 
 # 从专辑封面，到流动的歌词
@@ -41,12 +41,10 @@ Windows 11 单机实测，预置 12 首歌。热启动取 7 次中位数，播�
 
 1. **添加文件夹**　点侧栏的「＋」，按目录浏览收藏，或在「全部歌曲」里一起搜索。移除集合会保留磁盘上的文件。
 2. **整理歌单**　按住 Shift 连选多首，点「加入列表…」。也可以用智能列表、喜欢和最近播放找到常听的歌。
-3. **按需扩展**　默认离线使用。通过插件读取时间轴、翻译或扩展格式。联网歌词来源需单独授权。
+3. **按需扩展**　默认离线使用，随附[本地歌词、双语对齐和 JavaScript 引擎](https://github.com/ZUENS2020/SideB-Essentials)。其他格式和功能按需安装。联网歌词来源需单独授权。
 
 | 平台 | 从 [Releases](https://github.com/ZUENS2020/SideBStudio/releases/latest) 选择 |
 |---|---|
 | Windows x64 | 安装版 `SideB-Setup-x64.exe` 或便携版 `SideB-Windows-x86_64.zip` |
-| macOS | Apple 芯片选择 `aarch64`，Intel 选择 `x86_64` |
-| Linux x86_64 | `SideB-Linux-x86_64.tar.gz` |
 
 [安装、升级与备份](docs/GUIDE.md)　·　[构建与测试](docs/TESTS.md)　·　[发布流程](docs/RELEASE.md)　·　[设计记录](docs/PLAN.md)

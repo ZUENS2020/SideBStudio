@@ -14,3 +14,5 @@ lofty.workspace = true
 walkdir = "2"
 sha2 = "0.10"
 zip = { version = "4.6", default-features=false, features=["deflate-flate2-zlib-rs"] }
+ring = "0.17.14"
+sideb-media-api = { git = "https://github.com/ZUENS2020/SideB-SDK.git", rev = "c0624bfd66b98b6e9418f935419362b42363af1d" }

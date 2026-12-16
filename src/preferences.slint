@@ -1,6 +1,7 @@
 // Settings are part of the native shell. Enabling a plugin only adds its
 // capabilities. It never replaces the main navigation or playback controls.
-import { ScrollView, AboutSlint } from "std-widgets.slint";
+import { EdgeScroll } from "edge-scroll.slint";
+import { AboutSlint } from "std-widgets.slint";
 import { T, Icon, Btn } from "controls.slint";
 
 export struct OutputChoice { key:string, label:string, legacy:string }
@@ -48,8 +49,8 @@ export component SettingsSidebar inherits Rectangle {
         back:=TouchArea{mouse-cursor:pointer;clicked=>{root.back();}}
     }
     T{x:22px;y:55px;height:34px;text:"设置";font-size:23px;font-weight:700;}
-    ScrollView{x:8px;y:101px;width:parent.width - 16px;height:parent.height - 111px;
-        horizontal-scrollbar-policy:always-off;
+    EdgeScroll{edge:8px;x:8px;y:101px;width:parent.width - 16px;height:parent.height - 111px;
+
         content-height:270px + (root.can-script ? 43px : 0px) + (root.can-effect ? 43px : 0px) + (root.widgets-settings ? 43px : 0px);
         for name[i] in ["通用","播放","均衡器","显示与歌词","插件","脚本","VST3 音效","界面扩展","关于"]:SettingLink{
             property<int> item:[16,8,3,14,15,6,7,-1,5][i];
@@ -215,7 +216,9 @@ export component Preferences inherits Rectangle {
     in property<bool> output-missing;
     in property<string> device;
     in property<[Addon]> addons;
-    in property<bool> installing;
+    in property<bool> market-open;
+ in property<string> addon-notice;
+ in property<bool> installing;
     in-out property<string> removing;
     callback manage(string,string,string);
     callback action(string,int);
@@ -227,10 +230,11 @@ export component Preferences inherits Rectangle {
     property<length> span:min(root.width - 20px,774px);
     property<length> start:floor((root.width - root.span)/2px)*1px;
     property<string> title:root.pane==16 ? "通用" : root.pane==8 ? "播放" : root.pane==3 ? "均衡器" : root.pane==14 ? "显示与歌词" : root.pane==15 ? "插件" : root.pane==6 ? "脚本" : root.pane==7 ? "VST3 音效" : "关于";
-    T{x:root.start;y:0px;width:root.span - 202px;height:48px;text:root.title;font-size:26px;font-weight:700;}
-    if root.pane==15:Rectangle{x:root.start + root.span - 183px;y:8px;width:183px;height:32px;
-        Btn{x:8px;icon:"repeat";muted:true;accessible-label:"刷新插件";fire=>{if !root.installing {root.manage("browse","","");}}}
-        Btn{x:49px;width:134px;icon:"plus";text:root.installing ? "处理中…" : "从文件安装";fire=>{if !root.installing{root.manage("install","","");}}}
+    T{x:root.start;y:0px;width:root.span - 202px;height:48px;text:root.market-open && root.pane==15 ? "插件市场" : root.title;font-size:26px;font-weight:700;}
+    if root.pane==15:Rectangle{x:root.start + root.span - 318px;y:8px;width:318px;height:32px;
+        Btn{x:0px;icon:"repeat";muted:true;accessible-label:"刷新插件";fire=>{if !root.installing {root.manage(root.market-open ? "market" : "browse","","");}}}
+        Btn{x:38px;width:128px;icon:"plus";text:"从文件安装";fire=>{if !root.installing{root.manage("install","","");}}}
+        Btn{x:174px;width:144px;icon:"plugin";text:root.market-open ? "已安装插件" : "插件市场";fire=>{if !root.installing{root.manage(root.market-open ? "local" : "market","","");}}}
     }
     if root.pane==8:Btn{x:root.start + root.span - 119px;y:8px;width:119px;icon:"repeat";text:root.checking-outputs ? "查找中…" : "刷新设备";fire=>{root.action("outputs",0);}}
     if root.pane==3:Btn{x:root.start + root.span - 100px;y:8px;width:100px;text:"恢复平直";fire=>{root.action("flat",0);}}
@@ -242,9 +246,9 @@ export component Preferences inherits Rectangle {
         root.pane==15 ? max(305px,94px + root.addons.length*93px) :
         root.pane==6 || root.pane==7 ? 144px + (root.pane==6 ? root.scripts.length : root.effects.length+1)*48px : 632px;
     property<length> eq-height:clamp(root.height - 236px,220px,345px);
-    scroll:=ScrollView{
+    scroll:=EdgeScroll{
         x:0px;y:64px;width:100%;height:parent.height - 64px;
-        horizontal-scrollbar-policy:always-off;
+
         content-height:root.height-needed;
         if root.pane==16:Rectangle{x:root.start;y:0px;width:root.span;height:root.height-needed;
             Section{y:0px;text:"资料库";}
@@ -378,11 +382,11 @@ export component Preferences inherits Rectangle {
             Hint{y:root.eq-height + 110px;text:"拖动滑块立即试听，双击可将单个频段恢复至 0 dB。";}
         }
         if root.pane==15:Rectangle{x:root.start;y:0px;width:root.span;height:root.height-needed;
-            Hint{y:0px;width:parent.width - 10px;text:"插件默认离线。需要联网的插件可单独授权访问指定域名。";}
+            Hint{y:0px;width:parent.width - 10px;text:root.addon-notice;}
             if root.addons.length==0:Group{y:36px;height:208px;
                 Badge{y:43px;width:48px;height:48px;tint:#665dde;icon:"plugin";}
                 T{y:107px;height:26px;font-size:17px;font-weight:650;text:root.installing ? "正在读取插件…" : "暂无插件";horizontal-alignment:center;}
-                T{y:137px;height:24px;font-size:13px;color:#72727a;text:"从文件安装 .sbp 插件包，或把插件包放入 Plugins 文件夹后刷新。";horizontal-alignment:center;}
+                T{y:137px;height:24px;font-size:13px;color:#72727a;text:"从文件安装 .sbp 插件包，或打开插件市场。";horizontal-alignment:center;}
             }
             if root.addons.length>0:Group{y:36px;height:root.addons.length*93px;
                 for ext[i] in root.addons:Rectangle{x:0px;y:i*93px;width:100%;height:93px;
@@ -408,8 +412,8 @@ export component Preferences inherits Rectangle {
                     if self.confirm:Btn{x:parent.width - 95px;y:17px;width:80px;height:29px;text:"确定移除";red:true;
                         fire=>{if !root.installing {root.manage("remove",ext.id,"");}}}
                     if !self.confirm && (!ext.installed || ext.repair):Btn{
-                        x:parent.width - 110px;y:17px;width:94px;height:29px;text:ext.repair ? "重新安装" : "安装并启用";
-                        fire=>{if !root.installing {root.manage("get",ext.id,"");}}}
+                        x:parent.width - 110px;y:17px;width:94px;height:29px;text:ext.repair ? "更新或修复" : "安装并启用";
+                        fire=>{if !root.installing {root.manage(root.market-open ? "download" : "get",ext.id,"");}}}
                     if !self.confirm && ext.installed && !ext.repair:Switch{x:parent.width - 56px;y:15px;
                         reduced:root.still;checked:ext.enabled;label:ext.name;
                         toggle=>{if !root.installing{root.manage(ext.enabled ? "off" : "on",ext.id,"");}}}

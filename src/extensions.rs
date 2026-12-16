@@ -19,6 +19,34 @@ fn folder(store: &Store) -> PathBuf {
     }
     local
 }
+const BASIC: [&str; 3] = ["lyrics", "translation", "javascript"];
+// Seed a new portable or app-bundle profile once, never repair a user's
+// deliberate uninstall or reactivate disabled plugins during startup.
+pub fn seed_essentials() {
+    if home().join("library.sqlite").exists() || std::env::var_os("SIDEB_CATALOG").is_some() {
+        return;
+    }
+    let store = Store::local();
+    let dir = folder(&store);
+    for id in BASIC {
+        let path = dir.join(format!("{id}.sbp"));
+        if !store.root().join(id).exists()
+            && path.is_file()
+            && store.inspect(&path).is_ok_and(|m| {
+                m.id == id
+                    && m.kind == id
+                    && m.files.contains_key(if cfg!(windows) {
+                        "worker.exe"
+                    } else {
+                        "worker"
+                    })
+            })
+            && store.install(&path).is_ok()
+        {
+            let _ = store.enable(id, true);
+        }
+    }
+}
 fn offers(store: &Store) -> Offers {
     std::fs::read_dir(folder(store))
         .into_iter()
@@ -75,7 +103,8 @@ fn rows(known: &[Plugin], offers: &Offers) -> Vec<Addon> {
         .map(|id| {
             let local = known.iter().find(|p| &p.info.id == id);
             let offer = offers.get(id).map(|(m, _)| m);
-            let broken = local.is_some_and(|p| p.info.kind.is_empty());
+            let broken =
+                local.is_some_and(|p| p.info.kind.is_empty() || p.problem.contains("校验失败"));
             let m = local
                 .map(|p| &p.info)
                 .filter(|_| !broken)
@@ -86,6 +115,7 @@ fn rows(known: &[Plugin], offers: &Offers) -> Vec<Addon> {
             let enabled = local.is_some_and(|p| p.enabled);
             let active = local.is_some_and(Plugin::active);
             let problem = local.map(|p| p.problem.as_str()).unwrap_or("");
+            let update = local.zip(offer).is_some_and(|(p, m)| p.info != *m);
             let info = if broken && offer.is_some() {
                 "已安装的版本与播放器不匹配，可重新安装。".to_owned()
             } else if !problem.is_empty() {
@@ -113,7 +143,7 @@ fn rows(known: &[Plugin], offers: &Offers) -> Vec<Addon> {
                 active,
                 installed: local.is_some(),
                 enabled,
-                repair: broken && offer.is_some(),
+                repair: (broken || update) && offer.is_some(),
                 network: local.is_some_and(|p| !p.info.domains.is_empty()),
                 bad: !problem.is_empty(),
             }
@@ -128,7 +158,8 @@ fn change(
     files: Option<Vec<PathBuf>>,
 ) -> media::Result<String> {
     match op {
-        "browse" => (),
+        "browse" | "local" | "reload" => (),
+        "market" => return market::refresh(store),
         "install" => {
             let Some(paths) = files else {
                 return Ok(String::new());
@@ -150,9 +181,18 @@ fn change(
             }
             return Ok(format!("已安装 {installed} 个插件，请选择要启用的功能"));
         }
-        "get" => {
+        "get" | "download" => {
+            let selected = if op == "download" {
+                market::cached().remove(id)
+            } else {
+                None
+            };
             let catalog = offers(store);
-            let (meta, path) = catalog.get(id).ok_or("未找到插件包，请从文件安装")?;
+            let meta = if op == "download" {
+                &selected.as_ref().ok_or("请刷新插件市场")?.0
+            } else {
+                &catalog.get(id).ok_or("未找到插件包，请从文件安装")?.0
+            };
             // Only allow explicit activation of the item shown. Dependencies
             // are separate user choices. No network permission is implied.
             if let Some(dep) = meta
@@ -162,7 +202,11 @@ fn change(
             {
                 return Err(format!("请先启用{}", dependency(dep)).into());
             }
-            let installed = store.install(path)?;
+            let installed = if let Some((m, pin)) = selected {
+                market::install(store, &m, &pin)?
+            } else {
+                store.install(&catalog[id].1)?
+            };
             if installed.id != id {
                 return Err("安装期间插件已发生改变，请重试".into());
             }
@@ -244,7 +288,12 @@ fn signature(all: &[Plugin], audio: bool) -> Vec<(String, String)> {
                     )
                 }
         })
-        .map(|p| (p.info.id.clone(), p.info.version.clone()))
+        .map(|p| {
+            (
+                p.info.id.clone(),
+                format!("{}:{:?}", p.info.version, p.info.files),
+            )
+        })
         .collect()
 }
 pub fn refresh_features(u: &Studio) {
@@ -261,7 +310,20 @@ pub fn manage(u: &Studio, op: String, id: String, host: String, paths: Option<Ve
         access(u, &id, &plugins::current());
         return;
     }
+    let online = op == "market"
+        || (u.get_market_open() && !matches!(op.as_str(), "local" | "browse" | "install"));
+    u.set_market_open(online);
     u.set_installing(true);
+    if op != "reload" {
+        u.set_addon_notice(
+            if op == "market" {
+                "正在从 GitHub 读取市场…"
+            } else {
+                "正在处理…"
+            }
+            .into(),
+        );
+    }
     u.set_removing("".into());
     let weak = u.as_weak();
     let before = plugins::current();
@@ -278,13 +340,52 @@ pub fn manage(u: &Studio, op: String, id: String, host: String, paths: Option<Ve
         };
         let msg = change(&store, &op, &id, &host, paths).unwrap_or_else(|e| e.to_string());
         let all = plugins::refresh();
-        let catalog = offers(&store);
+        let mut sources = BTreeMap::new();
+        let catalog: Offers = if online {
+            market::cached()
+                .into_iter()
+                .map(|(id, (m, pin))| {
+                    sources.insert(
+                        id.clone(),
+                        format!("{} @ {}", pin.repository, &pin.commit[..10]),
+                    );
+                    (id, (m, PathBuf::new()))
+                })
+                .collect()
+        } else {
+            offers(&store)
+                .into_iter()
+                .filter(|(id, _)| {
+                    BASIC.contains(&id.as_str()) || all.iter().any(|p| p.info.id == *id)
+                })
+                .collect()
+        };
+        let visible = all
+            .iter()
+            .filter(|p| !online || catalog.contains_key(&p.info.id))
+            .cloned()
+            .collect::<Vec<_>>();
         let audio = signature(&before, true) != signature(&all, true);
         let lyrics = signature(&before, false) != signature(&all, false)
             || matches!(op.as_str(), "grant" | "revoke" | "install");
         let _ = weak.upgrade_in_event_loop(move |u| {
             u.set_installing(false);
-            u.set_addons(ModelRc::new(VecModel::from(rows(&all, &catalog))));
+            if op != "reload" {
+                u.set_addon_notice(if !msg.is_empty() {
+                    msg.clone().into()
+                } else if online {
+                    "Side B 插件市场 · 安装不会授予联网权限".into()
+                } else {
+                    "插件默认离线 · 联网权限可按域名授权".into()
+                });
+            }
+            let mut entries = rows(&visible, &catalog);
+            for row in &mut entries {
+                if let Some(source) = sources.get(row.id.as_str()) {
+                    row.detail = format!("{} · {source}", row.detail).into();
+                }
+            }
+            u.set_addons(ModelRc::new(VecModel::from(entries)));
             if !u.get_inspector().is_empty() {
                 access(&u, &u.get_inspector(), &all);
             }
@@ -327,10 +428,59 @@ pub fn manage(u: &Studio, op: String, id: String, host: String, paths: Option<Ve
     });
 }
 pub fn bind(u: &Studio) {
+    let watch = u.as_weak();
+    Timer::single_shot(Duration::from_millis(1400), move || {
+        if watch.upgrade().is_some() {
+            std::thread::spawn(move || watch_plugins(watch));
+        }
+    });
     let w = u.as_weak();
     u.on_manage(move |op, id, host| {
         if let Some(u) = w.upgrade() {
             manage(&u, op.into(), id.into(), host.into(), None)
         }
     });
+}
+
+fn watch_plugins(weak: slint::Weak<Studio>) {
+    use notify::{EventKind, RecursiveMode, Watcher};
+    let store = Store::local();
+    let root = store.root().to_owned();
+    if std::fs::create_dir_all(&root).is_err() {
+        return;
+    }
+    let (send, recv) = std::sync::mpsc::sync_channel(1);
+    let Ok(mut watcher) = notify::recommended_watcher(move |ev: notify::Result<notify::Event>| {
+        if let Ok(e) = ev
+            && matches!(
+                e.kind,
+                EventKind::Create(_) | EventKind::Modify(_) | EventKind::Remove(_)
+            )
+        {
+            let _ = send.try_send(());
+        }
+    }) else {
+        return;
+    };
+    if watcher.watch(&root, RecursiveMode::Recursive).is_err() {
+        return;
+    }
+    while recv.recv().is_ok() {
+        while recv.recv_timeout(Duration::from_millis(400)).is_ok() {}
+        let previous = plugins::current();
+        let fresh = store.list();
+        if (fresh.len() != previous.len()
+            || fresh
+                .iter()
+                .zip(previous.iter())
+                .any(|(a, b)| a.info != b.info || a.enabled != b.enabled || a.problem != b.problem))
+            && weak
+                .upgrade_in_event_loop(|u| {
+                    manage(&u, "reload".into(), String::new(), String::new(), None)
+                })
+                .is_err()
+        {
+            break;
+        }
+    }
 }
