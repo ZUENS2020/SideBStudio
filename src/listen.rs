@@ -267,20 +267,22 @@ pub fn read_sheet(u: &Studio, d: &mut Deck, id: Option<usize>) {
         });
     });
 }
-fn mini_lines(sheet: &lyric_api::Sheet, at: f32) -> (&str, &str) {
+// Both players anchor on the same lyric onset. A seek into an interlude
+// resolves from the timeline, never from stale state on the previous frame.
+fn lyric_index(sheet: &lyric_api::Sheet, at: f32) -> Option<usize> {
     if sheet.plain {
-        return ("", "");
+        return None;
     }
-    // Resolve by start time on every seek. End times and instrumental
-    // placeholders must not erase the last sung line in the compact view.
     let next = sheet.cues.partition_point(|line| line.start <= at);
     sheet.cues[..next]
         .iter()
-        .rev()
-        .find(|line| !line.dots && !line.text.trim().is_empty())
-        .map_or(("", ""), |line| {
-            (line.text.as_str(), line.secondary.as_str())
-        })
+        .rposition(|line| !line.dots && !line.text.trim().is_empty())
+}
+fn mini_lines(sheet: &lyric_api::Sheet, at: f32) -> (&str, &str) {
+    lyric_index(sheet, at).map_or(("", ""), |i| {
+        let line = &sheet.cues[i];
+        (&line.text, &line.secondary)
+    })
 }
 
 #[test]

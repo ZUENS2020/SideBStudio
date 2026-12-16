@@ -81,7 +81,7 @@ struct StillLine {
 }
 impl StillLine {
     fn at(sheet: &Sheet, job: &Sample) -> Option<Self> {
-        let active = sheet.active(job.time);
+        let active = lyric_index(sheet, job.time).unwrap_or_else(|| sheet.active(job.time));
         let mut voices = 0u8;
         if !sheet.plain && !sheet.cues.is_empty() {
             for i in active.saturating_sub(5)..=active {
@@ -297,7 +297,8 @@ impl Reader {
             self.hold = 0.;
             self.last = None;
         }
-        let active = sheet.active(time);
+        let lyric = lyric_index(sheet, time);
+        let active = lyric.unwrap_or_else(|| sheet.active(time));
         let anchor = height as f32 * 0.38;
         let snap = reset
             || still
@@ -321,7 +322,9 @@ impl Reader {
         let singing =
             |i: usize| !sheet.plain && sheet.cues[i].start <= time && time < sheet.cues[i].end;
         let voices = active.saturating_sub(5)..=active;
-        let first_voice = voices.clone().find(|&i| singing(i)).unwrap_or(active);
+        let first = voices.clone().find(|&i| singing(i));
+        let held = first.is_none() && lyric.is_some();
+        let first_voice = first.unwrap_or(active);
         let last_voice = voices.clone().rfind(|&i| singing(i)).unwrap_or(active);
         let open_gap = if sheet.cues[active].dots && self.hold <= 0. {
             fs * if active == 0 { 1.27 } else { 0.73 }
@@ -367,7 +370,7 @@ impl Reader {
                 && self
                     .hover
                     .is_some_and(|y| (y - row.y).abs() < m.height / 2. + fs * 0.35);
-            let bright = voices.contains(&i) && singing(i);
+            let bright = (held && i == active) || (voices.contains(&i) && singing(i));
             let changing =
                 fade(&mut row.light, bright, dt, snap) | fade(&mut row.hover, hover, dt, snap);
             dirty |= changing || old.round() != row.y.round();
@@ -383,6 +386,11 @@ impl Reader {
             && voices
                 .clone()
                 .any(|i| singing(i) && (sheet.cues[i].dots || !sheet.cues[i].words.is_empty()));
+        // Complete the word sweep once on entry to a gap, then reuse the
+        // frozen plate instead of repainting it for every background frame.
+        if held && let Some((key, _)) = self.plates.get(&active) {
+            dirty |= !sheet.cues[active].words.is_empty() && key.time < sheet.cues[active].end;
+        }
         if !dirty && !dynamic {
             return animating || self.hold > 0. && !sheet.plain;
         }
@@ -447,7 +455,13 @@ impl Reader {
                 light: row.light,
                 opacity,
                 blur: if singing(i) { 0. } else { blur },
-                time: if time_sensitive { time } else { 0. },
+                time: if held && i == active {
+                    c.end
+                } else if time_sensitive {
+                    time
+                } else {
+                    0.
+                },
                 hover,
             };
             if !self.plates.get(&i).is_some_and(|p| p.0 == key) {
@@ -560,6 +574,8 @@ mod idle_tests {
     fn skip_unchanged_lines_but_observe_each_onset_overlap_end_and_animation() {
         let mut sheet = Sheet::default();
         sheet.cues.resize_with(2, Default::default);
+        sheet.cues[0].text = "first".into();
+        sheet.cues[1].text = "second".into();
         sheet.cues[0].start = 1.;
         sheet.cues[0].end = 3.;
         sheet.cues[1].start = 2.;
@@ -591,7 +607,16 @@ mod idle_tests {
         assert!(check(1.997, 1) == early);
         let overlap = check(2., 3);
         assert!(overlap != check(3., 1));
-        check(5., 0);
+        let gap = check(5., 0);
+        sheet.cues.push(lyric_api::Cue {
+            start: 5.1,
+            end: 8.,
+            dots: true,
+            ..Default::default()
+        });
+        job.time = 6.;
+        assert!(StillLine::at(&sheet, &job) == Some(gap));
+        sheet.cues.pop();
         sheet.cues[0].dots = true;
         job.time = 2.5;
         assert!(StillLine::at(&sheet, &job).is_none());
