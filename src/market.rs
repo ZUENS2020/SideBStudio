@@ -4,8 +4,6 @@ use plugins::{Manifest, Store};
 use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
-    io::Read,
-    process::Stdio,
     sync::{Mutex, OnceLock},
 };
 const INDEX: &str =
@@ -77,49 +75,6 @@ fn listings() -> &'static Mutex<Listings> {
 pub fn cached() -> Listings {
     listings().lock().unwrap().clone()
 }
-fn fetch(url: &str, limit: u64) -> media::Result<Vec<u8>> {
-    #[cfg(windows)]
-    let curl = std::path::PathBuf::from(std::env::var_os("SystemRoot").ok_or("找不到系统目录")?)
-        .join("System32/curl.exe");
-    #[cfg(not(windows))]
-    let curl = "curl";
-    let mut child = platform::command(curl)
-        .args([
-            "-q",
-            "--fail",
-            "--silent",
-            "--proto",
-            "=https",
-            "--connect-timeout",
-            "8",
-            "--max-time",
-            "45",
-            "--max-filesize",
-            &limit.to_string(),
-            url,
-        ])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|e| format!("无法启动系统 curl · {e}"))?;
-    let mut bytes = vec![];
-    let result = child
-        .stdout
-        .take()
-        .unwrap()
-        .take(limit + 1)
-        .read_to_end(&mut bytes);
-    if bytes.len() as u64 > limit || result.is_err() {
-        let _ = child.kill();
-    }
-    let status = child.wait()?;
-    result?;
-    if !status.success() || bytes.is_empty() || bytes.len() as u64 > limit {
-        return Err("无法从 GitHub 读取插件市场，请检查网络或从文件安装".into());
-    }
-    Ok(bytes)
-}
 fn parse(store: &Store, bytes: &[u8]) -> media::Result<Listings> {
     let index: Index = serde_json::from_slice(bytes)?;
     if index.schema != 2 {
@@ -171,13 +126,13 @@ fn parse(store: &Store, bytes: &[u8]) -> media::Result<Listings> {
     Ok(result)
 }
 pub fn refresh(store: &Store) -> media::Result<String> {
-    let items = parse(store, &fetch(INDEX, 2 * 1024 * 1024)?)?;
+    let items = parse(store, &github::fetch(INDEX, 2 * 1024 * 1024, "45")?)?;
     let count = items.len();
     *listings().lock().unwrap() = items;
     Ok(format!("Side B 插件市场 · {count} 个兼容插件 · GitHub"))
 }
 pub fn install(store: &Store, meta: &Manifest, pin: &Pin) -> media::Result<Manifest> {
-    let raw = fetch(&pin.url()?, 32 * 1024 * 1024)?;
+    let raw = github::fetch(&pin.url()?, 32 * 1024 * 1024, "45")?;
     if format!("{:x}", Sha256::digest(&raw)) != pin.sha256 {
         return Err("下载校验失败，已取消安装".into());
     }

@@ -3,6 +3,7 @@ mod cadence;
 mod commands;
 mod drop_files;
 mod extensions;
+mod github;
 mod glass;
 mod hooks;
 mod library_ui;
@@ -11,6 +12,7 @@ mod market;
 mod preferences;
 #[cfg(windows)]
 mod resize_win;
+mod updates;
 
 mod source_ui;
 mod ui;
@@ -757,6 +759,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     APP.with_borrow_mut(|a| a.d.loader = Some(loader));
     extensions::refresh_features(&u);
     extensions::bind(&u);
+    updates::bind(&u);
     hooks::bind(&u);
     listen::bind(&u);
     let w = u.as_weak();

@@ -512,6 +512,30 @@ fn scenario(u: &Studio) {
         after(u, 350, material::hover);
         return;
     }
+    if mode == "updates" {
+        after(u, 500, |u| {
+            dispatch(u, "page", 5);
+            u.invoke_check_update();
+            assert!(u.get_checking_update());
+            until(
+                u,
+                400,
+                |u| !u.get_checking_update(),
+                |u| {
+                    assert!(
+                        !u.get_update_message().contains("失败"),
+                        "{}",
+                        u.get_update_message()
+                    );
+                    after(u, 200, |u| {
+                        shot(u, "updates");
+                        complete()
+                    })
+                },
+            )
+        });
+        return;
+    }
     if mode == "market" {
         after(u, 500, |u| {
             dispatch(u, "page", 15);

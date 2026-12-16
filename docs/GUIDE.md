@@ -78,3 +78,7 @@ Windows 构建从 [Electron v43.9.2](https://github.com/electron/electron/releas
 ## 项目
 
 Rust 2024、Slint、Rodio、Symphonia 与 SQLite。仓库根目录执行 `cargo build --release --locked` 可构建完整播放器。参考[设计记录](PLAN.md)了解模块边界与性能取舍。支持的私有格式以已安装解码器为准。
+
+## 检查更新
+
+打开「设置 → 关于」，点击「检查更新」。Side B 按需向 GitHub 请求最新正式版信息，检查过程中不发送曲库或播放记录。发现新版本时点击「查看新版」，在发布页下载 Windows x64 安装包。请先从托盘退出 Side B 再运行安装程序。便携版升级时保留 Data 文件夹。
