@@ -154,7 +154,7 @@ impl<S: Source<Item = f32>> Iterator for Filter<S> {
         let i = 4096 - self.at;
         self.at -= 4;
         let x = f32::from_le_bytes(self.output[i..i + 4].try_into().unwrap());
-        Some(if x.is_finite() { x.clamp(-1., 1.) } else { 0. })
+        Some(if x.is_finite() { x.clamp(-8., 8.) } else { 0. })
     }
 }
 impl<S: Source<Item = f32>> Source for Filter<S> {

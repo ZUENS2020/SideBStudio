@@ -94,7 +94,7 @@ impl Iterator for Pipe {
         }
         let s = f32::from_le_bytes(self.buf[self.at..self.at + 4].try_into().unwrap());
         self.at += 4;
-        Some(if s.is_finite() { s.clamp(-1., 1.) } else { 0. })
+        Some(if s.is_finite() { s.clamp(-8., 8.) } else { 0. })
     }
 }
 impl Source for Pipe {

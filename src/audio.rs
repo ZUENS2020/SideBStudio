@@ -1,4 +1,6 @@
+mod output;
 use crate::media::*;
+use output::OutputStage;
 use rodio::{DeviceSinkBuilder, MixerDeviceSink as OutputStream, Player as Sink, Source};
 use std::{
     sync::{
@@ -80,7 +82,7 @@ impl<S: Source<Item = f32>> Iterator for Eq<S> {
         }
         self.energy += x * x;
         self.n = self.n.wrapping_add(1);
-        Some(x.clamp(-1., 1.))
+        Some(if x.is_finite() { x } else { 0. })
     }
 }
 impl<S: Source<Item = f32>> Source for Eq<S> {
@@ -107,6 +109,7 @@ impl<S: Source<Item = f32>> Source for Eq<S> {
 }
 pub struct Audio {
     pub sink: Sink,
+    volume: Arc<AtomicU32>,
     pub level: Arc<AtomicU32>,
     _stream: OutputStream,
 }
@@ -192,6 +195,11 @@ fn distinguish_matching_speaker_names() {
     assert_eq!(items[2].label, "扬声器 · 2");
 }
 impl Audio {
+    pub(crate) fn set_volume(&self, volume: f32) {
+        self.volume
+            .store(volume.clamp(0., 1.).to_bits(), Ordering::Relaxed);
+    }
+
     pub(crate) fn prepare(
         path: &str,
         pos: f32,
@@ -220,7 +228,8 @@ impl Audio {
         stream.log_on_drop(false);
         let sink = Sink::connect_new(stream.mixer());
         sink.pause();
-        sink.set_volume(vol);
+        let volume = Arc::new(AtomicU32::new(vol.to_bits()));
+        let rate = stream.config().sample_rate();
         let level = Arc::new(AtomicU32::new(0));
         let mut src = Eq {
             level: level.clone(),
@@ -236,12 +245,17 @@ impl Audio {
             src.try_seek(Duration::from_secs_f32(pos))?;
         }
         if let Some(name) = effect {
-            sink.append(crate::fx::Filter::new(src, name)?)
+            sink.append(OutputStage::new(
+                crate::fx::Filter::new(src, name)?,
+                rate,
+                volume.clone(),
+            ))
         } else {
-            sink.append(src);
+            sink.append(OutputStage::new(src, rate, volume.clone()));
         }
         Ok(Self {
             sink,
+            volume,
             level,
             _stream: stream,
         })

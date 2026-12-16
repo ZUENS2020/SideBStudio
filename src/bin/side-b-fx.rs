@@ -40,7 +40,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             if !y.is_finite() {
                 return Err("nonfinite".into());
             }
-            x.copy_from_slice(&y.clamp(-1., 1.).to_le_bytes());
+            x.copy_from_slice(&y.clamp(-8., 8.).to_le_bytes());
         }
         output.write_all(&bytes)?;
         output.flush()?;

@@ -498,7 +498,7 @@ impl Deck {
         } = ready;
         let audio = audio?;
         audio.sink.set_speed(self.speed());
-        audio.sink.set_volume(self.s.volume);
+        audio.set_volume(self.s.volume);
         if !warning.is_empty() {
             self.effect = None;
         }
@@ -611,7 +611,7 @@ impl Deck {
     pub fn volume(&mut self, v: f32) {
         self.s.volume = v.clamp(0., 1.);
         if let Some(a) = &self.audio {
-            a.sink.set_volume(self.s.volume)
+            a.set_volume(self.s.volume)
         }
     }
     pub fn action(&mut self, cmd: &str, n: i32) -> Result<()> {
