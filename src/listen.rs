@@ -415,7 +415,7 @@ pub fn connect(u: &Studio, validating: bool) {
     let weak = u.as_weak();
     let mut pacer = crate::cadence::Pacer::new(weak.clone());
     #[cfg(windows)]
-    let mut chrome_id = None;
+    let mut chrome_state = None;
     let mut display = Instant::now()
         .checked_sub(Duration::from_secs(3))
         .unwrap_or_else(Instant::now);
@@ -538,16 +538,28 @@ pub fn connect(u: &Studio, validating: bool) {
             #[cfg(windows)]
             if matches!(
                 event,
-                WindowEvent::RedrawRequested | WindowEvent::Focused(true)
-            ) {
+                WindowEvent::Resized(_)
+                    | WindowEvent::Moved(_)
+                    | WindowEvent::ScaleFactorChanged { .. }
+                    | WindowEvent::Focused(true)
+            ) || (chrome_state.is_none() && matches!(event, WindowEvent::RedrawRequested))
+            {
                 use slint::winit_030::winit::platform::windows::{
                     CornerPreference, WindowExtWindows,
                 };
                 window.with_winit_window(|w| {
-                    if chrome_id != Some(w.id()) {
-                        chrome_id = Some(w.id());
-                        w.set_undecorated_shadow(true);
-                        w.set_corner_preference(CornerPreference::Round);
+                    // Fill every pixel of the monitor. Physical display corners
+                    // are clipped by the device, never by a second window mask.
+                    let fill = w.is_maximized() || w.fullscreen().is_some();
+                    let next = Some((w.id(), fill));
+                    if chrome_state != next {
+                        chrome_state = next;
+                        w.set_corner_preference(if fill {
+                            CornerPreference::DoNotRound
+                        } else {
+                            CornerPreference::Round
+                        });
+                        w.set_undecorated_shadow(!fill);
                     }
                 });
             }
