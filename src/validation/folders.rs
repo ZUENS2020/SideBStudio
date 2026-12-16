@@ -200,7 +200,7 @@ pub(super) fn run(u: &Studio, manual: bool) {
             assert!(u.get_folders_collapsed());
             assert_eq!(u.invoke_drop_at(98., 569.), -1);
             assert_eq!(u.get_source_dialog(), 0);
-            after(u, 200, |u| {
+            after(u, 300, |u| {
                 shot(u, "folders-closed");
                 click(u, 57., 582.);
                 assert!(u.get_playlists_collapsed());
@@ -208,17 +208,19 @@ pub(super) fn run(u: &Studio, manual: bool) {
                 assert!(!u.get_playlists_collapsed());
                 click(u, 65., 530.);
                 assert!(!u.get_folders_collapsed());
-                assert_eq!(u.invoke_drop_at(98., 606.), 1);
-                click(u, 100., 606.);
-                assert_eq!(u.get_collection(), 1);
-                assert_eq!(u.get_heading(), "收藏");
-                assert_eq!(u.invoke_drop_at(680., 220.), 1);
-                after(u, 200, |u| {
-                    shot(u, "folder-empty");
-                    click(u, 100., 569.);
-                    assert_eq!(u.get_collection(), 0);
-                    assert_eq!(u.get_songs().row_count(), 4);
-                    after(u, 190, song_commands);
+                after(u, 300, |u| {
+                    assert_eq!(u.invoke_drop_at(98., 606.), 1);
+                    click(u, 100., 606.);
+                    assert_eq!(u.get_collection(), 1);
+                    assert_eq!(u.get_heading(), "收藏");
+                    assert_eq!(u.invoke_drop_at(680., 220.), 1);
+                    after(u, 200, |u| {
+                        shot(u, "folder-empty");
+                        click(u, 100., 569.);
+                        assert_eq!(u.get_collection(), 0);
+                        assert_eq!(u.get_songs().row_count(), 4);
+                        after(u, 190, song_commands);
+                    });
                 });
             });
         })
@@ -258,7 +260,16 @@ fn after_drag(u: &Studio) {
                         |u| indexed(u) && qty(u, 1) == 5,
                         |u| {
                             let sz = u.window().size().to_logical(u.window().scale_factor());
-                            click(u, (sz.width * 0.19).clamp(197., 238.) - 68., 530.);
+                            click(u, sz.width - 48., 53.);
+                            assert!(u.get_drawer());
+                            let items = u.get_command_items();
+                            let idx = (0..items.row_count())
+                                .find(|&i| items.row_data(i).unwrap().key == "folders")
+                                .unwrap();
+                            for _ in 0..=idx {
+                                key(u, slint::platform::Key::DownArrow);
+                            }
+                            key(u, slint::platform::Key::Return);
                             assert_eq!(u.get_source_dialog(), 1);
                             after(u, 230, |u| {
                                 shot(u, "folder-management");

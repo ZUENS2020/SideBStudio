@@ -154,13 +154,16 @@ component Rail inherits Rectangle {
  width:100%;height:root.size*(grip.pressed ? 2.1 : grip.has-hover ? 1.55 : 1);
  animate height{duration:200ms;easing:ease-in-out;}
  border-radius:self.height/2;background:#ffffff38;clip:true;
- Rectangle{x:0;width:parent.width*root.display;height:100%;border-radius:parent.border-radius;background:root.mini || grip.has-hover ? #fffffff0 : #ffffff9f;animate background{duration:140ms;}}
+ // The volume thumb travels inside the track. Fill to its center so
+ // the seam stays under it at either end and throughout the press animation.
+ Rectangle{x:0;width:root.mini ? root.thumb-width/2 + (parent.width - root.thumb-width)*root.display : parent.width*root.display;height:100%;border-radius:root.mini ? 0px : parent.border-radius;background:root.mini || grip.has-hover ? #fffffff0 : #ffffff9f;animate background{duration:140ms;}}
  }
+ property<length> thumb-width:min(root.width,grip.pressed ? 28px : grip.has-hover ? 25px : 21px);
+ animate thumb-width {duration:125ms;easing:ease-out;}
  if root.mini:Rectangle{
-   width:min(parent.width,grip.pressed ? 28px : grip.has-hover ? 25px : 21px);
+   width:root.thumb-width;
    height:grip.pressed ? 16px : grip.has-hover ? 14px : 12px;
    x:(parent.width - self.width)*root.display;border-radius:self.height/2;background:white;
-   animate width {duration:125ms;easing:ease-out;}
    animate height {duration:125ms;easing:ease-out;}
  }
  if !mini:T{x:0;y:26px;width:45%;height:18px;text:grip.pressed ? root.stamp(root.display*root.seconds) : root.elapsed;color:grip.has-hover ? #ffffffcc : #ffffff73;font-size:clamp(11px,root.size*1.75,15px);font-weight:600;}
@@ -232,8 +235,12 @@ export component Studio inherits Window {
  }
  in property<bool> folders-collapsed;
  in property<bool> playlists-collapsed;
- property<length> folder-space:53px + (folders-collapsed ? 0px : max(1,sources.length)*37px);
- property<length> list-space:playlists-collapsed ? 0px : max(1,lists.length - 6)*37px;
+ property<float> folder-open:root.folders-collapsed ? 0 : 1;
+ property<float> list-open:root.playlists-collapsed ? 0 : 1;
+ animate folder-open, list-open {duration:root.still ? 0ms : 240ms;easing:cubic-bezier(0.24,0.82,0.28,1);}
+ property<length> folder-height:max(1,sources.length)*37px * root.folder-open;
+ property<length> folder-space:53px + root.folder-height;
+ property<length> list-space:max(1,lists.length - 6)*37px * root.list-open;
  property<length> folder-top:393px;
  property<bool> displaying-source:browser==1 && collection>=0;
  property<bool> all-songs:browser==1 && collection<0 && group=="全部歌曲" && query=="";
@@ -248,7 +255,9 @@ export component Studio inherits Window {
    if x<0px || x>=root.width || y<0px || y>=root.height || root.active-target()==-2 {return -2;}
    if x<root.side {
      if root.preferences || root.folders-collapsed || y<side-scroll.y || y>=side-scroll.y+side-scroll.height {return -1;}
-     let row=floor((y - side-scroll.y - side-scroll.content-y - root.folder-top)/37px);
+     let offset=y - side-scroll.y - side-scroll.content-y - root.folder-top;
+     if offset>=root.folder-height {return -1;}
+     let row=floor((offset + (1 - root.folder-open)*9px)/37px);
      return row>=0 && row<root.sources.length ? row : -1;
    }
    return root.active-target();
@@ -554,21 +563,29 @@ export component Studio inherits Window {
  Nav{x:3px;y:291px;width:root.side - 64px;title:root.fetch-count=="" ? "歌词缓存" : "歌词 "+root.fetch-count;icon:"lyrics";fire=>{keys.focus();root.action("open-lyric-cache",0);}}
  Btn{x:root.side - 60px;y:291px;icon:root.fetching-lyrics ? "pause" : "down";muted:true;accessible-label:root.fetching-lyrics ? "暂停批量匹配歌词" : "补齐曲库歌词";fire=>{root.action("sync-lyrics",0);}}
  Rectangle{x:14px;y:343px;height:1px;width:root.side - 48px;background:#dfdfe2;}
- Disclosure{x:14px;y:355px;width:root.side - 111px;title:"音乐文件夹";arrow-x:64px;expanded:!root.folders-collapsed;still:root.still;toggle=>{keys.focus();root.action("toggle-folders",0);}}
- Btn{x:root.side - 92px;y:355px;icon:"more";muted:true;accessible-label:"管理音乐文件夹";fire=>{root.show-sources();}}
-  Btn{x:root.side - 60px;y:355px;icon:"plus";plain:true;fire=>{keys.focus();root.action("folder",0);}}
- if !root.folders-collapsed && root.sources.length==0:Nav{x:3px;y:root.folder-top;width:root.side - 27px;title:"添加文件夹";icon:"folder";fire=>{keys.focus();root.action("folder",0);}}
- for folder[i] in root.sources:Rectangle{visible:!root.folders-collapsed;x:3px;y:root.folder-top + i*37px;width:root.side - 27px;height:36px;
-  Nav{width:100%;title:folder.label;badge:folder.count;icon:"folder";active:root.displaying-source && root.collection==i;
-   highlight:root.track-target==i || root.drop-folder==i;
-   fire=>{keys.focus();root.action("collection",i);}
+ Disclosure{x:14px;y:355px;width:root.side - 80px;title:"音乐文件夹";arrow-x:64px;expanded:!root.folders-collapsed;still:root.still;toggle=>{keys.focus();root.action("toggle-folders",0);}}
+ Btn{x:root.side - 60px;y:355px;icon:"plus";muted:true;accessible-label:"添加音乐文件夹";fire=>{keys.focus();root.action("folder",0);}}
+ Rectangle{x:0;y:root.folder-top;width:root.side - 16px;height:root.folder-height;clip:true;visible:root.folder-open>0;
+  Rectangle{y:(root.folder-open - 1)*9px;opacity:root.folder-open;height:max(1,root.sources.length)*37px;
+   if root.sources.length==0:Nav{x:3px;y:0px;width:root.side - 27px;title:"添加文件夹";icon:"folder";fire=>{keys.focus();root.action("folder",0);}}
+   for folder[i] in root.sources:Rectangle{x:3px;y:i*37px;width:root.side - 27px;height:36px;
+    Nav{width:100%;title:folder.label;badge:folder.count;icon:"folder";active:root.displaying-source && root.collection==i;
+     highlight:root.track-target==i || root.drop-folder==i;
+     fire=>{keys.focus();root.action("collection",i);}
+    }
+   }
   }
  }
  Rectangle{x:14px;y:343px + root.folder-space;height:1px;width:root.side - 48px;background:#dfdfe2;}
  Disclosure{x:14px;y:355px + root.folder-space;width:root.side - 80px;title:"播放列表";arrow-x:53px;expanded:!root.playlists-collapsed;still:root.still;toggle=>{keys.focus();root.action("toggle-lists",0);}}
- Btn{x:root.side - 60px;y:355px + root.folder-space;icon:"plus";plain:true;fire=>{keys.focus();root.named("editor","create");}}
- for name[i] in root.lists:Rectangle{x:3px;y:root.folder-top + root.folder-space + (i - 6)*37px;width:root.side - 27px;height:36px;visible:i>=6 && !root.playlists-collapsed;
- Nav{width:100%;title:name;icon:"list";active:root.browser==1 && root.group==name;fire=>{keys.focus();root.named("list",name);}}}
+ Btn{x:root.side - 60px;y:355px + root.folder-space;icon:"plus";muted:true;accessible-label:"新建播放列表";fire=>{keys.focus();root.named("editor","create");}}
+ Rectangle{x:0;y:root.folder-top + root.folder-space;width:root.side - 16px;height:root.list-space;clip:true;visible:root.list-open>0;
+  Rectangle{y:(root.list-open - 1)*9px;opacity:root.list-open;height:max(1,root.lists.length - 6)*37px;
+   if root.lists.length<=6:Nav{x:3px;y:0px;width:root.side - 27px;title:"新建播放列表";icon:"plus";fire=>{keys.focus();root.named("editor","create");}}
+   for name[i] in root.lists:Rectangle{x:3px;y:(i - 6)*37px;width:root.side - 27px;height:36px;visible:i>=6;
+   Nav{width:100%;title:name;icon:"list";active:root.browser==1 && root.group==name;fire=>{keys.focus();root.named("list",name);}}}
+  }
+ }
  if root.widgets-side.length>0:Rectangle{x:0;y:401px + root.folder-space + root.list-space;width:root.side - 24px;height:34px+root.widgets-side.length*37px;
   T{x:14px;y:0;height:25px;text:"扩展";font-size:12px;font-weight:700;color:#808086;}
   for side-widget[i] in root.widgets-side:Rectangle{x:3px;y:30px + i*37px;width:root.side - 27px;height:36px;
@@ -578,7 +595,7 @@ export component Studio inherits Window {
    }
   }
  }
- if !root.playlists-collapsed && root.lists.length<=6:Btn{x:8px;y:391px + root.folder-space;width:148px;text:"新建播放列表";icon:"plus";plain:true;fire=>{keys.focus();root.named("editor","create");}}
+
  }
  Rectangle{x:17px;y:parent.height - 58px;height:1px;width:parent.width - 34px;background:#dedee2;}
  Nav{x:11px;y:parent.height - 47px;width:parent.width - 23px;title:"设置";icon:"settings";fire=>{keys.focus();root.action("page",16);}}
@@ -620,7 +637,7 @@ export component Studio inherits Window {
   T{height:38px;y:parent.height*0.37 + 47px;text:"把喜欢的音乐放在一起";font-size:24px;font-weight:750;horizontal-alignment:center;}
   T{height:28px;y:parent.height*0.37 + 88px;text:"选择本地文件夹，自动整理歌曲、专辑和艺人。";color:#73737b;horizontal-alignment:center;}
   Rectangle{width:300px;height:40px;y:parent.height*0.37 + 136px;
-   Btn{x:0;width:165px;height:36px;border-radius:18px;text:"添加音乐文件夹";icon:"plus";red:true;fire=>{root.action("folder",0);}}
+   Btn{x:0;width:165px;height:36px;border-radius:18px;text:"添加音乐文件夹";icon:"plus";fire=>{root.action("folder",0);}}
    Btn{x:174px;width:126px;height:36px;border-radius:18px;text:"管理插件";icon:"plugin";fire=>{root.action("page",15);}}
   }
  }
@@ -647,7 +664,7 @@ export component Studio inherits Window {
  T{x:15px;y:parent.height - 34px;width:parent.width - 26px;height:20px;font-size:13px;color:#ffffffdc;text:a.sub;}
  featurehit:=TouchArea{enabled:parent.in-layout;mouse-cursor:pointer;clicked=>{root.action("album",idx);}}
  featurehitsave:=TouchArea{x:10px;y:10px;width:32px;height:32px;mouse-cursor:pointer;accessible-role:button;accessible-label:"添加到播放列表";clicked=>{root.action("save-tile",idx);}
- Rectangle{background:#fffffff2;border-radius:16px;opacity:featurehit.has-hover || parent.has-hover ? 1 : 0;Icon{name:"plus";ink:#e92749;}}}
+ Rectangle{background:#fffffff2;border-radius:16px;opacity:featurehit.has-hover || parent.has-hover ? 1 : 0;Icon{name:"plus";ink:#393940;}}}
  play:=TouchArea{enabled:parent.in-layout;x:parent.width - 50px;y:12px;width:38px;height:38px;mouse-cursor:pointer;clicked=>{root.action("tile-play",idx);}
  Rectangle{opacity:featurehit.has-hover || play.has-hover ? 1 : 0;animate opacity{duration:160ms;}border-radius:19px;background:#ffffffda;Icon{name:"play";}}}
  }
@@ -665,7 +682,7 @@ export component Studio inherits Window {
  T{x:0;y:root.w + 26px;height:20px;width:100%;text:a.sub;font-size:13px;color:#77777d;}
  recenthit:=TouchArea{mouse-cursor:pointer;clicked=>{root.action("album",i);}}
  recenthitsave:=TouchArea{x:10px;y:10px;width:32px;height:32px;mouse-cursor:pointer;accessible-role:button;accessible-label:"添加到播放列表";clicked=>{root.action("save-tile",i);}
- Rectangle{background:#fffffff2;border-radius:16px;opacity:recenthit.has-hover || parent.has-hover ? 1 : 0;Icon{name:"plus";ink:#e92749;}}}
+ Rectangle{background:#fffffff2;border-radius:16px;opacity:recenthit.has-hover || parent.has-hover ? 1 : 0;Icon{name:"plus";ink:#393940;}}}
  }
  }
  }
@@ -709,7 +726,7 @@ export component Studio inherits Window {
  T{x:1px;y:parent.width + 28px;width:parent.width - 2px;height:18px;text:a.sub;color:#848489;font-size:13px;horizontal-alignment:root.browser==10 ? center : left;}
  card:=TouchArea{mouse-cursor:pointer;clicked=>{keys.focus();root.action("album",i);}}
  cardsave:=TouchArea{x:10px;y:10px;width:32px;height:32px;mouse-cursor:pointer;accessible-role:button;accessible-label:"添加到播放列表";clicked=>{root.action("save-tile",i);}
- Rectangle{background:#fffffff2;border-radius:16px;opacity:card.has-hover || parent.has-hover ? 1 : 0;Icon{name:"plus";ink:#e92749;}}}
+ Rectangle{background:#fffffff2;border-radius:16px;opacity:card.has-hover || parent.has-hover ? 1 : 0;Icon{name:"plus";ink:#393940;}}}
  Rectangle{opacity:card.has-hover || playhit.has-hover ? 1 : 0;animate opacity{duration:160ms;}x:0;y:0;width:parent.width;height:parent.width;border-radius:root.browser==10 ? self.width/2 : 7px;background:#0000002b;}
  playhit:=TouchArea{x:parent.width - 50px;y:parent.width - 50px;width:42px;height:42px;mouse-cursor:pointer;
  Rectangle{opacity:card.has-hover || playhit.has-hover ? 1 : 0;animate opacity{duration:180ms;}width:36px;height:36px;border-radius:18px;background:#fffffff0;Icon{name:"play";ink:#ec264b;}}
@@ -776,7 +793,7 @@ export component Studio inherits Window {
  if (root.table && root.songs.length==0) || (root.grid && root.albums.length==0):Rectangle{x:0;y:108px;width:100%;height:parent.height - 110px;background:white;
  Icon{y:parent.height/2 - 96px;width:52px;height:52px;ink:#bbbcc1;name:"music";}
  T{y:parent.height/2 - 30px;height:28px;text:root.query!="" ? "没有符合条件的歌曲" : root.displaying-source ? "拖入歌曲，复制到此文件夹" : "这里还没有音乐";horizontal-alignment:center;font-size:18px;font-weight:700;}
- Btn{y:parent.height/2 + 16px;text:root.displaying-source ? "添加歌曲" : "添加音乐文件夹";width:150px;red:true;fire=>{if root.displaying-source{root.action("pick-songs",root.collection);}else{root.action("folder",0);}}}
+ Btn{y:parent.height/2 + 16px;text:root.displaying-source ? "添加歌曲" : "添加音乐文件夹";width:150px;icon:"plus";fire=>{if root.displaying-source{root.action("pick-songs",root.collection);}else{root.action("folder",0);}}}
  }
  }
  if root.preferences:Preferences{
@@ -958,9 +975,9 @@ export component Studio inherits Window {
  }
  TouchArea{}
  T{x:21px;y:14px;height:36px;text:"播放队列";font-size:20px;font-weight:700;color:queue-card.night ? white : #202023;}
- Btn{x:parent.width - 152px;y:16px;text:"管理队列";plain:true;white:queue-card.night;fire=>{root.panel=false;root.named("list","播放队列");}}
+ Btn{x:parent.width - 152px;y:16px;text:"管理队列";muted:!queue-card.night;white:queue-card.night;fire=>{root.panel=false;root.named("list","播放队列");}}
  Btn{x:parent.width - 50px;y:16px;icon:"close";white:queue-card.night;fire=>{root.panel=false;}}
- if root.queue-count>0:Btn{x:parent.width - 124px;y:43px;width:106px;text:"全部加入…";plain:true;white:queue-card.night;fire=>{root.action("save-queue",0);}}
+ if root.queue-count>0:Btn{x:parent.width - 124px;y:43px;width:106px;text:"全部加入…";muted:!queue-card.night;white:queue-card.night;fire=>{root.action("save-queue",0);}}
  T{x:22px;y:51px;width:parent.width - 146px;height:22px;text:root.queue-count==0 ? "播放歌曲后会显示在这里" : (root.playing ? "正在播放" : "已暂停")+"   ·   "+(root.cursor+1)+" / "+root.queue-count;color:queue-card.night ? #ffffffc8 : #727277;font-size:13px;}
  if queue-card.night:Rectangle{x:20px;y:77px;height:1px;width:parent.width - 46px;background:#ffffff30;}
  queue-scroll:=ScrollView{x:12px;y:86px;width:parent.width - 24px;height:parent.height - 104px;horizontal-scrollbar-policy:always-off;content-height:root.queue-count*58px;
@@ -977,7 +994,7 @@ export component Studio inherits Window {
  Rectangle{visible:queue-card.night && !parent.current && parent.pos + 1 < root.queue-count && parent.pos + 1 != root.cursor;x:58px;y:54px;width:parent.width - 64px;height:1px;background:#ffffff23;}
  if self.current || q.has-hover:Icon{x:parent.width - 28px;width:15px;height:15px;name:parent.current && root.playing && !q.has-hover ? "vol" : "play";ink:queue-card.night ? white : #eb3154;}
  q:=TouchArea{mouse-cursor:pointer;clicked=>{root.action("queued",parent.pos);}}
- Btn{x:parent.width - 68px;y:11px;icon:"plus";accessible-label:"添加到播放列表";plain:true;white:queue-card.night;fire=>{root.action("save-slot",parent.pos);}}
+ Btn{x:parent.width - 68px;y:11px;icon:"plus";accessible-label:"添加到播放列表";muted:!queue-card.night;white:queue-card.night;fire=>{root.action("save-slot",parent.pos);}}
  }
  }
  }
@@ -1154,7 +1171,7 @@ if page==4:Rectangle{
     }
    }
    if root.source-dialog==1:Btn{x:21px;y:parent.height - 56px;width:105px;text:"重新扫描";plain:true;fire=>{root.source-dialog=0;root.action("scan",0);}}
-   if root.source-dialog==1:Btn{x:parent.width - 160px;y:parent.height - 56px;width:135px;text:"添加文件夹";icon:"plus";red:true;fire=>{root.source-dialog=0;root.action("folder",0);}}
+   if root.source-dialog==1:Btn{x:parent.width - 160px;y:parent.height - 56px;width:135px;text:"添加文件夹";icon:"plus";fire=>{root.source-dialog=0;root.action("folder",0);}}
    if root.source-dialog==2:Btn{x:parent.width - 117px;y:parent.height - 56px;text:"取消";fire=>{root.action("cancel-source",0);}}
   }
   if root.source-dialog==3:Rectangle{
