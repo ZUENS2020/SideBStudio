@@ -53,7 +53,7 @@ struct Reader {
     fonts: Option<Typesetter>,
     layout: Vec<Metrics>,
     motion: Vec<RowMotion>,
-    cache: HashMap<usize, Ink>,
+    cache: HashMap<usize, std::sync::Arc<Ink>>,
     plates: HashMap<usize, (painter::PaintKey, painter::Plate)>,
     software: bool,
     width: usize,
@@ -362,13 +362,14 @@ pub fn sync(u: &Studio, d: &mut Deck) {
             let weak = u.as_weak();
             // The same live layers animate back to the dock. Release large
             // buffers only when the reverse animation has settled.
-            Timer::single_shot(Duration::from_millis(2600), move || {
+            Timer::single_shot(Duration::from_millis(720), move || {
                 if let Some(u) = weak
                     .upgrade()
                     .filter(|u| u.get_page() != 2 && u.get_expansion() < 0.001)
                 {
                     VIEW.with_borrow_mut(|v| *v = View::default());
                     u.set_verses(slint::ModelRc::default());
+                    i_slint_renderer_skia::lyrics::clear();
                     i_slint_renderer_skia::flow::clear();
                     u.set_field(Image::default());
                     u.set_large_art(Image::default());

@@ -648,7 +648,7 @@ export component Studio inherits Window {
   widgets=>{root.widget("settings","");}
  }
  }
- Rectangle{visible:root.underlay;cache-rendering-hint:root.expansion>0 && root.underlay;x:root.side + 31px;y:24px;width:parent.width - root.side - 62px;height:parent.height - (root.grid || root.table || root.browser==12 ? 30px : 115px);
+ Rectangle{visible:root.underlay;cache-rendering-hint:root.expansion>0 && root.underlay && !(root.browser==12 && root.cache-covers);x:root.side + 31px;y:24px;width:parent.width - root.side - 62px;height:parent.height - (root.grid || root.table || root.browser==12 ? 30px : 115px);
  if root.chrome:TitleStrip{immediate:root.direct-drag;grab=>{root.drag-window();}x: -31px;y: -18px;height:57px;width:parent.width + 56px;zoom=>{root.zoom-window();}}
  if root.browser==17:Rectangle{
  T{x:0;y:0;height:46px;text:"歌词缓存";font-size:28px;font-weight:800;}
@@ -899,15 +899,17 @@ export component Studio inherits Window {
  if root.page==2 || root.expansion>0.0001:Rectangle{
  clip:true;
  TouchArea{}
- Rectangle{opacity:root.blend;background:root.field.width>0 ? transparent : #333336;
-  Image{source:root.field;image-fit:fill;width:100%;height:100%;}
- }
+ if root.field.width>0:Image{source:root.field;image-fit:fill;width:100%;height:100%;opacity:root.blend;}
+ if root.field.width==0:Rectangle{background:#333336;opacity:root.blend;}
  if root.panel:TouchArea{clicked=>{root.panel=false;}}
  if root.has-lyrics:Rectangle{
-  x:parent.width*0.50 + 2px + 18px*(1 - self.opacity);y:0;width:root.text-w;height:100%;
-  opacity:root.lyrics-visible ? root.expansion : 0;visible:self.opacity>0.001;
-  animate opacity{duration:root.still ? 0ms : 215ms;easing:ease-out;}
-  for line in root.verses:Image{x:parent.width * line.left;y:parent.height * line.top;width:parent.width * line.span;height:parent.height * line.extent;source:line.pic;colorize:root.flat-bar ? transparent : white;image-fit:fill;}
+  // Each cue already has a tight coverage mask. Share the easing clock
+  // and fade the masks directly instead of flattening the whole column.
+  property<float> reveal:root.lyrics-visible ? root.expansion : 0;
+  x:parent.width*0.50 + 2px + 18px*(1 - self.reveal);y:0;width:root.text-w;height:100%;
+  visible:self.reveal>0.001;
+  animate reveal{duration:root.still ? 0ms : 215ms;easing:ease-out;}
+  for line in root.verses:Image{opacity:parent.reveal;x:parent.width * line.left;y:parent.height * line.top;width:parent.width * line.span;height:parent.height * line.extent;source:line.pic;colorize:root.flat-bar ? transparent : white;image-fit:fill;}
   TouchArea{enabled:root.lyrics-visible;mouse-cursor:pointer;
     changed has-hover=>{if !self.has-hover{root.reader("leave",0);}}
     moved=>{root.reader("move",self.mouse-y/1px);}

@@ -372,6 +372,61 @@ impl Canvas<'_> {
         }
     }
 }
+impl i_slint_renderer_skia::lyrics::Masks for Ink {
+    fn rgba(&self) -> Option<i_slint_renderer_skia::lyrics::Region> {
+        // Include every nonzero blur sample. The GPU returns transparent
+        // black outside this rectangle, including the leading space of RTL lines.
+        let top = self.bounds.iter().position(|b| b.1 > 0)?;
+        let bottom = self.bounds.iter().rposition(|b| b.1 > 0)? + 1;
+        let x0 = self.bounds.iter().filter(|b| b.1 > 0).map(|b| b.0).min()?;
+        let width = self.extent - x0;
+        let height = bottom - top;
+        let mut bytes = vec![0; width * height * 4];
+        for (y, &(left, right, offset)) in self.bounds.iter().enumerate().take(bottom).skip(top) {
+            for x in left..right {
+                let i = offset + x - left;
+                let k = ((y - top) * width + x - x0) * 4;
+                bytes[k..k + 4].copy_from_slice(&[
+                    self.sharp[i],
+                    self.near[i],
+                    self.far[i],
+                    if y < self.body_h { 255 } else { 64 },
+                ]);
+            }
+        }
+        Some(i_slint_renderer_skia::lyrics::Region {
+            left: x0,
+            top,
+            width,
+            height,
+            pixels: bytes,
+        })
+    }
+    fn coverage(&self, s: i_slint_renderer_skia::lyrics::Style) -> Vec<u8> {
+        let mut bytes = vec![0; s.width * s.height];
+        let mut canvas = Canvas {
+            pixels: &mut bytes,
+            width: s.width,
+            height: s.height,
+            fs: 0.,
+            origin: s.origin,
+            viewport: s.viewport,
+        };
+        self.draw(
+            &mut canvas,
+            Style {
+                top: self.margin as f32 - s.start as f32,
+                blur: s.blur,
+                opacity: s.opacity,
+                time: 0.,
+                light: 0.,
+                over_hover: false,
+            },
+        );
+        bytes
+    }
+}
+
 pub struct Style {
     pub over_hover: bool,
     pub top: f32,
@@ -487,6 +542,20 @@ mod tests {
         let metrics = fonts.measure(&s.cues, 600., 48., true);
         let mask = fonts.ink(&s.cues[0], metrics[0], 640, 20, 48.);
         let old = mask.extent * mask.bounds.len();
+        let crop = i_slint_renderer_skia::lyrics::Masks::rgba(&mask).unwrap();
+        assert!(crop.pixels.len() < 4 * old);
+        assert_eq!(crop.pixels.len(), 4 * crop.width * crop.height);
+        for (y, &(left, right, offset)) in mask.bounds.iter().enumerate() {
+            for x in left..right {
+                let j = 4 * ((y - crop.top) * crop.width + x - crop.left);
+                let i = offset + x - left;
+                assert_eq!(
+                    crop.pixels[j..j + 3],
+                    [mask.sharp[i], mask.near[i], mask.far[i]]
+                );
+                assert_eq!(crop.pixels[j + 3], if y < mask.body_h { 255 } else { 64 });
+            }
+        }
         assert!(mask.sharp.len() < old);
         assert_eq!(mask.near.len(), mask.sharp.len());
         assert_eq!(mask.far.len(), mask.sharp.len());

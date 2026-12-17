@@ -71,7 +71,25 @@ impl Drawable {
                 last
             }
         };
-        let next = if size.height.saturating_mul(3) < size.width && size.height < 520 {
+        // Do not pad swap-chain buffers past the monitor when growing
+        // to fullscreen. Keep the resize hysteresis for ordinary windows.
+        let fills_screen = (size.width > old.width || size.height > old.height) && {
+            use windows::Win32::Graphics::Gdi::{
+                GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
+            };
+            let mut info = MONITORINFO {
+                cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+                ..Default::default()
+            };
+            let valid = unsafe {
+                let monitor = MonitorFromWindow(self.parent, MONITOR_DEFAULTTONEAREST);
+                GetMonitorInfoW(monitor, &mut info).as_bool()
+            };
+            let r = info.rcMonitor;
+            valid && size.width == (r.right - r.left) as u32
+                && size.height == (r.bottom - r.top) as u32
+        };
+        let next = if fills_screen || (size.height.saturating_mul(3) < size.width && size.height < 520) {
             size
         } else {
             PhysicalWindowSize::new(dim(size.width, old.width), dim(size.height, old.height))

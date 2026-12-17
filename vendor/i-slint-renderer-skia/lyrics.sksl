@@ -1,0 +1,17 @@
+uniform shader masks;
+uniform float4 layoutInfo;
+uniform float blur;
+half4 main(float2 pos) {
+    float4 texel = floor(float4(masks.eval(pos + float2(0, layoutInfo.x))) * 255.0 + 0.5);
+    float y = layoutInfo.y + floor(pos.y);
+    float d = min(y, layoutInfo.z - 1.0 - y);
+    float p = clamp((d / layoutInfo.z - 0.037) / 0.135, 0.0, 1.0);
+    float a = layoutInfo.w * (p * p * (3.0 - 2.0 * p));
+    float gain = floor(a * (texel.a > 128.0 ? 1.0 : 0.68) * 256.0);
+    float weight = min(256.0, blur);
+    float value = texel.r * (256.0 - weight) + texel.g * weight;
+    if (blur > 256.0) {
+        value = texel.g * (512.0 - blur) + texel.b * (blur - 256.0);
+    }
+    return half4(floor(value * gain / 65536.0) / 255.0);
+}

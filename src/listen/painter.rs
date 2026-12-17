@@ -1,6 +1,7 @@
 //! Cache white coverage textures per visible cue. At most a frame being
 //! composed and the next sample may coexist, including callbacks in transit.
 use super::*;
+use i_slint_renderer_skia::lyrics;
 use side_b::lyrics::Sheet;
 use slint::{Model, ModelRc, VecModel};
 use std::sync::{atomic::AtomicU64, mpsc};
@@ -37,6 +38,7 @@ pub(super) struct PaintKey {
 // coverage on Skia, and expand once per dirty plate on other backends.
 #[derive(Clone)]
 pub(super) enum Plate {
+    Shader(std::sync::Arc<Ink>, lyrics::Style),
     Coverage(SharedPixelBuffer<Gray8Pixel>),
     Rgba(SharedPixelBuffer<slint::Rgba8Pixel>),
 }
@@ -66,10 +68,12 @@ struct Layers {
     moving: bool,
 }
 fn publish(u: &Studio, tiles: Vec<Tile>) {
+    lyrics::begin();
     let model = u.get_verses();
     let rows = tiles.into_iter().map(|t| crate::ui::VerseImage {
         pic: match t.data {
             Plate::Coverage(mask) => Image::from_gray8(mask),
+            Plate::Shader(ink, style) => lyrics::cue(ink, style),
             Plate::Rgba(pixels) => Image::from_rgba8_premultiplied(pixels),
         },
         left: t.x,
@@ -86,6 +90,7 @@ fn publish(u: &Studio, tiles: Vec<Tile>) {
             }
         }
     }
+    lyrics::end();
 }
 // Equal visual state means there is no work to send to the layout thread.
 // Test the whole overlapping voice window, including gaps before a start.
@@ -421,9 +426,9 @@ impl Reader {
         if !dirty && !dynamic {
             return animating || self.hold > 0. && !sheet.plain;
         }
-        if self.cache.len() > visible.len() + 4 || self.plates.len() > visible.len() + 2 {
-            let lo = visible.first().copied().unwrap_or(0).saturating_sub(2);
-            let hi = visible.last().copied().unwrap_or(0) + 3;
+        if self.cache.len() > visible.len() + 1 || self.plates.len() > visible.len() + 2 {
+            let lo = visible.first().copied().unwrap_or(0).saturating_sub(1);
+            let hi = visible.last().copied().unwrap_or(0) + 1;
             self.cache.retain(|i, _| (*i >= lo) && (*i <= hi));
             // Plates include absolute viewport position and edge fades. Once
             // outside the viewport they cannot be reused on scrolling.
@@ -450,11 +455,13 @@ impl Reader {
             let glyphs = if c.dots {
                 None
             } else {
-                Some(
-                    self.cache
-                        .entry(i)
-                        .or_insert_with(|| self.fonts.as_mut().unwrap().ink(c, m, width, pad, fs)),
-                )
+                Some(self.cache.entry(i).or_insert_with(|| {
+                    self.fonts
+                        .as_mut()
+                        .unwrap()
+                        .ink(c, m, width, pad, fs)
+                        .into()
+                }))
             };
             let cols = if hover > 0. {
                 width
@@ -491,6 +498,31 @@ impl Reader {
                 },
                 hover,
             };
+            if !self.software
+                && hover == 0.
+                && !time_sensitive
+                && let Some(ink) = glyphs.as_deref()
+                && ink.extent > 0
+            {
+                let style = lyrics::Style {
+                    width: cols,
+                    height: high - low,
+                    start: (low as i32 + pad as i32 - top) as usize,
+                    origin: low,
+                    viewport: height,
+                    opacity: key.opacity,
+                    blur: key.blur,
+                };
+                self.plates.remove(&i);
+                layers.push(Tile {
+                    x: 0.,
+                    y: low as f32 / height as f32,
+                    w: cols as f32 / width as f32,
+                    h: (high - low) as f32 / height as f32,
+                    data: Plate::Shader(ink.clone(), style),
+                });
+                continue;
+            }
             if !self.plates.get(&i).is_some_and(|p| p.0 == key) {
                 let mut pixels =
                     SharedPixelBuffer::<Gray8Pixel>::new(cols as u32, (high - low) as u32);

@@ -4,50 +4,59 @@
   <a href="https://github.com/ZUENS2020/SideBStudio/releases/latest"><b>下载 Side B</b></a>　 ·　 <a href="docs/GUIDE.md">使用手册</a>　 ·　 <a href="docs/performance/README.md">性能实测</a>　 ·　 <a href="https://github.com/ZUENS2020/SideB-Plugins">插件市场</a>　 ·　 <a href="https://github.com/ZUENS2020/SideB-SDK">插件开发</a>　 ·　 <a href="CHANGELOG.md">更新记录</a>
 </p>
 
-# 从专辑封面，到流动的歌词
+## 从一张封面，进入整首歌
 
-点一下底部播放栏，封面的色彩在背景里缓缓流动。双语歌词跟着音乐逐句滚动，展开队列就能查看接下来要听的歌。
-
-[![Side B 实录，打开播放页、滚动双语歌词、展开和收起队列](docs/media/demo.webp)](docs/media/demo.webp)
-
-*Side B 0.6.5 · Windows 实录 · After Hours 演示曲库*
-
-## 浏览曲库，专心听歌
+点开底部播放栏，封面沿着原来的位置展开，专辑的颜色在背景里流动。歌词和译文在右侧跟着音乐滚动。
 
 <p align="center">
-  <a href="docs/media/library.png"><img src="docs/media/library.png" width="49%" alt="资料库首页，专辑封面与悬浮播放栏"></a>
-  <a href="docs/media/playing.png"><img src="docs/media/playing.png" width="49%" alt="播放页，封面与双语歌词"></a>
+  <a href="docs/media/expand.webp"><img src="docs/media/expand.webp" width="900" alt="从资料库播放栏展开到沉浸播放页"></a>
 </p>
 
-在资料库里按专辑、艺人或文件夹找歌。进入播放页后，点任意一句歌词就能跳到对应位置。沉浸模式下，边角控件会在鼠标靠近时出现。
+<table>
+<tr><th width="50%">逐句跟唱</th><th width="50%">接下来听什么</th></tr>
+<tr>
+<td><a href="docs/media/sync.webp"><img src="docs/media/sync.webp" alt="双语歌词平滑滚动，当前行亮起"></a></td>
+<td><a href="docs/media/queue.webp"><img src="docs/media/queue.webp" alt="在播放页展开队列，再切回歌词"></a></td>
+</tr>
+<tr><td>点任意一句跳转。两句之间保留上一句。</td><td>展开队列查看下一首，收起后回到当前歌词。</td></tr>
+</table>
 
-## 桌面上，只留一行歌词
+## 应用截图
 
-<p align="center"><img src="docs/media/compact.png" width="540" alt="迷你窗中的封面、单行歌词和播放控制"></p>
+<p align="center">
+  <a href="docs/media/library.png"><img src="docs/media/library.png" width="49%" alt="首页 · 专辑封面、最近添加和悬浮播放栏"></a>
+  <a href="docs/media/playing.png"><img src="docs/media/playing.png" width="49%" alt="沉浸播放 · 专辑、时间轴和双语歌词"></a>
+</p>
 
-点图钉让迷你窗置顶。两句之间保留上一句，有翻译时点「原 / 译」切换。
+<p align="center">
+  <a href="docs/media/compact.png"><img src="docs/media/compact.png" width="540" alt="迷你播放器 · 单行歌词、置顶和播放控制"></a><br>
+  <sub>迷你播放器可置顶，点「原 / 译」切换单行歌词。</sub>
+</p>
 
-## 日常播放性能
+<sub>以上动效与截图来自 0.6.5 的 After Hours 演示曲库。点击图片可查看原图。动图经过压缩，实际渲染帧率见下方实测。</sub>
 
-| **0.86 秒** | **63.4 MiB** | **58.4 MiB** |
-|:---:|:---:|:---:|
-| 热启动至首页封面显示 | 双语歌词播放 · 独占内存 | 最小化播放 · 独占内存 |
+## 播放性能 · 本地优化版
 
-播放双语歌词时，CPU 占用中位数为 **1.48%**，GPU 最忙引擎利用率中位数为 **2.68%**。
+<!-- qhd -->
+**2560 × 1440 · 120 FPS 上限 · Windows x64**
 
-Windows 11 单机实测，预置 12 首歌。热启动取 7 次中位数，播放时每个场景采样 20 秒。内存按进程树独占驻留内存（USS）统计。[查看测试条件和原始数据 →](docs/performance/README.md)
+| 渲染帧率 | CPU | GPU 最忙引擎 | 私有工作集 |
+|:---:|:---:|:---:|:---:|
+| **120.0 FPS** | **1.14%** | **0.23%** | **55.8 MiB** |
 
-## 把自己的音乐带进来
+隔离桌面播放双语歌词 60 秒，表中取后 30 秒。内存为中位数，其余为均值。展开和播放期间的内存峰值为 70.2 MiB，返回首页时为 73.9 MiB。[测试环境、采样方法与原始记录 →](docs/performance/README.md)
+<!-- qhd -->
 
-1. **添加文件夹**　点侧栏的「＋」，按目录浏览收藏，或在「全部歌曲」里一起搜索。移除集合会保留磁盘上的文件。
-2. **整理歌单**　按住 Shift 连选多首，点「加入列表…」。也可以用智能列表、喜欢和最近播放找到常听的歌。
-3. **按需扩展**　首次启动从 GitHub 后台下载[本地歌词、双语译文、JavaScript 引擎和 LRCLIB 同步歌词](https://github.com/ZUENS2020/SideB-Essentials)。其他格式和功能按需安装。联网歌词来源需单独授权。
+## 技术实现
 
-| 平台 | 从 [Releases](https://github.com/ZUENS2020/SideBStudio/releases/latest) 选择 |
+| | |
 |---|---|
-| Windows x64 | 安装版 `SideB-Setup-x64.exe` 或便携版 `SideB-Windows-x86_64.zip` |
+| **渲染** | Rust 和 Slint 构建界面。Skia 在 GPU 上绘制专辑动态背景，[玻璃着色器](docs/GLASS.md)处理局部折射与边缘高光。 |
+| **歌词** | 在工作线程排版双语歌词，缓存字形遮罩。滚动时由 GPU 移动各行，逐字高亮只更新变化的区域。 |
+| **曲库** | 添加多个本地文件夹，按艺人、专辑或目录浏览。移除集合会保留磁盘上的歌曲。 |
+| **插件** | [基础插件](https://github.com/ZUENS2020/SideB-Essentials)首次启动时后台下载。[聚合歌词](https://github.com/ZUENS2020/SideB-Official-Plugins#聚合歌词)等扩展可从市场安装，联网按插件和域名单独授权。 |
 
-[安装、升级与备份](docs/GUIDE.md)　·　[构建与测试](docs/TESTS.md)　·　[发布流程](docs/RELEASE.md)　·　[设计记录](docs/PLAN.md)
+[Windows x64 安装版](https://github.com/ZUENS2020/SideBStudio/releases/latest/download/SideB-Setup-x64.exe)　·　[便携版](https://github.com/ZUENS2020/SideBStudio/releases/latest/download/SideB-Windows-x86_64.zip)　·　[构建与测试](docs/TESTS.md)　·　[发布流程](docs/RELEASE.md)
 
 ## 许可
 

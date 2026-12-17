@@ -28,6 +28,7 @@ pub type SkiaBoxShadowCache = BoxShadowCache<skia_safe::Image>;
 
 #[derive(Clone, Copy)]
 struct RenderState {
+    in_layer: bool,
     alpha: f32,
     transform: i_slint_core::lengths::ItemTransform,
 }
@@ -70,6 +71,7 @@ impl<'a> SkiaItemRenderer<'a> {
             surface,
             state_stack: Vec::new(),
             current_state: RenderState {
+                in_layer: false,
                 alpha: 1.0,
                 transform: i_slint_core::lengths::ItemTransform::identity(),
             },
@@ -410,6 +412,14 @@ impl<'a> SkiaItemRenderer<'a> {
         item: Pin<&dyn RenderImage>,
         dest_rect: PhysicalRect,
     ) {
+        if crate::liquid::coverage_enabled()
+            && matches!(item.colorize(), Brush::SolidColor(c) if c.as_argb_encoded() == 0xffffffff)
+        {
+            let _saved = self.pixel_align_origin_auto_restore();
+            if item.source().size().width == 1 && crate::lyrics::draw(&item.source(),self.canvas,dest_rect.size.width,dest_rect.size.height,self.current_state.alpha) {
+                return;
+            }
+        }
         let tiling = item.tiling();
         let image_fit =
             || if tiling != Default::default() { ImageFit::Preserve } else { item.image_fit() };
@@ -935,26 +945,34 @@ impl ItemRenderer for SkiaItemRenderer<'_> {
         &mut self,
         box_shadow: Pin<&i_slint_core::items::BoxShadow>,
         self_rc: &i_slint_core::items::ItemRc,
-        _size: LogicalSize,
+        size: LogicalSize,
     ) {
         let offset = LogicalPoint::from_lengths(box_shadow.offset_x(), box_shadow.offset_y())
             * self.scale_factor;
         let inset = box_shadow.inset();
         let spread = box_shadow.spread() * self.scale_factor;
 
-        let cached_shadow_image = self.box_shadow_cache.get_box_shadow(
-            self_rc,
-            self.image_cache,
-            box_shadow,
-            self.scale_factor,
-            |shadow_options| {
-                if shadow_options.inset {
-                    Self::render_inset_shadow_image(self.canvas, shadow_options)
-                } else {
-                    Self::render_drop_shadow_image(self.canvas, shadow_options)
-                }
-            },
-        );
+        // Animated album shadows change size every frame. Keep the current
+        // item's texture, without pinning the last 16 sizes in the shared LRU.
+        let render = |opts: &i_slint_core::graphics::boxshadow::BoxShadowOptions| {
+            if opts.inset {
+                Self::render_inset_shadow_image(self.canvas, opts)
+            } else {
+                Self::render_drop_shadow_image(self.canvas, opts)
+            }
+        };
+        let cached_shadow_image = if size.width.min(size.height) * self.scale_factor.get() >= 160. {
+            self.image_cache.get_or_update_cache_entry(self_rc, || {
+                let opts = i_slint_core::graphics::boxshadow::BoxShadowOptions::new(
+                    self_rc, box_shadow, self.scale_factor,
+                )?;
+                render(&opts)
+            })
+        } else {
+            self.box_shadow_cache.get_box_shadow(
+                self_rc, self.image_cache, box_shadow, self.scale_factor, render,
+            )
+        };
 
         let cached_shadow_image = match cached_shadow_image {
             Some(img) => img,
@@ -999,7 +1017,13 @@ impl ItemRenderer for SkiaItemRenderer<'_> {
         };
         self.canvas.save();
         self.combine_clip(LogicalRect::from_size(size), backdrop_blur.logical_border_radius());
-        let paint = Self::backdrop_layer_paint(self.current_state.alpha);
+        let paint = if self.current_state.alpha == 1.0 {
+            let mut paint = skia_safe::Paint::default();
+            paint.set_blend_mode(skia_safe::BlendMode::Src);
+            paint
+        } else {
+            Self::backdrop_layer_paint(self.current_state.alpha)
+        };
         let layer = skia_safe::canvas::SaveLayerRec::default()
             .bounds(&bounds)
             .backdrop(&filter)
@@ -1143,9 +1167,52 @@ impl ItemRenderer for SkiaItemRenderer<'_> {
             return RenderingResult::ContinueRenderingWithoutChildren;
         }
         if Opacity::need_layer(item_rc, opacity) {
-            let mut layer = skia_safe::canvas::SaveLayerRec::default();
-            let paint = if opacity_item.wraps_backdrop_blur() {
-                // Skia's backdrop filter only reads the layer it's drawn into.
+            // A 1440p saveLayer with no hint can allocate a full 14 MiB
+            // attachment even for a tiny control. Include transformed children
+            // and blur outsets, never clip to the nominal layout rectangle.
+            let window_adapter = WindowInner::from_pub(self.window).window_adapter();
+            let bounds = i_slint_core::properties::evaluate_no_tracking(|| {
+                i_slint_core::item_rendering::item_children_bounding_rect(item_rc, &window_adapter)
+            });
+            let bounds = to_skia_rect(&(bounds * self.scale_factor));
+            // An invisible child can still have an animated opacity wrapper.
+            // Keep visiting it for dependency tracking, but never send an
+            // empty bounds hint to Skia: that can copy the whole framebuffer.
+            if bounds.is_empty() {
+                self.apply_opacity(opacity);
+                return RenderingResult::ContinueRenderingChildren;
+            }
+            // Skia may ignore the layer bounds hint. Limit the actual
+            // attachment to the painted subtree, including fractional fringe.
+            self.canvas.save();
+            if bounds.is_finite() {
+                let padded = skia_safe::Rect::new(
+                    (bounds.left - 2.).floor(), (bounds.top - 2.).floor(),
+                    (bounds.right + 2.).ceil(), (bounds.bottom + 2.).ceil(),
+                );
+                self.canvas.clip_rect(padded, None, false);
+            }
+            // Fading glass needs a copy of the pixels behind it. Seeding a
+            // bounded layer explicitly avoids a window-sized destination read
+            // for each lens. Side B clears the root to an opaque RGB colour,
+            // so source-over with alpha is the same interpolation there.
+            let glass = opacity_item.wraps_backdrop_blur();
+            let seed = if glass && !self.current_state.in_layer && crate::liquid::available()
+                && let Some(origin) = self.translation_origin()
+                && let Some(tile) = self.canvas.device_clip_bounds()
+                && tile.width() * tile.height() < 1024 * 1024
+            {
+                // SAFETY: keep the temporary surface handle inside the canvas
+                // borrow. Only the immutable subset image escapes this block.
+                unsafe { self.canvas.surface() }.and_then(|mut root| {
+                    let offset = (tile.left as f32 - origin.x, tile.top as f32 - origin.y);
+                    root.image_snapshot_with_bounds(tile).map(|src| (src, offset))
+                })
+            } else {
+                None
+            };
+            let mut layer = skia_safe::canvas::SaveLayerRec::default().bounds(&bounds);
+            let paint = if glass && seed.is_none() {
                 layer = layer.flags(skia_safe::canvas::SaveLayerFlags::INIT_WITH_PREVIOUS);
                 Self::backdrop_layer_paint(opacity)
             } else {
@@ -1154,10 +1221,12 @@ impl ItemRenderer for SkiaItemRenderer<'_> {
                 paint
             };
             self.canvas.save_layer(&layer.paint(&paint));
+            if let Some((src, offset)) = seed {
+                self.canvas.draw_image(src, offset, None);
+            }
             self.state_stack.push(self.current_state);
+            self.current_state.in_layer = true;
             self.current_state.alpha = 1.0;
-
-            let window_adapter = WindowInner::from_pub(self.window).window_adapter();
 
             i_slint_core::item_rendering::render_item_children(
                 self,
@@ -1167,6 +1236,7 @@ impl ItemRenderer for SkiaItemRenderer<'_> {
             );
 
             self.current_state = self.state_stack.pop().unwrap();
+            self.canvas.restore();
             self.canvas.restore();
             RenderingResult::ContinueRenderingWithoutChildren
         } else {

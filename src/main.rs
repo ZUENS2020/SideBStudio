@@ -40,8 +40,12 @@ struct App {
     mini_from: i32,
     previous: slint::LogicalSize,
     return_zoomed: bool,
+    listening: bool,
+    retire: Timer,
+    #[cfg(windows)]
+    reclaim: Timer,
 }
-thread_local! {static APP:RefCell<App>=RefCell::new(App{d:Deck::new(),shelf:Default::default(),files:Default::default(),playlist_paths:Vec::new(),pending:None,scanning:false,rescan_pending:false,watch:None,mini_from:12,settings_from:12,return_zoomed:false,previous:slint::LogicalSize::new(1180.,758.)});}
+thread_local! {static APP:RefCell<App>=RefCell::new(App{d:Deck::new(),shelf:Default::default(),files:Default::default(),playlist_paths:Vec::new(),pending:None,scanning:false,rescan_pending:false,watch:None,mini_from:12,settings_from:12,return_zoomed:false,listening:false,retire:Timer::default(),#[cfg(windows)] reclaim:Timer::default(),previous:slint::LogicalSize::new(1180.,758.)});}
 fn progress(u: &Studio, d: &Deck) {
     let end = d
         .current()
@@ -50,6 +54,31 @@ fn progress(u: &Studio, d: &Deck) {
         .unwrap_or(0.);
     listen::time_labels(u, d, d.playback_time(), end);
 }
+#[cfg(windows)]
+fn reclaim_unused_heap() {
+    std::thread::spawn(|| {
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn HeapSetInformation(
+                heap: *mut std::ffi::c_void,
+                class: i32,
+                info: *mut u32,
+                len: usize,
+            ) -> i32;
+        }
+        let mut options = [1_u32, 0];
+        // HEAP_OPTIMIZE_RESOURCES_INFORMATION v1, flags=0, all process heaps.
+        unsafe {
+            HeapSetInformation(
+                std::ptr::null_mut(),
+                3,
+                options.as_mut_ptr(),
+                std::mem::size_of_val(&options),
+            );
+        }
+    });
+}
+
 fn sync(u: &Studio, a: &mut App) {
     if u.get_page() != 2 {
         u.set_browser(u.get_page());
@@ -126,6 +155,39 @@ fn sync(u: &Studio, a: &mut App) {
     progress(u, d);
     library_ui::rebuild(u, a);
     listen::sync(u, &mut a.d);
+    // Coalesce fast reversals. Schedule once per actual view change,
+    // including keyboard navigation and switching to the compact player.
+    let listening = u.get_page() == 2;
+    if listening != a.listening {
+        a.listening = listening;
+        #[cfg(windows)]
+        if !listening {
+            i_slint_renderer_skia::flow::returning();
+        }
+        a.retire.stop();
+        {
+            let weak = u.as_weak();
+            a.retire.start(
+                TimerMode::SingleShot,
+                Duration::from_millis(630),
+                move || {
+                    if let Some(u) = weak.upgrade()
+                        && (u.get_page() == 2) == listening
+                        && (!listening || !u.get_underlay())
+                    {
+                        i_slint_renderer_skia::flow::retire_layers();
+                        u.window().request_redraw();
+                    }
+                },
+            );
+        }
+        #[cfg(windows)]
+        a.reclaim.start(
+            TimerMode::SingleShot,
+            Duration::from_millis(3500),
+            reclaim_unused_heap,
+        );
+    }
     hooks::notify(u, &a.d, None);
 }
 fn watch(u: &Studio, a: &mut App) {
@@ -1133,30 +1195,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     resize_win::attach(u.window());
 
     #[cfg(windows)]
-    // Release allocator slack after first-load decoding and shader compilation.
-    // Request reclamation of *free* heap pages only, never evict live pages.
-    Timer::single_shot(Duration::from_secs(4), || {
-        std::thread::spawn(|| {
-            #[link(name = "kernel32")]
-            unsafe extern "system" {
-                fn HeapSetInformation(
-                    heap: *mut std::ffi::c_void,
-                    class: i32,
-                    info: *mut u32,
-                    len: usize,
-                ) -> i32;
-            }
-            let mut options = [1_u32, 0];
-            // HEAP_OPTIMIZE_RESOURCES_INFORMATION v1, flags=0, all process heaps.
-            unsafe {
-                HeapSetInformation(
-                    std::ptr::null_mut(),
-                    3,
-                    options.as_mut_ptr(),
-                    std::mem::size_of_val(&options),
-                );
-            }
-        });
+    APP.with_borrow(|a| {
+        a.reclaim.start(
+            TimerMode::SingleShot,
+            Duration::from_secs(4),
+            reclaim_unused_heap,
+        )
     });
     u.set_flat_bar(!i_slint_renderer_skia::liquid::available());
     #[cfg(feature = "view-tests")]

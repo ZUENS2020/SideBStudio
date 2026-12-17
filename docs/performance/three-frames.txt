@@ -1,0 +1,95 @@
+Slint: Build config: release; Backend: Skia renderer (skia backend opengl; surface: 32 bpp)
+average frames per second: 15
+average frames per second: 30
+home
+average frames per second: 35
+average frames per second: 3
+average frames per second: 3
+average frames per second: 4
+average frames per second: 3
+average frames per second: 3
+average frames per second: 4
+average frames per second: 3
+playing
+average frames per second: 10
+average frames per second: 117
+average frames per second: 120
+average frames per second: 120
+average frames per second: 120
+average frames per second: 120
+average frames per second: 120
+average frames per second: 120
+average frames per second: 120
+average frames per second: 120
+average frames per second: 120
+average frames per second: 120
+average frames per second: 120
+average frames per second: 120
+average frames per second: 120
+average frames per second: 120
+average frames per second: 120
+average frames per second: 120
+average frames per second: 120
+return
+average frames per second: 81
+average frames per second: 3
+average frames per second: 3
+average frames per second: 4
+average frames per second: 3
+average frames per second: 3
+average frames per second: 4
+playing
+average frames per second: 74
+average frames per second: 120
+average frames per second: 120
+average frames per second: 120
+average frames per second: 120
+average frames per second: 120
+average frames per second: 120
+average frames per second: 120
+average frames per second: 120
+average frames per second: 120
+average frames per second: 120
+average frames per second: 120
+average frames per second: 120
+average frames per second: 120
+average frames per second: 120
+average frames per second: 120
+average frames per second: 120
+average frames per second: 120
+return
+average frames per second: 119
+average frames per second: 30
+average frames per second: 4
+average frames per second: 3
+average frames per second: 3
+average frames per second: 4
+average frames per second: 3
+playing
+average frames per second: 11
+average frames per second: 120
+average frames per second: 120
+average frames per second: 120
+average frames per second: 120
+average frames per second: 120
+average frames per second: 120
+average frames per second: 120
+average frames per second: 120
+average frames per second: 120
+average frames per second: 120
+average frames per second: 120
+average frames per second: 120
+average frames per second: 120
+average frames per second: 120
+average frames per second: 120
+average frames per second: 120
+average frames per second: 120
+average frames per second: 120
+return
+average frames per second: 93
+average frames per second: 4
+average frames per second: 3
+average frames per second: 4
+average frames per second: 3
+average frames per second: 3
+average frames per second: 4

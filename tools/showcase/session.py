@@ -28,7 +28,7 @@ def extract(folder):
             z.extractall(STAGE if "-Plugins" in name else STAGE.parent)
 
 
-def launch(home, bench=False):
+def launch(home, bench=False, *, spawn=None):
     cat = provision(home, STAGE, ("lyrics", "translation"))
     files = [ROOT / "benchmark/Afterglow.mp3"] if bench else sorted(LIB.glob("*.mp3"))
     data = [
@@ -54,7 +54,7 @@ def launch(home, bench=False):
         os.environ, SIDEB_HOME=str(home), SIDEB_CATALOG=cat, SLINT_SCALE_FACTOR="1"
     )
     start = time.perf_counter()
-    p = subprocess.Popen([str(STAGE / "SideB.exe")], cwd=STAGE, env=env)
+    p = (spawn or subprocess.Popen)([str(STAGE / "SideB.exe")], cwd=STAGE, env=env)
     p.started = start
     return p
 

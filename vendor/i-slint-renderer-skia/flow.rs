@@ -19,11 +19,34 @@ struct Frame {
 }
 
 thread_local! {
+    #[cfg(windows)]
+    static RETURNING: Cell<bool> = const { Cell::new(false) };
+    static RELEASE_LAYERS: Cell<bool> = const { Cell::new(false) };
     static FRAME: RefCell<Option<Frame>> = const {RefCell::new(None)};
     static FAILED: Cell<bool> = const {Cell::new(false)};
     static EFFECT: Result<RuntimeEffect,String> = RuntimeEffect::make_for_shader(include_str!("flow.sksl"),None);
     #[cfg(feature = "flow-validation")]
     static CHECK: Cell<bool> = Cell::new(std::env::var_os("SIDEB_VERIFY_FLOW").is_some());
+}
+
+#[cfg(windows)]
+pub fn returning() {
+    RETURNING.set(true);
+}
+#[cfg(windows)]
+pub(crate) fn take_return() -> bool {
+    RETURNING.replace(false)
+}
+
+// Hidden layers stop receiving visit_layer callbacks after navigation.
+pub fn retire_layers() {
+    RELEASE_LAYERS.set(true);
+}
+pub(crate) fn pending_retirement() -> bool {
+    RELEASE_LAYERS.get()
+}
+pub(crate) fn take_retirement() -> bool {
+    RELEASE_LAYERS.replace(false)
 }
 
 pub fn available() -> bool {

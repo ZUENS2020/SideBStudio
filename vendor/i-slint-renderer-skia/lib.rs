@@ -9,6 +9,7 @@
 
 pub mod liquid;
 pub mod flow;
+pub mod lyrics;
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
@@ -830,6 +831,10 @@ impl SkiaRenderer {
 
         // A cached sublayer can outlive a move to a different DPI display.
         // Discard it along with the individual images and paths.
+        if flow::take_retirement() {
+            self.layer_cache.clear_all();
+            self.box_shadow_cache.clear();
+        }
         self.layer_cache.clear_cache_if_scale_factor_changed(window);
         self.image_cache.clear_cache_if_scale_factor_changed(window);
         self.path_cache.clear_cache_if_scale_factor_changed(window);
