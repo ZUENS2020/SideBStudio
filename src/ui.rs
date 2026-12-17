@@ -250,7 +250,9 @@ export component Studio inherits Window {
  property<length> visual-height:root.height;
  property<length> deck-w:min(root.visual-width*0.37,root.visual-height*0.42);
  property<bool> lyrics-visible:root.has-lyrics && root.show-words && !root.panel;
- property<float> artwork-column:root.lyrics-visible || root.panel ? 0.25 : 0.5;
+ // Keep the last resolved layout while the next sheet loads.
+ in property<bool> lyrics-column;
+ property<float> artwork-column:root.panel || (root.show-words && root.lyrics-column) ? 0.25 : 0.5;
  property<length> center-x:root.visual-width*root.artwork-column;
  property<length> artwork-y:root.visual-height*0.38;
  property<length> meta-y:root.visual-height*0.634;

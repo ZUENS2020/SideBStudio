@@ -389,7 +389,11 @@ pub fn sync(u: &Studio, d: &mut Deck) {
             .unwrap_or_default()
             .into(),
     );
-    u.set_has_lyrics(!d.sheet.cues.is_empty());
+    let has_lyrics = !d.sheet.cues.is_empty();
+    u.set_has_lyrics(has_lyrics);
+    if !u.get_matching() {
+        u.set_lyrics_column(has_lyrics);
+    }
     u.set_has_translation(d.sheet.bilingual());
     u.set_translation(!d.s.hide_translation);
     u.set_crisp(d.s.clear_lyrics);
