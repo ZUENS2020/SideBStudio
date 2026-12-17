@@ -26,6 +26,7 @@ struct Sample {
 pub(super) struct PaintKey {
     top: i32,
     height: usize,
+    ink_height: usize,
     width: usize,
     edge: Option<usize>,
     opacity: f32,
@@ -491,7 +492,15 @@ impl Reader {
             // Closing the translation must never clip the original's descenders.
             let body = glyphs.as_ref().map_or(0, |g| g.body_height());
             let bottom = (m.height.ceil() as i32 + bottom_pad).max(body);
-            let high = (top + bottom).clamp(0, height as i32) as usize;
+            let ink_high = (top + bottom).clamp(0, height as i32) as usize;
+            // The drawer clips the text, but the hover plate extends below it.
+            let plate_height = m.height + fs * 0.55;
+            let high = if hover > 0. {
+                let edge = (row.y + plate_height / 2.).ceil() as usize;
+                ink_high.max(edge.min(height))
+            } else {
+                ink_high
+            };
             if low >= high {
                 continue;
             }
@@ -512,6 +521,7 @@ impl Reader {
             let key = PaintKey {
                 top: top - low as i32,
                 height: high - low,
+                ink_height: ink_high.saturating_sub(low),
                 width: cols,
                 edge: if low.min(height - high) as f32 >= height as f32 * 0.173 {
                     None
@@ -571,12 +581,13 @@ impl Reader {
                         width as f32 / 2.,
                         row.y - low as f32,
                         width as f32,
-                        m.height + fs * 0.55,
+                        plate_height,
                         fs * 0.32,
                         0.10 * hover,
                     );
                 }
                 if let Some(ink) = glyphs {
+                    canvas.height = key.ink_height;
                     ink.draw(
                         &mut canvas,
                         Style {
@@ -667,7 +678,7 @@ mod idle_tests {
     fn drawer_reverses_without_moving_the_main_line() {
         let mut sheet = Sheet::default();
         sheet.cues.resize_with(1, Default::default);
-        sheet.cues[0].text = "声".into();
+        sheet.cues[0].text = "First line\nSecond line".into();
         sheet.cues[0].secondary = "声音".into();
         sheet.cues[0].end = 10.;
         let mut job = Sample {
@@ -708,6 +719,16 @@ mod idle_tests {
         reader.paint(&sheet, &job, &mut frame);
         let key = &reader.plates[&0].0;
         assert!(key.light > 0. && key.hover > 0.);
+        let Plate::Coverage(mask) = &reader.plates[&0].1 else {
+            panic!("expected a hover mask");
+        };
+        let edge = (reader.motion[0].y + (body + job.fs * 0.55) / 2.).ceil() as usize;
+        let last = mask.as_bytes().chunks_exact(job.width).last().unwrap();
+        assert_eq!(key.height, edge - top.round() as usize + key.top as usize);
+        assert_eq!(last[0], 0);
+        assert!(last[job.width / 2] > 0);
+        let extra = &mask.as_bytes()[key.ink_height * job.width..];
+        assert!(!extra.is_empty() && extra.iter().all(|&a| a <= 26));
         reader.event("leave", 0.);
         reader.paint(&sheet, &job, &mut frame);
         assert_eq!(reader.motion[0].hover, 0.);
