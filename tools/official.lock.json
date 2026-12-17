@@ -1,24 +1,24 @@
 {
-  "commit": "92b6b66c1c6f12c8c85c241aa93c393d5d4a340e",
-  "run": "49791089065",
-  "source": "4c3539bc01be749edf716767d1b05da9ee510873",
+  "commit": "1c0af9ab0ab34d10effb35f17127eaaaa9f6bd3d",
+  "run": "50072148892",
+  "source": "83c29a9943085c97f474ca92ddd9442af0a6a8e9",
   "targets": {
     "windows-x86_64": {
       "cloudmusic": {
         "path": "windows-x86_64/cloudmusic.sbp",
-        "sha256": "e0066fe2f9697a8fd4a76e12a62f0ce2edc14aa529ca80dda5d591eb2b27949e"
+        "sha256": "63d08714197c6fbdc20fceaf370d4c8be9fdee6c8cc6fc8610e1cf4100d88fe6"
       },
       "converter": {
         "path": "windows-x86_64/converter.sbp",
-        "sha256": "dbb022520efa83985a40c1030ea924f47db0d976ee2ab02d94b2296358b0a270"
+        "sha256": "d6588a80c08be7e3a2b569b52d93358ecc54ff7a9c413dc994d2013d25dbcd64"
       },
       "effects": {
         "path": "windows-x86_64/effects.sbp",
-        "sha256": "b73770f74deebc3fa7c3bd285127f89b8cb36598e848b3e9cbb4cb43e2466d1c"
+        "sha256": "18550d2a4fc78544e15ed0627fecfb0103ffe9c933cd836939d46e6c7a3dcd19"
       },
       "ncm": {
         "path": "windows-x86_64/ncm.sbp",
-        "sha256": "a51b3a626616b1d5d104b4c02359542c8c8a16d7e075225aa4a499173531b289"
+        "sha256": "ee5d47f70a76cd786755c4a1aa7a273b761d18263303410ce3f8d9c45f056790"
       }
     }
   }

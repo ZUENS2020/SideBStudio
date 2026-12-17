@@ -10,8 +10,8 @@ from pathlib import Path
 
 from bundles import HERE, host_target
 
-COMMIT = "8bda4504348a79c2e1724da469456f8b185cc880"
-LOCK_SHA = "d29df3b1820f49ea3c6df0a2a7b030ad643ea40503a90c6819f5d43ff302f82a"
+COMMIT = "5876e13870d745f57812f74ba802602e1c5c2752"
+LOCK_SHA = "97ceb4f3122d0233a27a52d26e802ac5ff51dce8076e3f3ed7da9e35d190d9f3"
 LOCK = HERE / "tools/essentials.lock.json"
 BASIC = ("javascript", "lyrics", "translation")
 CACHE = HERE / "target/sideb-essentials"

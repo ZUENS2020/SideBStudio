@@ -40,6 +40,8 @@ Windows 构建从 [Electron v43.9.2](https://github.com/electron/electron/releas
 
 ## 按需添加功能
 
+**从 1.x 升级**　Side B 2.0 只加载 API 2 插件。请在「设置 → 插件 → 插件市场」重新安装需要的插件。使用脚本时先安装 JavaScript 引擎，再安装依赖它的脚本并检查各来源的授权。无需删除原曲库或缓存。
+
 安装版和便携版首次启动时在后台读取 [Side B Essentials](https://github.com/ZUENS2020/SideB-Essentials)，从 GitHub 官方插件仓库下载本地歌词、双语译文和 JavaScript 引擎。在线歌词插件可从市场另行安装。下载只请求清单和插件文件，不发送曲库信息。断网不影响本地播放，未完成的下载在下次启动时重试。升级用户保留原有配置，缺少的插件可从市场安装。打开「设置 → 插件」可选「从文件安装」或「插件市场」。市场固定使用 [SideB-Plugins](https://github.com/ZUENS2020/SideB-Plugins)，打开时通过系统 curl 拉取目录，点击单项后从作者仓库锁定的提交下载，校验 SHA-256 与清单后启用，网络权限需另行授权。离线安装可选择同一发布版本和平台的 .sbp 文件，安装后手动启用。停用或启用插件无需重启，音效和解码器下次载入曲目时应用。已安装的可选插件不会因升级主动删除。
 
 | 功能 | 所需插件 |
@@ -50,6 +52,7 @@ Windows 构建从 [Electron v43.9.2](https://github.com/electron/electron/releas
 | 同名、内嵌和指定目录的时间轴 | `lyrics.sbp` |
 | 网易云本地歌词导出文件 | `cloudmusic.sbp` |
 | 已有译文的时间对齐和显示 | 一个歌词来源与 `translation.sbp`。不自动生成翻译 |
+| 聚合歌词，按来源获取时间轴与可用译文 | `javascript.sbp` 与 `aggregate-lyrics.sbp`，分别授权网易云音乐或 LRCLIB |
 | 自动从 LRCLIB 补充时间轴 | `javascript.sbp` 与 `lrclib.sbp`，另需为该插件授权 `lrclib.net` |
 | JS 命令、歌词脚本或界面扩展 | `javascript.sbp` 与对应脚本包。开发示例只在 SDK 中提供 |
 | Windows x64 VST3 效果器 | 启用 `effects.sbp`，运行条件见 [SDK](../sdk/README.md) |
@@ -73,7 +76,7 @@ LRCLIB 同步歌词默认没有网络权限。仅在该插件的「联网权限�
 
 退出程序和托盘后备份整个用户目录。`library.sqlite` 保存曲库、队列、歌单、历史和进度。程序旁的 `Plugins` 存放可选安装包，用户目录的 `Plugins` 存放已安装插件与授权。移除插件保留音乐文件和歌单。原生插件需与发行清单匹配。只安装可信扩展，逐插件和域名管理授权。
 
-在原用户目录启动时会读取现有曲库。只有旧版 `player.json` 时尝试导入原目录和进度。原生插件版本不匹配时需使用随新版提供的包重新安装。另有针对独立 0.5 和 0.6 便携版的复制工具，使用和安全限制见 [构建与验证](TESTS.md)。
+在原用户目录启动时会读取现有曲库。只有旧版 `player.json` 时尝试导入原目录和进度。原生插件版本不匹配时从市场或经核验的发行包重新安装。另有针对独立 0.5 和 0.6 便携版的复制工具，使用和安全限制见 [构建与验证](TESTS.md)。
 
 ## 项目
 
