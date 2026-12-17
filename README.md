@@ -56,7 +56,7 @@
 | **曲库** | 添加多个本地文件夹，按艺人、专辑或目录浏览。移除集合会保留磁盘上的歌曲。 |
 | **插件** | [基础插件](https://github.com/ZUENS2020/SideB-Essentials)首次启动时后台下载。[聚合歌词](https://github.com/ZUENS2020/SideB-Official-Plugins#聚合歌词)等扩展可从市场安装，联网按插件和域名单独授权。 |
 
-[Windows x64 安装版](https://github.com/ZUENS2020/SideBStudio/releases/latest/download/SideB-Setup-x64.exe)　·　[便携版](https://github.com/ZUENS2020/SideBStudio/releases/latest/download/SideB-Windows-x86_64.zip)　·　[构建与测试](docs/TESTS.md)　·　[发布流程](docs/RELEASE.md)
+[下载 Windows x64 安装版或便携版](https://github.com/ZUENS2020/SideBStudio/releases/latest)　·　[构建与测试](docs/TESTS.md)　·　[发布流程](docs/RELEASE.md)
 
 ## 许可
 

@@ -10,6 +10,8 @@
 
 仅修改首页、展示素材、性能数据或展示工具的分支推送会跳过构建。手动运行只构建 Windows x64，不发布。只有发布任务获得仓库内容写权限。
 
+从 v1.0.2 开始，Release 的五个下载包和校验清单都以 `SideB-v主.次.补丁-` 开头。CI 汇总时从 Cargo 读取版本号，校验清单记录最终文件名。构建中间文件保持固定名称。GitHub 自动生成的源码归档由平台管理。
+
 ## 发布前
 
 1. 更新 Cargo 工作区版本、锁文件和 CHANGELOG.md 顶部的同名版本章节。检查 README 实测标注是否仍指向测试版本。
@@ -39,7 +41,7 @@ Desktop 工作流按目标预取并验证基础包。发行打包直接读取固
 静默部署使用 Inno Setup 原生参数，旧版自定义的 `--quiet` 已停用。
 
 ```powershell
-$process = Start-Process -FilePath '.\SideB-Setup-x64.exe' -ArgumentList '/SP-','/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait -PassThru
+$process = Start-Process -FilePath '.\SideB-v1.0.2-Setup-x64.exe' -ArgumentList '/SP-','/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait -PassThru
 if ($process.ExitCode -ne 0) { throw "安装失败 $($process.ExitCode)" }
 ```
 

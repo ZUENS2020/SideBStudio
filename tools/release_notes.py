@@ -15,16 +15,16 @@ def check(folder, tag, commit):
     ]["package"]["version"]
     if not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", tag) or tag != f"v{version}":
         raise ValueError(f"{tag} does not match v{version}")
-    with zipfile.ZipFile(folder / "SideB-Source.zip") as source:
+    with zipfile.ZipFile(folder / f"SideB-{tag}-Source.zip") as source:
         if source.comment.decode() != commit:
             raise ValueError("Release source and checkout do not match")
     expected = {
-        "SHA256SUMS.txt",
-        "SideB-Setup-x64.exe",
-        "SideB-Source.zip",
-        "SideB-SDK.zip",
+        f"SideB-{tag}-SHA256SUMS.txt",
+        f"SideB-{tag}-Setup-x64.exe",
+        f"SideB-{tag}-Source.zip",
+        f"SideB-{tag}-SDK.zip",
     }
-    expected.update({"SideB-Windows-x86_64.zip", "SideB-Windows-x86_64-Plugins.zip"})
+    expected.update({f"SideB-{tag}-Windows-x86_64.zip", f"SideB-{tag}-Windows-x86_64-Plugins.zip"})
     if {p.name for p in folder.iterdir()} != expected:
         raise ValueError("Release assets do not match Windows x64")
     sections = re.split(
@@ -34,7 +34,7 @@ def check(folder, tag, commit):
         raise ValueError("Add this release at the top of CHANGELOG.md")
     return (
         sections[2].strip()
-        + "\n\n**Windows x64** · `SideB-Setup-x64.exe` 包含运行库。首次启动自动从 GitHub 下载基础插件。升级前请从托盘退出。\n\n校验值见 `SHA256SUMS.txt`。\n"
+        + f"\n\n**Windows x64** · `SideB-{tag}-Setup-x64.exe` 包含运行库。首次启动自动从 GitHub 下载基础插件。升级前请从托盘退出。\n\n校验值见 `SideB-{tag}-SHA256SUMS.txt`。\n"
     )
 
 

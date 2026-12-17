@@ -11,7 +11,9 @@ use std::{
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const LATEST: &str = "https://api.github.com/repos/ZUENS2020/SideBStudio/releases/latest";
-const SETUP: &str = "SideB-Setup-x64.exe";
+fn setup(tag: &str) -> String {
+    format!("SideB-{tag}-Setup-x64.exe")
+}
 const LIMIT: u64 = 150 * 1024 * 1024;
 #[derive(serde::Deserialize)]
 struct Release {
@@ -63,7 +65,8 @@ fn check(bytes: &[u8], installed: &str) -> Option<Option<Update>> {
         return None;
     }
     let remote = version(r.tag_name.strip_prefix('v')?)?;
-    let mut assets = r.assets.into_iter().filter(|a| a.name == SETUP);
+    let expected = setup(&r.tag_name);
+    let mut assets = r.assets.into_iter().filter(|a| a.name == expected);
     let asset = assets.next()?;
     if assets.next().is_some() {
         return None;
@@ -129,8 +132,9 @@ fn download(meta: &Update, path: PathBuf, progress: impl FnMut(u64)) -> media::R
     fs::create_dir_all(dir)?;
     let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
     let url = format!(
-        "https://github.com/ZUENS2020/SideBStudio/releases/download/{}/{SETUP}",
-        meta.tag
+        "https://github.com/ZUENS2020/SideBStudio/releases/download/{}/{}",
+        meta.tag,
+        setup(&meta.tag)
     );
     let curl = PathBuf::from(std::env::var_os("SystemRoot").ok_or("找不到系统目录")?)
         .join("System32/curl.exe");
@@ -299,15 +303,17 @@ mod tests {
             let value = serde_json::json!({"tag_name":tag,"draft":draft,"prerelease":prerelease,"assets":[{"name":name,"size":3,"digest":format!("sha256:{}", "0".repeat(64))}]});
             check(&serde_json::to_vec(&value).unwrap(), "0.7.0")
         };
-        let exe = "SideB-Setup-x64.exe";
+        let exe = "SideB-v0.10.0-Setup-x64.exe";
+        assert!(run("v1.0.2", false, false, "SideB-Setup-x64.exe").is_none());
+        assert!(run("v1.0.2", false, false, "SideB-v1.0.1-Setup-x64.exe").is_none());
         assert_eq!(
             run("v0.10.0", false, false, exe).map(|v| v.map(|x| x.tag)),
             Some(Some("v0.10.0".into()))
         );
-        assert_eq!(run("v0.7.0", false, false, exe), Some(None));
-        assert_eq!(run("v0.6.9", false, false, exe), Some(None));
-        assert!(run("v1.0.0", true, false, exe).is_none());
-        assert!(run("v1.0.0", false, true, exe).is_none());
+        assert_eq!(run("v0.7.0", false, false, &setup("v0.7.0")), Some(None));
+        assert_eq!(run("v0.6.9", false, false, &setup("v0.6.9")), Some(None));
+        assert!(run("v1.0.0", true, false, &setup("v1.0.0")).is_none());
+        assert!(run("v1.0.0", false, true, &setup("v1.0.0")).is_none());
         assert!(run("v1.0.0", false, false, "src.zip").is_none());
         for t in [
             "v1.0.0/evil",
@@ -317,7 +323,7 @@ mod tests {
             "v1.0",
             "v1.2.3.4",
         ] {
-            assert!(run(t, false, false, exe).is_none());
+            assert!(run(t, false, false, &setup(t)).is_none());
         }
         assert!(check(b"{}", "0.7.0").is_none());
     }
@@ -363,7 +369,7 @@ mod tests {
     #[test]
     fn reject_missing_or_bad_digest() {
         for digest in ["", "sha1:a", "sha256:00"] {
-            let body = serde_json::json!({"tag_name":"v2.0.0","draft":false,"prerelease":false,"assets":[{"name":SETUP,"size":3,"digest":digest}]});
+            let body = serde_json::json!({"tag_name":"v2.0.0","draft":false,"prerelease":false,"assets":[{"name":setup("v2.0.0"),"size":3,"digest":digest}]});
             assert!(check(&serde_json::to_vec(&body).unwrap(), "1.0.0").is_none());
         }
     }

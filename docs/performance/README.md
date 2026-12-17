@@ -2,7 +2,7 @@
 
 [首页](../../README.md)　·　[逐次资源采样](samples.csv)　·　[渲染日志](frames.txt)　·　[复现方法](../../tools/showcase/README.md)
 
-2026-12-17 · Side B 1.0.1 发布前本地构建（测试时版本号为 1.0.0） · Windows 11 Insider Preview 26340 · i9-12900H · 32 GB · RTX 3070 Ti Laptop
+2026-12-17 · Side B 1.0.2 发布前本地构建（测试时版本号为 1.0.0） · Windows 11 Insider Preview 26340 · i9-12900H · 32 GB · RTX 3070 Ti Laptop
 
 在独立 Windows 桌面运行本地 Release 构建，客户区为 2560 × 1440，缩放 100%。使用 Skia OpenGL 和随安装包提供的 ANGLE，渲染上限 120 FPS。测试时机器上还有其他 GPU 负载。单次结果随显存压力、驱动和曲库变化。
 

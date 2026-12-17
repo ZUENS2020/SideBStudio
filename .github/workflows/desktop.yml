@@ -92,10 +92,13 @@ jobs:
           sdk=$(find artifacts/SideB-windows-2022 -type f -name SideB-SDK.zip)
           cp "$sdk" release/SideB-SDK.zip
           git archive --format=zip --prefix=SideB/ --output=release/SideB-Source.zip HEAD
-          (cd release && sha256sum SideB-* > SHA256SUMS.txt)
-          python tools/verify_release.py release
           version=$(python -c 'import tomllib; print(tomllib.load(open("Cargo.toml","rb"))["workspace"]["package"]["version"])')
           tag="v$version"
+          for asset in release/SideB-*; do
+            mv "$asset" "release/SideB-$tag-${asset#release/SideB-}"
+          done
+          (cd release && sha256sum SideB-* > "SideB-$tag-SHA256SUMS.txt")
+          python tools/verify_release.py release
           if [[ "$GITHUB_REF_TYPE" == tag ]]; then tag="$GITHUB_REF_NAME"; fi
           python tools/release_notes.py release "$tag" "$GITHUB_SHA" > notes.md
       - uses: actions/upload-artifact@v4

@@ -59,7 +59,7 @@ def require_shipping_player(data):
             )
 
 
-def core(archive):
+def core(archive, prefix="SideB-"):
     if archive.suffix == ".zip":
         with zipfile.ZipFile(archive) as z:
             assert z.testzip() is None
@@ -70,7 +70,7 @@ def core(archive):
             files = {f.name: tar.extractfile(f).read() for f in tar if f.isfile()}
             assert len(files) == len(tar.getmembers())
             assert tar.getmember("SideB/SideB").mode == 0o755
-    platform = archive.name.removesuffix(".tar.gz").removesuffix(".zip").removeprefix("SideB-").lower()
+    platform = archive.name.removesuffix(".tar.gz").removesuffix(".zip").removeprefix(prefix).lower()
     prefix = "SideB/Side B.app/Contents/Resources/" if platform.startswith("macos-") else "SideB/"
     assert not any(name.endswith(".sbp") or "Plugins" in PurePosixPath(name).parts for name in files)
     for name in files:
@@ -108,8 +108,15 @@ def core(archive):
 
 
 def verify(folder):
+    manifest = Path(__file__).resolve().parents[1] / "Cargo.toml"
+    version = tomllib.loads(manifest.read_text(encoding="utf-8"))["workspace"]["package"]["version"]
+    prefix = f"SideB-v{version}-"
+    checksum = folder / (prefix + "SHA256SUMS.txt")
+    if not checksum.exists():
+        prefix = "SideB-"
+        checksum = folder / "SHA256SUMS.txt"
     hashes = {}
-    for line in (folder / "SHA256SUMS.txt").read_text(encoding="ascii").splitlines():
+    for line in checksum.read_text(encoding="ascii").splitlines():
         expected, name = line.split("  ", 1)
         assert name == Path(name).name and name not in hashes
         assert digest((folder / name).read_bytes()) == expected, name
@@ -120,9 +127,9 @@ def verify(folder):
     count = 0
     for file in folder.glob("*-Plugins.zip"):
         base = file.name.removesuffix("-Plugins.zip")
-        platform = base.removeprefix("SideB-").lower()
+        platform = base.removeprefix(prefix).lower()
         pins = core(
-            folder / (base + (".tar.gz" if platform.startswith("linux") else ".zip"))
+            folder / (base + (".tar.gz" if platform.startswith("linux") else ".zip")), prefix
         )
         found = set()
         ids = set()
@@ -162,13 +169,13 @@ def verify(folder):
         print(platform, len(ids), "plugins,", len(pins), "native pins OK")
         count += 1
     assert count > 0
-    for name in ("SideB-Source.zip", "SideB-SDK.zip"):
+    for name in (prefix + "Source.zip", prefix + "SDK.zip"):
         if name in hashes:
             with zipfile.ZipFile(folder / name) as z:
                 assert z.testzip() is None
                 for f in z.namelist():
                     clean(f)
-                if name == "SideB-Source.zip":
+                if name == prefix + "Source.zip":
                     assert {
                         "SideB/src/controls.slint",
                         "SideB/src/preferences.slint",
@@ -177,6 +184,8 @@ def verify(folder):
                         "SideB/vendor/i-slint-renderer-skia/contrast.sksl",
                         "SideB/vendor/i-slint-renderer-skia/flow.rs",
                         "SideB/vendor/i-slint-renderer-skia/flow.sksl",
+                        "SideB/vendor/i-slint-renderer-skia/lyrics.rs",
+                        "SideB/vendor/i-slint-renderer-skia/lyrics.sksl",
                         "SideB/vendor/i-slint-renderer-skia/lens.sksl",
                     } <= set(z.namelist())
     print(len(hashes), "archive checksums OK")
