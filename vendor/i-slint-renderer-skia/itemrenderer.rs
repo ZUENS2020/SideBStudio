@@ -434,6 +434,14 @@ impl<'a> SkiaItemRenderer<'a> {
             item_rc,
             || {
                 let image = item.source();
+                #[cfg(feature = "image-pixel-format-gray8")]
+                if crate::liquid::coverage_enabled()
+                    && tiling == Default::default()
+                    && matches!(item.colorize(), Brush::SolidColor(c) if c.as_argb_encoded() == 0xffffffff)
+                    && let Some(mask) = super::cached_image::coverage_image(&image)
+                {
+                    return Some(mask);
+                }
                 super::cached_image::as_skia_image(
                     image,
                     &|| item.target_size(),
@@ -583,6 +591,10 @@ impl<'a> SkiaItemRenderer<'a> {
             {
                 self.canvas.concat(&transform);
                 let mut image_paint = self.default_paint().unwrap_or_default();
+                if skia_image.color_type() == skia_safe::ColorType::Alpha8 {
+                    image_paint.set_color(skia_safe::Color::WHITE);
+                    image_paint.set_alpha_f(self.current_state.alpha);
+                }
                 if let Some(tint) = mask_tint {
                     image_paint.set_color_filter(skia_safe::color_filters::blend(
                         to_skia_color(&tint), skia_safe::BlendMode::SrcIn,

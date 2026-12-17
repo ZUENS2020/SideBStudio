@@ -54,6 +54,11 @@ pub(crate) fn begin_frame() {
     }
 }
 
+// Side B reserves white-tinted Gray8 tiles for coverage masks.
+pub(crate) fn coverage_enabled() -> bool {
+    ACTIVE.get()
+}
+
 pub fn draws() -> u64 {
     DRAWS.get()
 }

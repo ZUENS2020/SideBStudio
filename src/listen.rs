@@ -6,7 +6,7 @@ mod painter;
 use crate::{APP, Studio};
 use lettering::{Canvas, Ink, Metrics, Style, Typesetter};
 use side_b::deck::Deck;
-use slint::{ComponentHandle, Image, Rgba8Pixel, SharedPixelBuffer, Timer};
+use slint::{ComponentHandle, Gray8Pixel, Image, SharedPixelBuffer, Timer};
 use std::{
     cell::RefCell,
     collections::HashMap,
@@ -54,7 +54,8 @@ struct Reader {
     layout: Vec<Metrics>,
     motion: Vec<RowMotion>,
     cache: HashMap<usize, Ink>,
-    plates: HashMap<usize, (painter::PaintKey, SharedPixelBuffer<Rgba8Pixel>)>,
+    plates: HashMap<usize, (painter::PaintKey, painter::Plate)>,
+    software: bool,
     width: usize,
     height: usize,
     fs: f32,

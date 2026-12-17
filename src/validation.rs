@@ -44,7 +44,7 @@ thread_local! { static TILES:RefCell<Vec<(u64,usize)>>=const{RefCell::new(Vec::n
 // This code is entirely absent from ordinary builds. With a desktop
 // benchmark running, tag just one source texel instead of an extra layer.
 #[cfg(windows)]
-pub fn pixel(p: &mut SharedPixelBuffer<slint::Rgb8Pixel>) {
+pub fn pixel(p: &mut SharedPixelBuffer<slint::Rgba8Pixel>) {
     static METER: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     if !*METER.get_or_init(|| {
         std::env::var_os("SIDEB_DESKTOP_METER").is_some()
@@ -55,10 +55,11 @@ pub fn pixel(p: &mut SharedPixelBuffer<slint::Rgb8Pixel>) {
     TILES.with_borrow_mut(|v| {
         let i = v.len();
         let code = |x| 64 + ((x & 15) * 8) as u8;
-        p.make_mut_slice()[0] = slint::Rgb8Pixel {
+        p.make_mut_slice()[0] = slint::Rgba8Pixel {
             r: code(i),
             g: code(i >> 4),
             b: code(i >> 8),
+            a: 255,
         };
         CLOCK.with(|c| v.push((c.elapsed().as_micros() as u64, i)));
     })
@@ -605,7 +606,13 @@ fn scenario(u: &Studio) {
     }
     if mode == "modes" {
         fn image(u: &Studio) -> Vec<u8> {
-            u.get_field().to_rgb8().unwrap().as_bytes().to_vec()
+            u.get_field()
+                .to_rgba8()
+                .unwrap()
+                .as_bytes()
+                .chunks_exact(4)
+                .flat_map(|px| px[..3].iter().copied())
+                .collect::<Vec<_>>()
         }
         after(u, 180, |u| dispatch(u, "listen", 0));
         after(u, 750, |u| dispatch(u, "toggle", 0));

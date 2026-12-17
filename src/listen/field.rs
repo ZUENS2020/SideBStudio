@@ -1,6 +1,6 @@
 //! Live, low-frequency diffusion of the current artwork. Pre-filter once per
 //! album, then advect its colours through a smooth, moving coordinate field.
-use slint::{Image, Rgb8Pixel, SharedPixelBuffer};
+use slint::{Image, Rgba8Pixel, SharedPixelBuffer};
 
 type Color = [f32; 3];
 type Palette = [Color; 6];
@@ -157,11 +157,16 @@ struct Span {
     length: f32,
 }
 impl Span {
-    fn pixels(&self, dst: &mut [u8]) {
+    fn pixels(&self, dst: &mut [Rgba8Pixel]) {
         let b = (self.elapsed / self.length * 256.).round().clamp(0., 256.) as u32;
         let a = 256 - b;
-        for ((out, &x), &y) in dst.iter_mut().zip(&self.left).zip(&self.right) {
-            *out = ((a * u32::from(x) + b * u32::from(y) + 32768) >> 16) as u8;
+        // Write Skia's native upload layout directly. Keep the control
+        // samples RGB and insert opaque alpha only at the output.
+        let mix = |x: u16, y: u16| ((a * u32::from(x) + b * u32::from(y) + 32768) >> 16) as u8;
+        let left = self.left.as_chunks::<3>().0;
+        let right = self.right.as_chunks::<3>().0;
+        for ((out, x), y) in dst.iter_mut().zip(left).zip(right) {
+            *out = [mix(x[0], y[0]), mix(x[1], y[1]), mix(x[2], y[2]), 255].into();
         }
     }
 }
@@ -258,8 +263,8 @@ impl Field {
                 (self.fade, self.phase, self.envelope, self.speed) = state;
             }
         }
-        let mut pixels = SharedPixelBuffer::<Rgb8Pixel>::new(W as u32, H as u32);
-        span.pixels(pixels.make_mut_bytes());
+        let mut pixels = SharedPixelBuffer::<Rgba8Pixel>::new(W as u32, H as u32);
+        span.pixels(pixels.make_mut_slice());
         if immediate {
             span.length = 0.;
         }
@@ -268,7 +273,7 @@ impl Field {
         if playing {
             crate::validation::pixel(&mut pixels);
         }
-        Image::from_rgb8(pixels)
+        Image::from_rgba8(pixels)
     }
     fn sample(&self, dst: &mut [u16]) {
         let p = self.phase;
@@ -346,6 +351,30 @@ impl Field {
 mod tests {
     use super::*;
     #[test]
+    fn upload_matches_rgb_at_every_fractional_step() {
+        let mut span = Span {
+            left: vec![0, 255 << 8, 127, 128, 129, 42977],
+            right: vec![255 << 8, 0, 128, 129, 127, 111],
+            length: 256.,
+            elapsed: 0.,
+        };
+        for b in 0..=256u32 {
+            span.elapsed = b as f32;
+            let mut output = [Rgba8Pixel::default(); 2];
+            span.pixels(&mut output);
+            for (i, px) in output.iter().enumerate() {
+                let rgb = std::array::from_fn(|j| {
+                    let n = i * 3 + j;
+                    (((256 - b) * u32::from(span.left[n]) + b * u32::from(span.right[n]) + 32768)
+                        >> 16) as u8
+                });
+                assert_eq!([px.r, px.g, px.b], rgb);
+                assert_eq!(px.a, 255);
+            }
+        }
+    }
+
+    #[test]
     fn interpolation_is_continuous_at_refresh_rate_and_really_stops() {
         let mut field = Field::default();
         let mut last = Vec::new();
@@ -360,7 +389,7 @@ mod tests {
             }
             let img = field
                 .render(dt, if i < 111 { 0.08 } else { 0.16 }, true, false)
-                .to_rgb8()
+                .to_rgba8()
                 .unwrap();
             let bytes = img.as_bytes();
             if i > 60 && i != 145 && i != 232 {
@@ -370,7 +399,8 @@ mod tests {
             let mut reference = vec![0; CHANNELS];
             field.sample(&mut reference);
             let error = bytes
-                .iter()
+                .chunks_exact(4)
+                .flat_map(|px| &px[..3])
                 .zip(reference)
                 .map(|(&v, r)| f32::from(v.abs_diff(((u32::from(r) + 128) >> 8) as u8)))
                 .sum::<f32>()
@@ -378,13 +408,13 @@ mod tests {
             max_mean = max_mean.max(error);
         }
         assert!(max_mean < 0.70, "mean reconstruction error {max_mean}");
-        let frozen = field.render(0.005, 0., false, true).to_rgb8().unwrap();
+        let frozen = field.render(0.005, 0., false, true).to_rgba8().unwrap();
         for _ in 0..3 {
             assert_eq!(
                 frozen.as_bytes(),
                 field
                     .render(0.020, 0.25, true, true)
-                    .to_rgb8()
+                    .to_rgba8()
                     .unwrap()
                     .as_bytes()
             );
@@ -392,46 +422,46 @@ mod tests {
     }
     #[test]
     fn flat_cover_retains_motion_and_reduced_motion_is_stable() {
-        let album = Image::from_rgb8(SharedPixelBuffer::<Rgb8Pixel>::clone_from_slice(
+        let album = Image::from_rgb8(SharedPixelBuffer::<slint::Rgb8Pixel>::clone_from_slice(
             &[128u8; 48 * 48 * 3],
             48,
             48,
         ));
         let mut f = Field::default();
         f.change(&album, true);
-        let left = f.render(0., 0., true, false).to_rgb8().unwrap();
+        let left = f.render(0., 0., true, false).to_rgba8().unwrap();
         for _ in 0..500 {
             f.advance(0.005, 0., true, false)
         }
-        let right = f.render(0., 0., true, false).to_rgb8().unwrap();
+        let right = f.render(0., 0., true, false).to_rgba8().unwrap();
         let sum = left
             .as_bytes()
             .iter()
             .zip(right.as_bytes())
             .map(|(a, b)| a.abs_diff(*b) as usize)
             .sum::<usize>();
-        assert!(sum > 3 * left.as_bytes().len());
-        let still = f.render(0.1, 0., false, true).to_rgb8().unwrap();
+        assert!(sum > 3 * CHANNELS);
+        let still = f.render(0.1, 0., false, true).to_rgba8().unwrap();
         assert_eq!(
             still.as_bytes(),
-            f.render(1., 1., true, true).to_rgb8().unwrap().as_bytes()
+            f.render(1., 1., true, true).to_rgba8().unwrap().as_bytes()
         );
     }
     #[test]
     fn playback_flows_and_pause_settles() {
         let mut f = Field::default();
-        let before = f.render(0., 0., false, false).to_rgb8().unwrap();
+        let before = f.render(0., 0., false, false).to_rgba8().unwrap();
         for _ in 0..180 {
             f.advance(1. / 60., 0.07, true, false);
         }
-        let now = f.render(0., 0., true, false).to_rgb8().unwrap();
+        let now = f.render(0., 0., true, false).to_rgba8().unwrap();
         let delta = before
             .as_bytes()
             .iter()
             .zip(now.as_bytes())
             .map(|(a, b)| a.abs_diff(*b) as usize)
             .sum::<usize>();
-        assert!(delta > now.as_bytes().len() * 6);
+        assert!(delta > CHANNELS * 6);
         for _ in 0..120 {
             f.advance(1. / 60., 0., false, false)
         }

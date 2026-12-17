@@ -899,7 +899,7 @@ export component Studio inherits Window {
  if root.page==2 || root.expansion>0.0001:Rectangle{
  clip:true;
  TouchArea{}
- Rectangle{opacity:root.blend;background:#333336;
+ Rectangle{opacity:root.blend;background:root.field.width>0 ? transparent : #333336;
   Image{source:root.field;image-fit:fill;width:100%;height:100%;}
  }
  if root.panel:TouchArea{clicked=>{root.panel=false;}}
@@ -907,7 +907,7 @@ export component Studio inherits Window {
   x:parent.width*0.50 + 2px + 18px*(1 - self.opacity);y:0;width:root.text-w;height:100%;
   opacity:root.lyrics-visible ? root.expansion : 0;visible:self.opacity>0.001;
   animate opacity{duration:root.still ? 0ms : 215ms;easing:ease-out;}
-  for line in root.verses:Image{x:parent.width * line.left;y:parent.height * line.top;width:parent.width * line.span;height:parent.height * line.extent;source:line.pic;image-fit:fill;}
+  for line in root.verses:Image{x:parent.width * line.left;y:parent.height * line.top;width:parent.width * line.span;height:parent.height * line.extent;source:line.pic;colorize:root.flat-bar ? transparent : white;image-fit:fill;}
   TouchArea{enabled:root.lyrics-visible;mouse-cursor:pointer;
     changed has-hover=>{if !self.has-hover{root.reader("leave",0);}}
     moved=>{root.reader("move",self.mouse-y/1px);}

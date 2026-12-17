@@ -138,6 +138,21 @@ fn skia_cached_image(storage: &vtable::VRc<OpaqueImageVTable>) -> Option<skia_sa
     vtable::VRc::borrow(storage).downcast::<SkiaCachedImage>().map(|x| x.image.clone())
 }
 
+#[cfg(feature = "image-pixel-format-gray8")]
+pub(crate) fn coverage_image(image: &Image) -> Option<skia_safe::Image> {
+    let inner: &ImageInner = image.into();
+    let ImageInner::EmbeddedImage { buffer: SharedImageBuffer::Gray8(pixels), .. } = inner else {
+        return None;
+    };
+    let info = skia_safe::ImageInfo::new(
+        (pixels.width() as i32, pixels.height() as i32),
+        skia_safe::ColorType::Alpha8,
+        skia_safe::AlphaType::Premul,
+        None,
+    );
+    skia_safe::images::raster_from_data(&info, shared_pixel_data(pixels), pixels.width() as usize)
+}
+
 fn image_buffer_to_skia_image(buffer: &SharedImageBuffer) -> Option<skia_safe::Image> {
     // Report fully opaque images as such to Skia. This allows Skia to skip
     // reading destination pixels back when blending, which is particularly

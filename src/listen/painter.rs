@@ -1,4 +1,4 @@
-//! Cache premultiplied textures per visible cue. At most a frame being
+//! Cache white coverage textures per visible cue. At most a frame being
 //! composed and the next sample may coexist, including callbacks in transit.
 use super::*;
 use side_b::lyrics::Sheet;
@@ -33,12 +33,32 @@ pub(super) struct PaintKey {
     blur: f32,
     time: f32,
 }
+// A white premultiplied glyph has four equal channels. Keep just
+// coverage on Skia, and expand once per dirty plate on other backends.
+#[derive(Clone)]
+pub(super) enum Plate {
+    Coverage(SharedPixelBuffer<Gray8Pixel>),
+    Rgba(SharedPixelBuffer<slint::Rgba8Pixel>),
+}
+impl Plate {
+    fn new(mask: SharedPixelBuffer<Gray8Pixel>, software: bool) -> Self {
+        if !software {
+            return Self::Coverage(mask);
+        }
+        let mut rgba = SharedPixelBuffer::<slint::Rgba8Pixel>::new(mask.width(), mask.height());
+        for (px, &a) in rgba.make_mut_slice().iter_mut().zip(mask.as_bytes()) {
+            *px = [a; 4].into();
+        }
+        Self::Rgba(rgba)
+    }
+}
+
 struct Tile {
     x: f32,
     y: f32,
     w: f32,
     h: f32,
-    data: SharedPixelBuffer<Rgba8Pixel>,
+    data: Plate,
 }
 #[derive(Default)]
 struct Layers {
@@ -48,7 +68,10 @@ struct Layers {
 fn publish(u: &Studio, tiles: Vec<Tile>) {
     let model = u.get_verses();
     let rows = tiles.into_iter().map(|t| crate::ui::VerseImage {
-        pic: Image::from_rgba8_premultiplied(t.data),
+        pic: match t.data {
+            Plate::Coverage(mask) => Image::from_gray8(mask),
+            Plate::Rgba(pixels) => Image::from_rgba8_premultiplied(pixels),
+        },
         left: t.x,
         top: t.y,
         span: t.w,
@@ -142,8 +165,12 @@ impl Pipe {
         let instance = GENERATION.fetch_add(1, Ordering::Relaxed) + 1;
         let (tx, rx) = mpsc::channel::<Sample>();
         let weak = u.as_weak();
+        let software = u.get_flat_bar();
         std::thread::spawn(move || {
-            let mut painter = Reader::default();
+            let mut painter = Reader {
+                software,
+                ..Reader::default()
+            };
             let mut sheet = Sheet::default();
             while let Ok(mut job) = rx.recv() {
                 if let Some(new) = job.update.take() {
@@ -466,9 +493,9 @@ impl Reader {
             };
             if !self.plates.get(&i).is_some_and(|p| p.0 == key) {
                 let mut pixels =
-                    SharedPixelBuffer::<Rgba8Pixel>::new(cols as u32, (high - low) as u32);
+                    SharedPixelBuffer::<Gray8Pixel>::new(cols as u32, (high - low) as u32);
                 let mut canvas = Canvas {
-                    pixels: pixels.make_mut_slice(),
+                    pixels: pixels.make_mut_bytes(),
                     width: cols,
                     height: high - low,
                     fs,
@@ -489,6 +516,7 @@ impl Reader {
                     ink.draw(
                         &mut canvas,
                         Style {
+                            over_hover: hover > 0.,
                             top: key.top as f32,
                             light: key.light,
                             blur: key.blur,
@@ -516,7 +544,8 @@ impl Reader {
                         )
                     }
                 }
-                self.plates.insert(i, (key, pixels));
+                self.plates
+                    .insert(i, (key, Plate::new(pixels, self.software)));
             }
             let data = self.plates[&i].1.clone();
             layers.push(Tile {
@@ -533,9 +562,9 @@ impl Reader {
             let track_h = height as f32 * 0.82;
             let thumb_h = (track_h * track_h / (last.center + track_h)).max(32.);
             let cols = (scale * 5.).ceil().max(4.) as usize;
-            let mut data = SharedPixelBuffer::<Rgba8Pixel>::new(cols as u32, height as u32);
+            let mut data = SharedPixelBuffer::<Gray8Pixel>::new(cols as u32, height as u32);
             let mut canvas = Canvas {
-                pixels: data.make_mut_slice(),
+                pixels: data.make_mut_bytes(),
                 width: cols,
                 height,
                 fs,
@@ -558,7 +587,7 @@ impl Reader {
                 y: 0.,
                 w,
                 h: 1.,
-                data,
+                data: Plate::new(data, self.software),
             })
         }
         out.moving = animating;
@@ -570,6 +599,23 @@ impl Reader {
 #[cfg(test)]
 mod idle_tests {
     use super::*;
+    #[test]
+    fn mask_and_software_plate_preserve_every_coverage_value() {
+        let mut data = SharedPixelBuffer::<Gray8Pixel>::new(16, 16);
+        for (n, v) in data.make_mut_bytes().iter_mut().enumerate() {
+            *v = n as u8;
+        }
+        let Plate::Coverage(mask) = Plate::new(data.clone(), false) else {
+            panic!()
+        };
+        let Plate::Rgba(expanded) = Plate::new(data, true) else {
+            panic!()
+        };
+        assert_eq!(expanded.as_bytes().len(), mask.as_bytes().len() * 4);
+        for (px, &v) in expanded.as_bytes().chunks_exact(4).zip(mask.as_bytes()) {
+            assert_eq!(px, [v; 4]);
+        }
+    }
     #[test]
     fn skip_unchanged_lines_but_observe_each_onset_overlap_end_and_animation() {
         let mut sheet = Sheet::default();

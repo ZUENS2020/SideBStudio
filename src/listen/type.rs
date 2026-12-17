@@ -236,12 +236,28 @@ impl Typesetter {
             })
             .collect();
         let extent = bounds.iter().map(|pair| pair.1).max().unwrap_or(width);
+        // Trim only after both blurs so their edge samples are unchanged.
+        // Keep the original origin and stride shared by all three masks.
+        let trim = |mask: GrayImage| {
+            let stride = extent.max(1);
+            if stride == width {
+                return mask;
+            }
+            let h = mask.height();
+            let mut data = mask.into_raw();
+            for y in 1..h as usize {
+                data.copy_within(y * width..y * width + stride, y * stride);
+            }
+            data.truncate(stride * h as usize);
+            data.shrink_to_fit();
+            GrayImage::from_raw(stride as u32, h, data).unwrap()
+        };
         Ink {
             extent,
             bounds,
-            sharp,
-            near,
-            far,
+            sharp: trim(sharp),
+            near: trim(near),
+            far: trim(far),
             words,
             margin: pad as i32,
             body_h: (m.main + pad).round() as usize,
@@ -302,7 +318,7 @@ impl Typesetter {
 }
 
 pub struct Canvas<'a> {
-    pub pixels: &'a mut [slint::Rgba8Pixel],
+    pub pixels: &'a mut [u8],
     pub width: usize,
     pub height: usize,
     pub fs: f32,
@@ -327,12 +343,13 @@ impl Canvas<'_> {
             for x in ((cx - hw).floor() as usize)..((cx + hw).ceil() as usize).min(self.width) {
                 let coverage = (hw - (x as f32 + 0.5 - cx).abs() + 0.5).clamp(0., 1.);
                 let val = (255. * alpha * coverage) as u8;
-                row[x] = [val; 4].into();
+                row[x] = val;
             }
         }
     }
 }
 pub struct Style {
+    pub over_hover: bool,
     pub top: f32,
     pub light: f32,
     pub blur: f32,
@@ -380,6 +397,19 @@ impl Ink {
             let a = &one.as_raw()[y * source..(y + 1) * source];
             let b = &two.as_raw()[y * source..(y + 1) * source];
             let (left, right) = self.bounds[y];
+            // A fresh tile contains only transparent black unless a hover
+            // plate was painted first. Avoid reading and blending empty pixels.
+            if !s.over_hover {
+                for ((px, &a), &b) in dst[left..right]
+                    .iter_mut()
+                    .zip(&a[left..right])
+                    .zip(&b[left..right])
+                {
+                    let ink = (a as u32 * (256 - weight) + b as u32 * weight) * gain >> 16;
+                    *px = ink as u8;
+                }
+                continue;
+            }
             for ((px, &a), &b) in dst[left..right]
                 .iter_mut()
                 .zip(&a[left..right])
@@ -387,7 +417,7 @@ impl Ink {
             {
                 let ink = (a as u32 * (256 - weight) + b as u32 * weight) * gain >> 16;
                 if ink > 0 {
-                    *px = [(ink + px.a as u32 * (255 - ink) / 255) as u8; 4].into()
+                    *px = (ink + *px as u32 * (255 - ink) / 255) as u8
                 }
             }
         }
@@ -422,7 +452,7 @@ impl Ink {
                     // The sweep modulates glyph coverage. At no point can the
                     // highlight put ink in the transparent gaps between strokes.
                     let ink = (fade * glyph as f32 * (1. - 0.58 * s.light * (1. - v))) as u32;
-                    dst[x] = [(ink + dst[x].a as u32 * (255 - ink) / 255) as u8; 4].into();
+                    dst[x] = (ink + dst[x] as u32 * (255 - ink) / 255) as u8;
                 }
             }
         }
@@ -455,8 +485,8 @@ mod tests {
         let m = t.measure(&s.cues, 470., 48., true);
         let mask = t.ink(&s.cues[0], m[0], 500, 15, 48.);
         assert!(mask.words.len() >= 4);
-        let render = |time, light| {
-            let mut pixels = vec![slint::Rgba8Pixel::default(); 500 * 330];
+        let draw = |time, light, over_hover, blur| {
+            let mut pixels = vec![0u8; 500 * 330];
             let mut canvas = Canvas {
                 pixels: &mut pixels,
                 width: 500,
@@ -468,32 +498,41 @@ mod tests {
             mask.draw(
                 &mut canvas,
                 Style {
+                    over_hover,
                     top: 66.,
                     light,
-                    blur: 0.,
+                    blur,
                     time,
                     opacity: 1.,
                 },
             );
             pixels
         };
+        for blur in [0., 0.3, 1., 1.5, 2.] {
+            for light in [0., 0.5, 1.] {
+                assert_eq!(
+                    draw(1.25, light, false, blur),
+                    draw(1.25, light, true, blur)
+                );
+            }
+        }
+        let render = |time, light| draw(time, light, false, 0.);
         let sharp = render(0., 0.);
-        assert!(sharp.iter().any(|p| p.a == 255));
+        assert!(sharp.iter().any(|p| *p == 255));
         for time in [0., 0.25, 0.5, 1.5, 2.6, 3.5, 4.1] {
             for light in [0.15, 0.5, 1.] {
                 let live = render(time, light);
                 for (i, (a, b)) in live.iter().zip(&sharp).enumerate() {
                     assert!(
-                        a.a <= b.a,
+                        a <= b,
                         "stray alpha at ({},{}), t={time}, light={light}",
                         i % 500,
                         i / 500
                     );
                     assert!(
-                        a.a as f32 + 1.0 >= b.a as f32 * 0.42,
+                        *a as f32 + 1.0 >= *b as f32 * 0.42,
                         "glyph shifted at {i}, t={time}"
                     );
-                    assert!(a.r == a.a && a.g == a.a && a.b == a.a);
                 }
             }
         }
@@ -512,7 +551,7 @@ mod tests {
         let tail = mask.words.last().unwrap();
         assert!(tail.advance < 60. && tail.x1 == 500);
         let render = |at| {
-            let mut pixels = vec![slint::Rgba8Pixel::default(); 500 * 200];
+            let mut pixels = vec![0u8; 500 * 200];
             let mut canvas = Canvas {
                 pixels: &mut pixels,
                 width: 500,
@@ -524,6 +563,7 @@ mod tests {
             mask.draw(
                 &mut canvas,
                 Style {
+                    over_hover: false,
                     top: 66.,
                     light: 1.,
                     blur: 0.,
@@ -533,7 +573,7 @@ mod tests {
             );
             pixels
                 .chunks_exact(500)
-                .map(|line| line[tail.x0..].iter().map(|p| p.a as u32).sum::<u32>())
+                .map(|line| line[tail.x0..].iter().map(|p| *p as u32).sum::<u32>())
                 .sum::<u32>()
         };
         let levels = [render(1.), render(1.5), render(2.)];
