@@ -1,122 +1,46 @@
-name: Desktop
+name: Publish Side B 2.0.3
 on:
   push:
-    branches: ['**']
-    tags: ['v[0-9]+.[0-9]+.[0-9]+']
-    paths-ignore:
-      - 'docs/media/**'
-      - 'docs/performance/**'
-      - 'tools/showcase/**'
-      - 'README.md'
-  pull_request:
-  workflow_dispatch:
-    inputs:
-      source:
-        description: Optional source tag or commit to rebuild
-        type: string
-
+    branches: [release/sideb-2.0.3]
 permissions:
   contents: read
-
+  actions: read
+env:
+  TARGET: 72dcb82942537a5636eaa65572cbeeb3e94c006c
+  TAG: v2.0.3
+  RUN: '50094929564'
 jobs:
-  player:
-    runs-on: windows-2022
-    env:
-      SIDEB_PACKAGE_RESOURCES: ${{ github.workspace }}/target/sideb-resources
-    timeout-minutes: 100
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-          ref: ${{ inputs.source || github.sha }}
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.14'
-      - name: Verify commit-pinned Side B Essentials for this target
-        run: python tools/essentials.py
-      - name: Rust
-        run: rustup toolchain install stable --profile minimal --component rustfmt
-      - run: rustup default stable
-      - run: cargo fmt --all --check
-      - name: Window probe and distribution guard
-        if: runner.os == 'Windows'
-        run: |
-          python -m pip install psutil
-          python tools/test_meter.py
-          cargo check --bin side-b --features view-tests --release --locked
-      - name: Windows x64 player and pinned plugins
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: ./tools/build.ps1
-      - name: Exercise setup, legacy upgrade, repair and uninstall
-        if: runner.os == 'Windows'
-        env:
-          RUNNER_ENVIRONMENT: ${{ runner.environment }}
-        run: python -X utf8 tools/installer_smoke.py
-      - name: Verify archives and compare plugin catalogs
-        run: python tools/verify_release.py
-      - uses: actions/upload-artifact@v4
-        with:
-          name: SideB-windows-2022
-          if-no-files-found: error
-          path: |
-            dist/*/*.exe
-            dist/*/*.zip
-            dist/*/SHA256SUMS.txt
-
-  release-artifacts:
-    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref_type == 'tag')
-    needs: player
+  verify:
     runs-on: ubuntu-22.04
+    timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.14'
-      - uses: actions/download-artifact@v4
-        with:
-          pattern: SideB-*
-          path: artifacts
-      - name: Collect and verify release packages
-        shell: bash
+      - name: Require the exact successful Desktop build on main
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          mkdir release
-          for asset in SideB-Setup-x64.exe SideB-Windows-x86_64.zip SideB-Windows-x86_64-Plugins.zip; do
-            mapfile -t matches < <(find artifacts -type f -name "$asset")
-            test "${#matches[@]}" = 1
-            cp "${matches[0]}" "release/$asset"
+          endpoint="repos/$GITHUB_REPOSITORY/actions/runs/$RUN"
+          for i in {1..120}; do
+            gh api "$endpoint" > build.json
+            jq -e --arg sha "$TARGET" '.head_sha == $sha and .head_branch == "main" and .event == "push" and .workflow_id == 454441730' build.json
+            if jq -e '.status == "completed"' build.json >/dev/null; then
+              jq -e '.conclusion == "success"' build.json
+              exit 0
+            fi
+            sleep 20
           done
-          sdk=$(find artifacts/SideB-windows-2022 -type f -name SideB-SDK.zip)
-          cp "$sdk" release/SideB-SDK.zip
-          git archive --format=zip --prefix=SideB/ --output=release/SideB-Source.zip HEAD
-          version=$(python -c 'import tomllib; print(tomllib.load(open("Cargo.toml","rb"))["workspace"]["package"]["version"])')
-          tag="v$version"
-          for asset in release/SideB-*; do
-            mv "$asset" "release/SideB-$tag-${asset#release/SideB-}"
-          done
-          (cd release && sha256sum SideB-* > "SideB-$tag-SHA256SUMS.txt")
-          python tools/verify_release.py release
-          if [[ "$GITHUB_REF_TYPE" == tag ]]; then tag="$GITHUB_REF_NAME"; fi
-          python tools/release_notes.py release "$tag" "$GITHUB_SHA" > notes.md
-      - uses: actions/upload-artifact@v4
-        with:
-          name: SideB-release
-          path: release/*
-          if-no-files-found: error
-
+          exit 1
   publish:
-    if: github.event_name == 'push' && github.ref_type == 'tag'
-    needs: release-artifacts
+    needs: verify
     runs-on: ubuntu-22.04
     permissions:
       contents: write
-    concurrency: publish-${{ github.ref }}
+      actions: read
+    concurrency: publish-refs/tags/v2.0.3
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ env.TARGET }}
           persist-credentials: false
           fetch-depth: 0
       - uses: actions/setup-python@v5
@@ -126,23 +50,26 @@ jobs:
         with:
           name: SideB-release
           path: release
-      - name: Verify tag, main history, release notes and checksums
+          github-token: ${{ github.token }}
+          run-id: ${{ env.RUN }}
+      - name: Verify source, main history, release notes and checksums
         run: |
           set -euo pipefail
           git merge-base --is-ancestor HEAD origin/main
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$TARGET"
           python tools/verify_release.py release
-          python tools/release_notes.py release "$GITHUB_REF_NAME" "$GITHUB_SHA" > notes.md
+          python tools/release_notes.py release "$TAG" "$TARGET" > notes.md
       - name: Sign verified Windows update
         env:
           SIDEB_RELEASE_ED25519: ${{ secrets.SIDEB_RELEASE_ED25519 }}
-        run: python tools/sign_update.py release "$GITHUB_REF_NAME"
+        run: python tools/sign_update.py release "$TAG"
       - name: Stage assets, verify uploaded bytes, then publish
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          tag="$GITHUB_REF_NAME"
+          tag="$TAG"
+          gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$TAG" -f sha="$TARGET"
           gh release create "$tag" release/* --verify-tag --draft --title "Side B ${tag#v}" --notes-file notes.md
           gh release view "$tag" --json assets --jq .assets | python tools/release_notes.py release --verify-upload
           gh release edit "$tag" --draft=false
