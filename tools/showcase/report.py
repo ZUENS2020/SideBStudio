@@ -69,13 +69,13 @@ def update(path, text):
 
 
 peak = max(values("private_ws_MiB", playing))
-summary = f"""**2560 × 1440 · 120 FPS 上限 · Windows x64**
+summary = f"""Windows x64 · 2560 × 1440
 
 | 渲染帧率 | CPU | GPU 最忙引擎 | 私有工作集 |
 |:---:|:---:|:---:|:---:|
 | **{fps:.1f} FPS** | **{stats.mean(values("cpu_pct")):.2f}%** | **{stats.mean(values("gpu_engine_pct")):.2f}%** | **{stats.median(values("private_ws_MiB")):.1f} MiB** |
 
-隔离桌面播放双语歌词 60 秒，表中取后 30 秒。内存为中位数，其余为均值。展开和播放期间的内存峰值为 {peak:.1f} MiB，返回首页时为 {max(values("interval_peak_MiB", [row for row in rows if row["phase"] == "return"])):.1f} MiB。[测试环境、采样方法与原始记录 →](docs/performance/README.md)"""
+双语歌词播放 60 秒，取后 30 秒。内存为中位数，其余为平均值。[查看测试详情](docs/performance/README.md)"""
 update(docs.parent / "README.md", summary)
 detail = [
     "| 播放后 30 秒 | 平均值 | 中位数 | 最高采样值 |",
