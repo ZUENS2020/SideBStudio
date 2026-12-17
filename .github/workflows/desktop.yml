@@ -52,7 +52,7 @@ jobs:
         if: runner.os == 'Windows'
         env:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
-        run: python tools/installer_smoke.py
+        run: python -X utf8 tools/installer_smoke.py
       - name: Verify archives and compare plugin catalogs
         run: python tools/verify_release.py
       - uses: actions/upload-artifact@v4
