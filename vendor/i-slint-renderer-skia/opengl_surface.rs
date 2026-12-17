@@ -54,6 +54,7 @@ pub struct OpenGLSurface {
     fb_info: skia_safe::gpu::gl::FramebufferInfo,
     surface: RefCell<skia_safe::Surface>,
     gr_context: RefCell<skia_safe::gpu::DirectContext>,
+    last_cleanup: std::cell::Cell<std::time::Instant>,
     glutin_context: GlutinContext,
     glutin_surface: glutin::surface::Surface<glutin::surface::WindowSurface>,
     #[cfg(windows)]
@@ -174,11 +175,20 @@ impl super::Surface for OpenGLSurface {
             pre_present_callback();
         }
 
-        self.glutin_surface.swap_buffers(current_context).map(|_| DrawOutcome::Success).map_err(
-            |glutin_error| {
-                format!("Skia OpenGL Renderer: Error swapping buffers: {glutin_error}").into()
-            },
-        )
+        self.glutin_surface.swap_buffers(current_context).map_err(|err| {
+            PlatformError::from(format!("Skia OpenGL Renderer: Error swapping buffers: {err}"))
+        })?;
+
+        // The byte budget alone can retain hundreds of small, obsolete lyric
+        // textures along with their driver allocations. Age them after present
+        // so the current frame has already touched all its reusable resources.
+        // No timer wakes a paused or occluded window.
+        let now = std::time::Instant::now();
+        if now.duration_since(self.last_cleanup.get()) >= std::time::Duration::from_secs(1) {
+            self.last_cleanup.set(now);
+            gr_context.perform_deferred_cleanup(std::time::Duration::from_millis(2500), None);
+        }
+        Ok(DrawOutcome::Success)
     }
 
     fn resize_event(&self, size: PhysicalWindowSize) -> Result<(), PlatformError> {
@@ -350,6 +360,7 @@ impl OpenGLSurface {
             fb_info,
             surface,
             gr_context: RefCell::new(gr_context),
+            last_cleanup: std::cell::Cell::new(std::time::Instant::now()),
             glutin_context: GlutinContext::new(current_glutin_context),
             glutin_surface,
             #[cfg(windows)]
