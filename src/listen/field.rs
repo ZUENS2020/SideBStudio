@@ -1,6 +1,8 @@
 //! Live, low-frequency diffusion of the current artwork. Pre-filter once per
 //! album, then advect its colours through a smooth, moving coordinate field.
+use i_slint_renderer_skia::flow;
 use slint::{Image, Rgba8Pixel, SharedPixelBuffer};
+use std::rc::Rc;
 
 type Color = [f32; 3];
 type Palette = [Color; 6];
@@ -174,7 +176,9 @@ impl Span {
 pub struct Field {
     span: Span,
     from: Wash,
-    to: Wash,
+    to: Rc<Wash>,
+    gpu: Option<flow::Album>,
+    motion: [f32; 4],
     fade: f32,
     phase: f32,
     envelope: f32,
@@ -186,7 +190,9 @@ impl Default for Field {
         Self {
             span: Span::default(),
             from: Wash::empty(),
-            to: Wash::empty(),
+            to: Rc::new(Wash::empty()),
+            gpu: None,
+            motion: [0.; 4],
             fade: 1.,
             phase: 1.4,
             envelope: 0.,
@@ -198,7 +204,7 @@ impl Default for Field {
 impl Field {
     fn colors(&self) -> Wash {
         if self.fade >= 1. {
-            return self.to.clone();
+            return (*self.to).clone();
         }
         let t = self.fade * self.fade * (3. - 2. * self.fade);
         self.from.blend(&self.to, t)
@@ -206,7 +212,8 @@ impl Field {
     pub fn change(&mut self, pic: &Image, snap: bool) {
         self.span.length = 0.;
         self.from = self.colors();
-        self.to = Wash::from_album(pic);
+        self.to = Rc::new(Wash::from_album(pic));
+        self.gpu = None;
         self.fade = if snap { 1. } else { 0. };
     }
     pub fn moving(&self) -> bool {
@@ -237,31 +244,81 @@ impl Field {
         }
     }
     pub fn render(&mut self, dt: f32, rms: f32, playing: bool, still: bool) -> Image {
+        self.render_with(
+            dt,
+            rms,
+            playing,
+            still,
+            !cfg!(feature = "view-tests") && flow::available(),
+        )
+    }
+    fn render_with(&mut self, dt: f32, rms: f32, playing: bool, still: bool, gpu: bool) -> Image {
         self.advance(dt, rms, playing, still);
         let mut span = std::mem::take(&mut self.span);
         let stride = (1. / 24.) / self.rate.max(1.);
         let immediate = !self.moving() && !playing || still || dt <= 0.;
+        // Keep the CPU reference for album crossfades, software, motion
+        // probes and still frames. Stable albums upload the 12x12 grid once.
+        let accelerated = !immediate && self.fade >= 1. && gpu;
+        if accelerated != self.gpu.is_some() {
+            span.length = 0.;
+            self.gpu = if accelerated {
+                flow::Album::new(self.to.palette, &self.to.blurred)
+            } else {
+                None
+            };
+        }
         span.elapsed += dt;
         let reset = immediate || span.length != stride || span.elapsed >= stride * 2.;
         if reset || span.elapsed >= stride {
             if reset {
                 span.elapsed = 0.;
                 span.length = stride;
-                span.left.resize(CHANNELS, 0);
-                span.right.resize(CHANNELS, 0);
-                self.sample(&mut span.left);
+                if self.gpu.is_some() {
+                    self.motion[..2].copy_from_slice(&[self.phase, self.envelope]);
+                    span.left = Vec::new();
+                    span.right = Vec::new();
+                } else {
+                    span.left.resize(CHANNELS, 0);
+                    span.right.resize(CHANNELS, 0);
+                    self.sample(&mut span.left);
+                }
             } else {
                 span.elapsed -= stride;
                 std::mem::swap(&mut span.left, &mut span.right);
+                self.motion.copy_within(2..4, 0);
             }
             if !immediate {
                 // Project just the next control point and restore the exact
                 // audio-clock state. This adds no frame of playback latency.
                 let state = (self.fade, self.phase, self.envelope, self.speed);
                 self.advance(stride - span.elapsed, rms, playing, still);
-                self.sample(&mut span.right);
+                if self.gpu.is_some() {
+                    self.motion[2..].copy_from_slice(&[self.phase, self.envelope]);
+                } else {
+                    self.sample(&mut span.right);
+                }
                 (self.fade, self.phase, self.envelope, self.speed) = state;
             }
+        }
+        if let Some(album) = &self.gpu {
+            let wash = self.to.clone();
+            let motion = self.motion;
+            let fraction = (span.elapsed / span.length * 256.).round().clamp(0., 256.) / 256.;
+            self.span = span;
+            return album.frame(motion, fraction, move || {
+                let mut exact = Span {
+                    left: vec![0; CHANNELS],
+                    right: vec![0; CHANNELS],
+                    elapsed: fraction,
+                    length: 1.,
+                };
+                Self::evaluate(&wash, motion[0], motion[1], &mut exact.left);
+                Self::evaluate(&wash, motion[2], motion[3], &mut exact.right);
+                let mut pixels = SharedPixelBuffer::new(W as u32, H as u32);
+                exact.pixels(pixels.make_mut_slice());
+                pixels
+            });
         }
         let mut pixels = SharedPixelBuffer::<Rgba8Pixel>::new(W as u32, H as u32);
         span.pixels(pixels.make_mut_slice());
@@ -276,8 +333,9 @@ impl Field {
         Image::from_rgba8(pixels)
     }
     fn sample(&self, dst: &mut [u16]) {
-        let p = self.phase;
-        let wash = self.colors();
+        Self::evaluate(&self.colors(), self.phase, self.envelope, dst)
+    }
+    fn evaluate(wash: &Wash, p: f32, envelope: f32, dst: &mut [u16]) {
         let points = [
             (
                 0.22 + 0.29 * (p * 0.83).sin(),
@@ -305,7 +363,7 @@ impl Field {
         // Wide moving folds under an independent, slowly revolving copy of
         // the pre-blurred artwork. Cubic reconstruction at panel resolution.
         let (sin, cos) = (0.36 * p).sin_cos();
-        let amp = 0.118 + self.envelope * 0.026;
+        let amp = 0.118 + envelope * 0.026;
         let tx = 1. + 0.17 * (0.4 * p).sin();
         let ty = 1. + 0.18 * (0.39 * p).cos();
         for (n, px) in dst.as_chunks_mut::<3>().0.iter_mut().enumerate() {
@@ -333,7 +391,7 @@ impl Field {
             // A second slow fold carries light across near-monochrome artwork,
             // independent of the brighter pools. Soft roll-off keeps text legible.
             let wave = (4.1 * y + 3.4 * x - p * 0.74).sin() * (3.5 * x - 2.8 * y + p * 0.61).cos();
-            let shade = 1.04 - 0.30 * v * v - 0.115 * u + 0.065 * self.envelope + 0.245 * wave;
+            let shade = 1.04 - 0.30 * v * v - 0.115 * u + 0.065 * envelope + 0.245 * wave;
             let energy = luma(color).max(1.) * shade;
             let soft = if energy > 85. {
                 85. + 26. * (1. - 26. / (energy - 59.))
@@ -350,6 +408,36 @@ impl Field {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn field_handoff_keeps_phase_and_restores_cpu_buffers() {
+        use std::time::{Duration, Instant};
+        let mut cpu = Field::default();
+        let mut accelerated = Field::default();
+        let mut costs = [Duration::ZERO; 2];
+        for i in 0..360 {
+            let live = i > 0 && i < 340;
+            let level = (i % 31) as f32 / 90.;
+            for (index, field) in [&mut cpu, &mut accelerated].into_iter().enumerate() {
+                let start = Instant::now();
+                let frame = field.render_with(1. / 120., level, true, false, live && index == 1);
+                if live {
+                    costs[index] += start.elapsed();
+                }
+                if index == 1 && live {
+                    assert_eq!(frame.size().width, 1);
+                    assert!(field.span.left.is_empty() && field.span.right.is_empty());
+                } else {
+                    assert_eq!(frame.size().width, W as u32);
+                }
+            }
+            assert_eq!(
+                (cpu.phase, cpu.speed, cpu.envelope),
+                (accelerated.phase, accelerated.speed, accelerated.envelope)
+            );
+        }
+        flow::clear();
+        eprintln!("CPU field preparation (excludes Skia draw): {costs:?}");
+    }
     #[test]
     fn upload_matches_rgb_at_every_fractional_step() {
         let mut span = Span {

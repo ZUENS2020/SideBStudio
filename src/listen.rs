@@ -369,6 +369,7 @@ pub fn sync(u: &Studio, d: &mut Deck) {
                 {
                     VIEW.with_borrow_mut(|v| *v = View::default());
                     u.set_verses(slint::ModelRc::default());
+                    i_slint_renderer_skia::flow::clear();
                     u.set_field(Image::default());
                     u.set_large_art(Image::default());
                     u.set_outgoing(Image::default());

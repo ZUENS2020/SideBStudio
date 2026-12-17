@@ -1,0 +1,45 @@
+uniform shader artwork;
+uniform float4 motion;
+uniform float4 fraction;
+uniform float4 colors[6];
+
+float3 field(float2 uv, float p, float env) {
+    float amp = 0.118 + env * 0.026;
+    float a = uv.x + amp * sin(5.6 * uv.y + p * 0.87 + uv.x * 2.3);
+    float b = uv.y + amp * cos(5.3 * a - p * 1.08 - uv.y * 2.6);
+    float x = a + 0.060 * sin(8.1 * b - p * 0.87);
+    float y = b + 0.059 * sin(7.9 * x + p * 1.04);
+    float3 pts[6];
+    pts[0] = float3(0.22 + 0.29*sin(p*0.83), 0.14 + 0.24*cos(p*0.71), 8.1);
+    pts[1] = float3(0.76 + 0.25*cos(p*0.69), 0.31 + 0.29*sin(p*0.82), 9.6);
+    pts[2] = float3(0.46 + 0.40*sin(p*0.58 + 1.92), 0.40 + 0.25*cos(p*0.57), 11.4);
+    pts[3] = float3(0.69 + 0.31*sin(p*0.86), 0.81 + 0.20*cos(p), 8.9);
+    pts[4] = float3(0.10 + 0.15*cos(p), 0.68 + 0.24*sin(p*1.1), 7.5);
+    pts[5] = float3(0.54 + 0.36*cos(p*0.65), 0.52 + 0.41*cos(p*0.58), 7.4);
+    float3 c = float3(0);
+    float total = 0;
+    for (int i=0; i<6; ++i) {
+        float2 d = float2(x,y) - pts[i].xy;
+        float r = 1.0 + pts[i].z * (1.34*d.x*d.x + d.y*d.y);
+        float f = 1.0 / (r*r*r);
+        c += f * colors[i].rgb;
+        total += f;
+    }
+    float sn = sin(0.36*p), cs = cos(0.36*p);
+    float2 t = float2(0.17*sin(0.4*p), 0.18*cos(0.39*p));
+    float2 q = t + 0.76*float2((x-0.5)*cs-(y-0.5)*sn, (y-0.5)*cs+(x-0.5)*sn);
+    float3 blurred = artwork.eval(0.5 + 11.0*(1.0-min(abs(q),float2(1)))).rgb * 255.0;
+    float3 col = mix(c / total, blurred, 0.31);
+    float wave = sin(4.1*y+3.4*x-p*0.74)*cos(3.5*x-2.8*y+p*0.61);
+    float shade = 1.04-0.30*uv.y*uv.y-0.115*uv.x+0.065*env+0.245*wave;
+    float energy = max(dot(col,float3(0.27,0.58,0.15)),1.0)*shade;
+    float soft = energy > 85.0 ? 85.0+26.0*(1.0-26.0/(energy-59.0)) : energy;
+    return floor(clamp(col*(shade*soft/energy)+2.0,0.0,255.0)*256.0);
+}
+
+half4 main(float2 pos) {
+    float2 uv = (pos-0.5)/float2(127,79);
+    float3 a = field(uv,motion.x,motion.y);
+    float3 b = field(uv,motion.z,motion.w);
+    return half4(floor(mix(a,b,fraction.x)/256.0+0.5)/255.0,1.0);
+}

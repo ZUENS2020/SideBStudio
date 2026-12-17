@@ -39,11 +39,11 @@ struct Segment {
     rtl: bool,
 }
 pub struct Ink {
-    sharp: GrayImage,
-    near: GrayImage,
-    far: GrayImage,
+    sharp: Vec<u8>,
+    near: Vec<u8>,
+    far: Vec<u8>,
     words: Vec<Segment>,
-    bounds: Vec<(usize, usize)>,
+    bounds: Vec<(usize, usize, usize)>,
     pub extent: usize,
     margin: i32,
     body_h: usize,
@@ -106,7 +106,9 @@ impl Typesetter {
     }
     pub fn measure(&mut self, cues: &[Cue], w: f32, fs: f32, bilingual: bool) -> Vec<Metrics> {
         let mut top = 0.;
-        cues.iter()
+        let mut shapes = 0u64;
+        let layout = cues
+            .iter()
             .enumerate()
             .map(|(i, c)| {
                 if c.dots {
@@ -118,11 +120,13 @@ impl Typesetter {
                     };
                 }
                 let fs = if c.backing { fs * 0.72 } else { fs };
+                shapes += 1;
                 let body = self
                     .shape(&c.text, w, fs, c.right, false)
                     .height()
                     .min(fs * 24.);
                 let sub = if bilingual && !c.secondary.is_empty() {
+                    shapes += 1;
                     self.shape(&c.secondary, w, fs * 0.60, c.right, true)
                         .height()
                         .min(fs * 12.)
@@ -144,7 +148,13 @@ impl Typesetter {
                     };
                 m
             })
-            .collect()
+            .collect();
+        // Parley ages the source cache once per ranged_builder. Keep sources
+        // touched by this layout, releasing stale fallback fonts from prior songs.
+        self.fonts
+            .source_cache
+            .prune(shapes.saturating_add(1), false);
+        layout
     }
     pub fn ink(&mut self, c: &Cue, m: Metrics, width: usize, pad: usize, fs: f32) -> Ink {
         let w = (width - 2 * pad) as f32;
@@ -224,6 +234,10 @@ impl Typesetter {
         }
         let near = imageops::fast_blur(&sharp, (fs * 0.048).max(1.));
         let far = imageops::fast_blur(&sharp, (fs * 0.083).max(1.6));
+        // Each scanline retains the union of the three masks, including
+        // the entire blur fringe. Offsets address packed data, while left
+        // and right stay in layout coordinates for bidi and timed words.
+        let mut used = 0;
         let bounds: Vec<_> = sharp
             .as_raw()
             .chunks_exact(width)
@@ -231,33 +245,43 @@ impl Typesetter {
             .zip(far.as_raw().chunks_exact(width))
             .map(|((a, b), c)| {
                 let mut xs = (0..width).filter(|&x| a[x] | b[x] | c[x] != 0);
-                let Some(lo) = xs.next() else { return (0, 0) };
-                (lo, xs.next_back().unwrap_or(lo) + 1)
+                let Some(lo) = xs.next() else {
+                    return (0, 0, used);
+                };
+                let hi = xs.next_back().unwrap_or(lo) + 1;
+                let offset = used;
+                used += hi - lo;
+                (lo, hi, offset)
             })
             .collect();
         let extent = bounds.iter().map(|pair| pair.1).max().unwrap_or(width);
-        // Trim only after both blurs so their edge samples are unchanged.
-        // Keep the original origin and stride shared by all three masks.
-        let trim = |mask: GrayImage| {
-            let stride = extent.max(1);
-            if stride == width {
-                return mask;
-            }
-            let h = mask.height();
+        let pack = |mask: GrayImage| {
             let mut data = mask.into_raw();
-            for y in 1..h as usize {
-                data.copy_within(y * width..y * width + stride, y * stride);
+            #[cfg(test)]
+            let original = data.clone();
+            for (y, &(left, right, offset)) in bounds.iter().enumerate() {
+                data.copy_within(y * width + left..y * width + right, offset);
             }
-            data.truncate(stride * h as usize);
+            data.truncate(used);
             data.shrink_to_fit();
-            GrayImage::from_raw(stride as u32, h, data).unwrap()
+            #[cfg(test)]
+            {
+                let mut restored = vec![0; original.len()];
+                for (y, &(left, right, offset)) in bounds.iter().enumerate() {
+                    restored[y * width + left..y * width + right]
+                        .copy_from_slice(&data[offset..offset + (right - left)]);
+                }
+                assert_eq!(original, restored);
+            }
+            data
         };
+        let (sharp, near, far) = (pack(sharp), pack(near), pack(far));
         Ink {
             extent,
             bounds,
-            sharp: trim(sharp),
-            near: trim(near),
-            far: trim(far),
+            sharp,
+            near,
+            far,
             words,
             margin: pad as i32,
             body_h: (m.main + pad).round() as usize,
@@ -359,11 +383,10 @@ pub struct Style {
 impl Ink {
     pub fn draw(&self, canvas: &mut Canvas<'_>, s: Style) {
         let w = canvas.width;
-        let source = self.sharp.width() as usize;
         debug_assert!(w >= self.extent);
         let yoff = s.top.round() as i32 - self.margin;
         let start = (-yoff).max(0) as usize;
-        let end = ((canvas.height as i32 - yoff).max(0) as usize).min(self.sharp.height() as usize);
+        let end = ((canvas.height as i32 - yoff).max(0) as usize).min(self.bounds.len());
         if start >= end {
             return;
         }
@@ -394,27 +417,19 @@ impl Ink {
             }
             let gain = (fade * alpha * factor * 256.) as u32;
             let dst = &mut canvas.pixels[yy * w..(yy + 1) * w];
-            let a = &one.as_raw()[y * source..(y + 1) * source];
-            let b = &two.as_raw()[y * source..(y + 1) * source];
-            let (left, right) = self.bounds[y];
+            let (left, right, offset) = self.bounds[y];
+            let a = &one[offset..offset + (right - left)];
+            let b = &two[offset..offset + (right - left)];
             // A fresh tile contains only transparent black unless a hover
             // plate was painted first. Avoid reading and blending empty pixels.
             if !s.over_hover {
-                for ((px, &a), &b) in dst[left..right]
-                    .iter_mut()
-                    .zip(&a[left..right])
-                    .zip(&b[left..right])
-                {
+                for ((px, &a), &b) in dst[left..right].iter_mut().zip(a).zip(b) {
                     let ink = (a as u32 * (256 - weight) + b as u32 * weight) * gain >> 16;
                     *px = ink as u8;
                 }
                 continue;
             }
-            for ((px, &a), &b) in dst[left..right]
-                .iter_mut()
-                .zip(&a[left..right])
-                .zip(&b[left..right])
-            {
+            for ((px, &a), &b) in dst[left..right].iter_mut().zip(a).zip(b) {
                 let ink = (a as u32 * (256 - weight) + b as u32 * weight) * gain >> 16;
                 if ink > 0 {
                     *px = (ink + *px as u32 * (255 - ink) / 255) as u8
@@ -438,11 +453,12 @@ impl Ink {
                 let yy = (y as i32 + yoff) as usize;
                 let fade = canvas.fade(yy) * s.opacity;
                 let dst = &mut canvas.pixels[yy * w..(yy + 1) * w];
-                let a = &one.as_raw()[y * source..(y + 1) * source];
-                let b = &two.as_raw()[y * source..(y + 1) * source];
-                let (left, right) = self.bounds[y];
+                let (left, right, offset) = self.bounds[y];
+                let a = &one[offset..offset + (right - left)];
+                let b = &two[offset..offset + (right - left)];
                 for x in seg.x0.max(left)..seg.x1.min(right) {
-                    let glyph = (a[x] as u32 * (256 - weight) + b[x] as u32 * weight) >> 8;
+                    let glyph =
+                        (a[x - left] as u32 * (256 - weight) + b[x - left] as u32 * weight) >> 8;
                     if glyph == 0 {
                         continue;
                     }
@@ -463,6 +479,19 @@ impl Ink {
 mod tests {
     use super::*;
     use lyric_format::parse;
+    #[test]
+    fn compact_masks_preserve_empty_rows_and_right_aligned_translations() {
+        let mut fonts = Typesetter::new();
+        let mut s = parse("[00:01]A\n[00:01]A much longer translation of this short phrase");
+        s.cues[0].right = true;
+        let metrics = fonts.measure(&s.cues, 600., 48., true);
+        let mask = fonts.ink(&s.cues[0], metrics[0], 640, 20, 48.);
+        let old = mask.extent * mask.bounds.len();
+        assert!(mask.sharp.len() < old);
+        assert_eq!(mask.near.len(), mask.sharp.len());
+        assert_eq!(mask.far.len(), mask.sharp.len());
+        eprintln!("glyph data: {} -> {} bytes", 3 * old, 3 * mask.sharp.len());
+    }
     #[test]
     fn a_short_japanese_tail_stays_with_the_phrase() {
         let mut t = Typesetter::new();

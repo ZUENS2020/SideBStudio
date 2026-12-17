@@ -18,6 +18,14 @@ python tools/verify_release.py
 - Windows x64 使用 Visual C++ 与 Windows SDK。完整构建请在 PowerShell 里用 `./tools/build.ps1`，会校验并下载锁定的官方插件，生成安装包。跳过可选宿主时用 `-WithoutSandbox`，单独执行 Python 打包与集成测试命令时给它们都加上 `--without-sandbox`。
 - `python tools/package.py --source` 额外用 `git archive HEAD` 创建源码包。应先提交源码。主程序、插件、SDK 和源代码独立归档，`SHA256SUMS.txt` 记录发行文件摘要。应用打包和解包检查均拒绝含有测试标记开关的二进制文件。程序目录中用户自己的 Data 不进发行包。
 
+## 动态背景与歌词缓存
+
+用 `cargo test --release --locked --bin side-b -- listen:: --nocapture` 检查背景时钟、路径切换和歌词缓存。计时只覆盖准备一帧所需的 CPU 工作，Skia 绘制、GPU 执行和桌面合成都要另外测量。歌词测试还会将压紧的三层字形逐行还原，与原始像素比较。
+
+要核对显卡输出，单独构建 `cargo build --release --locked --bin side-b --features flow-validation`，在隔离的测试资料库中启动，设置进程环境变量 `SIDEB_VERIFY_FLOW=1` 并将标准错误输出重定向到文件。播放歌曲并打开动态背景，检查日志中是否有 `Flow comparison`。每条记录的 `max` 是该帧最大的通道差值，`sum` 除以 30,720 可得到 RGB 通道平均绝对误差。没有记录时请检查硬件加速和着色器错误，不能当成零误差。
+
+该诊断会逐帧读回显存。性能对照和发布都要重新构建不含诊断功能的正式程序。`view-tests` 保留 CPU 背景供原有像素标记探针使用。正常播放在专辑过渡结束后使用 GPU，停止动画或无法使用 GPU 时回到 CPU 路径。
+
 ## 界面与插件回归
 
 先构建测试程序，暂存后再运行集成测试。测试工具用自己的目录，读取已有曲库时复制 SQLite 快照。运行测试后要重新构建不带 `view-tests` 的正式程序。Windows 下先用上面的构建脚本准备可选运行时。

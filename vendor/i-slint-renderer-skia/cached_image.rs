@@ -63,6 +63,11 @@ pub(crate) fn as_skia_image(
             {
                 return Some(img);
             }
+            if matches!(buffer, SharedImageBuffer::RGB8(p) if p.width()==1 && p.height()==1)
+                && let Some(flow) = crate::flow::resolve(&image, canvas)
+            {
+                return Some(flow);
+            }
             let result = image_buffer_to_skia_image(buffer);
             if let Some(img) = result.as_ref() {
                 core_cache::replace_cached_image(
@@ -153,7 +158,7 @@ pub(crate) fn coverage_image(image: &Image) -> Option<skia_safe::Image> {
     skia_safe::images::raster_from_data(&info, shared_pixel_data(pixels), pixels.width() as usize)
 }
 
-fn image_buffer_to_skia_image(buffer: &SharedImageBuffer) -> Option<skia_safe::Image> {
+pub(crate) fn image_buffer_to_skia_image(buffer: &SharedImageBuffer) -> Option<skia_safe::Image> {
     // Report fully opaque images as such to Skia. This allows Skia to skip
     // reading destination pixels back when blending, which is particularly
     // important for the software renderer when it renders directly into

@@ -71,6 +71,7 @@ lyric-format.workspace = true
 
 [features]
 view-tests = ["dep:glow"]
+flow-validation = ["i-slint-renderer-skia/flow-validation"]
 
 
 [lib]

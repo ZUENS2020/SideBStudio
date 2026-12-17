@@ -50,11 +50,12 @@ def require_shipping_player(data):
         "SIDEB_QA_TIMER",
         "SIDEB_QA_LONG",
         "SIDEB_GPU_PREVIEW",
+        "SIDEB_VERIFY_FLOW",
         "--view-test",
     ):
         if any(flag.encode(enc) in data for enc in ("ascii", "utf-16-le")):
             raise ValueError(
-                f"Refusing to release a diagnostic player ({flag}). Rebuild without view-tests."
+                f"Refusing to release a diagnostic player ({flag}). Rebuild without view-tests or flow-validation."
             )
 
 
@@ -174,6 +175,8 @@ def verify(folder):
                         "SideB/vendor/i-slint-renderer-skia/Cargo.toml",
                         "SideB/vendor/i-slint-renderer-skia/liquid.rs",
                         "SideB/vendor/i-slint-renderer-skia/contrast.sksl",
+                        "SideB/vendor/i-slint-renderer-skia/flow.rs",
+                        "SideB/vendor/i-slint-renderer-skia/flow.sksl",
                         "SideB/vendor/i-slint-renderer-skia/lens.sksl",
                     } <= set(z.namelist())
     print(len(hashes), "archive checksums OK")
