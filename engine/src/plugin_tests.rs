@@ -28,7 +28,7 @@ impl Fixture {
             id: "example".into(),
             name: "Example".into(),
             version: "1".into(),
-            kind: "decoder".into(),
+            kind: Kind::Decoder,
             platforms: vec![target()],
             files: BTreeMap::from([(worker_name().into(), sha(b"data"))]),
             ..Default::default()
@@ -117,7 +117,7 @@ fn portable_associations_are_data_only() {
         id: "alt".into(),
         name: "Lyric".into(),
         version: "1".into(),
-        kind: "sidecar".into(),
+        kind: Kind::Sidecar,
         suffixes: vec!["custom.lrc".into()],
         ..Default::default()
     };
@@ -133,16 +133,52 @@ fn portable_associations_are_data_only() {
     }
 }
 #[test]
+fn capabilities_follow_declarations_without_vendor_ids() {
+    fn item(kind: Kind, requires: Vec<Kind>) -> Plugin {
+        Plugin {
+            info: Manifest {
+                kind,
+                requires,
+                id: format!("third-party-{kind:?}"),
+                ..Default::default()
+            },
+            dir: PathBuf::new(),
+            enabled: true,
+            problem: String::new(),
+        }
+    }
+    let mut plugins = [
+        item(Kind::Translation, vec![Kind::Lyrics]),
+        item(Kind::JsProvider, vec![Kind::Javascript]),
+        item(Kind::Javascript, vec![]),
+    ];
+    assert!(
+        Available::resolve(&plugins)
+            .missing(&plugins[0].info)
+            .is_none()
+    );
+    plugins[2].enabled = false;
+    assert_eq!(
+        Available::resolve(&plugins).missing(&plugins[0].info),
+        Some(Kind::Lyrics)
+    );
+    plugins[2].enabled = true;
+    plugins[2].info.requires.push(Kind::Translation);
+    let cycle = Available::resolve(&plugins);
+    assert!(plugins.iter().all(|p| cycle.missing(&p.info).is_some()));
+}
+
+#[test]
 fn disabled_or_missing_dependencies_are_not_active() {
     let mut f = Fixture::new();
     let mut m = f.manifest();
-    m.requires.push("lyrics".into());
+    m.requires.push(Kind::Lyrics);
     let p = f.pack(&m, true, &[(worker_name(), b"data")]);
     f.store.install(&p).unwrap();
     f.store.enable(&m.id, true).unwrap();
     assert!(f.store.list()[0].enabled && !f.store.list()[0].active());
     let mut front = f.manifest();
-    front.kind = "lyrics".into();
+    front.kind = Kind::Lyrics;
     front.id = "ui".into();
     let p = f.pack(&front, true, &[(worker_name(), b"data")]);
     f.store.install(&p).unwrap();
@@ -156,7 +192,7 @@ fn disabled_or_missing_dependencies_are_not_active() {
 fn script_packages_do_not_smuggle_native_code_or_inherit_grants() {
     let mut f = Fixture::new();
     let mut host = f.manifest();
-    host.kind = "javascript".into();
+    host.kind = Kind::Javascript;
     host.id = "js-engine".into();
     let p = f.pack(&host, true, &[(worker_name(), b"data")]);
     f.store.install(&p).unwrap();
@@ -167,9 +203,9 @@ fn script_packages_do_not_smuggle_native_code_or_inherit_grants() {
         id: "test-command".into(),
         name: "Command".into(),
         version: "1".into(),
-        kind: "js-command".into(),
+        kind: Kind::JsCommand,
         files: BTreeMap::from([("main.js".to_string(), sha(code))]),
-        requires: vec!["javascript".into()],
+        requires: vec![Kind::Javascript],
         domains: vec!["example.org".into()],
         ..Default::default()
     };

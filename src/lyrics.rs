@@ -1,6 +1,7 @@
 //! Presentation-side client. Format parsing and translation are performed in
 //! separately installed workers, never inside the presentation process.
 use crate::plugins;
+use crate::plugins::Kind;
 mod online;
 use lyric_api::Bundle;
 pub use lyric_api::{Cue, Sheet, Word};
@@ -12,13 +13,13 @@ use std::{path::Path, time::Duration};
 
 const MAX: usize = 16 * 1024 * 1024;
 pub fn enabled() -> bool {
-    plugins::has_any(&["lyrics", "js-lyrics", "js-provider"])
+    plugins::has(Kind::Lyrics)
 }
 pub fn suffixes() -> Vec<String> {
     let mut list: Vec<_> = plugins::current()
         .iter()
         .filter(|p| {
-            p.active() && matches!(p.info.kind.as_str(), "lyrics" | "sidecar" | "js-lyrics")
+            p.active() && matches!(p.info.kind, Kind::Lyrics | Kind::Sidecar | Kind::JsLyrics)
         })
         .flat_map(|p| p.info.suffixes.clone())
         .collect();
@@ -38,7 +39,7 @@ fn source(path: &str, manual: Option<&str>, lookup: &lyric_api::Lookup) -> Optio
     }
     for p in plugins::current()
         .iter()
-        .filter(|p| p.active() && p.info.kind == "lyrics")
+        .filter(|p| p.active() && p.info.kind == Kind::Lyrics)
     {
         if let Ok(bytes) = p.request(&args, request.clone(), MAX, Duration::from_secs(4))
             && let Ok(bundle) = serde_json::from_slice::<Bundle>(&bytes)
@@ -51,12 +52,12 @@ fn source(path: &str, manual: Option<&str>, lookup: &lyric_api::Lookup) -> Optio
             fallback.get_or_insert(bundle);
         }
     }
-    let Some(worker) = plugins::by_kind("javascript") else {
+    let Some(worker) = plugins::by_kind(Kind::Javascript) else {
         return fallback;
     };
     for p in plugins::current()
         .iter()
-        .filter(|p| p.active() && p.info.kind == "js-lyrics")
+        .filter(|p| p.active() && p.info.kind == Kind::JsLyrics)
     {
         for suffix in &p.info.suffixes {
             let file = if let Some(name) = manual {
@@ -127,7 +128,7 @@ pub fn resolve(
     if !forced && best.as_ref().is_none_or(|b| b.sheet.plain) {
         for suffix in plugins::current()
             .iter()
-            .filter(|p| p.active() && p.info.kind == "sidecar")
+            .filter(|p| p.active() && p.info.kind == Kind::Sidecar)
             .flat_map(|p| &p.info.suffixes)
         {
             let file = Path::new(path).with_extension(suffix);
@@ -169,7 +170,7 @@ pub fn resolve(
     let status = format!("{owner} · {timing}");
     for p in plugins::current()
         .iter()
-        .filter(|p| p.active() && p.info.kind == "translation")
+        .filter(|p| p.active() && p.info.kind == Kind::Translation)
     {
         if let Ok(data) = serde_json::to_vec(&bundle)
             && let Ok(bytes) = p.request(&["align", path], data, MAX, Duration::from_secs(3))

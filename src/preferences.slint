@@ -217,8 +217,8 @@ component StoreFront inherits Rectangle {
     changed category=>{list.content-y=0px;root.selection="";}
     changed items=>{if root.items.length==0 {root.selection="";}}
     pure function tint(a:Addon)->color{
-        return a.id=="ncm" ? #ed244b : a.id=="effects" ? #1556ca : a.id=="converter" ? #0da785 :
-            a.id=="lrclib" ? #f97923 : a.icon=="lyrics" ? #da4670 : a.icon=="translate" ? #0a99b8 :
+        return a.category=="音效" ? #1556ca : a.category=="音频" ? #0da785 :
+            a.category=="在线歌词" ? #f97923 : a.icon=="lyrics" ? #da4670 : a.icon=="translate" ? #0a99b8 :
             a.icon=="grid" ? #8d50e1 : #5555d4;
     }
     function perform(op:string,id:string){if op=="details" {root.selection=id;} else {root.change(op,id);}}
@@ -263,7 +263,7 @@ component StoreFront inherits Rectangle {
                 Rectangle{x:5px;y:4px;width:parent.width - 10px;height:68px;border-radius:12px;
                     background:hit.pressed ? #2222360f : hit.has-hover ? #22223607 : transparent;
                     animate background{duration:100ms;}}
-                Badge{x:17px;width:44px;height:44px;icon:ext.id=="effects" ? "eq" : ext.icon;tint:root.tint(ext);}
+                Badge{x:17px;width:44px;height:44px;icon:ext.icon;tint:root.tint(ext);}
                 T{x:76px;y:15px;width:parent.width - 184px;height:23px;font-size:15px;font-weight:650;text:ext.name;}
                 T{x:76px;y:40px;width:parent.width - 184px;height:20px;color:#73737b;font-size:13px;text:ext.summary;}
                 hit:=TouchArea{mouse-cursor:pointer;clicked=>{root.selection=ext.id;}}

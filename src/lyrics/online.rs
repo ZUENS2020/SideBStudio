@@ -116,7 +116,7 @@ fn editable(t: &Track, meta: &Value, mut bundle: Bundle) -> Bundle {
     let _ = export(&file, &bundle.sheet);
     let tr = file.with_extension("t.lrc");
     if tr.is_file()
-        && plugins::has_any(&["translation"])
+        && plugins::has(Kind::Translation)
         && let Some(p) = tr.to_str()
         && let Some(result) = super::source(&t.path, Some(p), &lyric_api::Lookup::default())
         && !result.sheet.plain
@@ -316,7 +316,7 @@ fn lookup(
     let routes = providers(&current);
     let worker = current
         .iter()
-        .find(|p| p.active() && p.info.kind == "javascript")?;
+        .find(|p| p.active() && p.info.kind == Kind::Javascript)?;
     let valid = || {
         std::sync::Arc::ptr_eq(&current, &plugins::current())
             && match intent {

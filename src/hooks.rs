@@ -5,6 +5,7 @@ use super::*;
 use plugins::Plugin;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use side_b::plugins::Kind;
 use std::{
     collections::BTreeMap,
     sync::mpsc::{self, SyncSender},
@@ -207,7 +208,7 @@ fn set_placements(u: &Studio, extensions: &[Plugin]) {
 pub fn configure(u: &Studio) {
     let extensions: Vec<_> = plugins::current()
         .iter()
-        .filter(|p| p.active() && p.info.kind == "js-ui")
+        .filter(|p| p.active() && p.info.kind == Kind::JsUi)
         .cloned()
         .collect();
     if HUB.with_borrow(|s| {
@@ -246,7 +247,7 @@ pub fn configure(u: &Studio) {
     if extensions.is_empty() {
         return;
     }
-    let Some(worker) = plugins::by_kind("javascript") else {
+    let Some(worker) = plugins::by_kind(Kind::Javascript) else {
         return;
     };
     let weak = u.as_weak();

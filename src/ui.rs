@@ -14,7 +14,7 @@ export struct VerseImage {pic:image,left:float,top:float,span:float,extent:float
 export struct Widget {key:string,title:string,badge:string}
 export struct UiBlock {col:int,line:int,span:int,kind:string,label:string,value:string}
 export struct FieldValue {label:string,value:string}
-export struct Access {host:string,allowed:bool}
+export struct Access {host:string,sources:string,allowed:bool}
 export struct MenuEntry {key:string,label:string,icon:string,split:bool}
 export struct MusicFolder { name:string, label:string, path:string, count:int }
 export struct Row { id:int, num:string, title:string, artist:string, sub:string, idx:int, selected:bool, focused:bool, art:image, album:string, active:bool, fav:bool, words:bool }
@@ -966,7 +966,8 @@ if page==4:Rectangle{
     T{x:24px;y:58px;width:parent.width - 48px;height:58px;color:#616169;text:root.permission-text;wrap:word-wrap;}
     for domain[i] in root.domains:Rectangle{x:24px;y:122px + i*45px;width:parent.width - 48px;height:45px;
       Rectangle{y:0;height:1px;background:#dadade;}
-      T{x:0;width:parent.width - 112px;font-weight:600;text:domain.host;}
+      T{x:0;y:domain.sources=="" ? 0px : 3px;height:domain.sources=="" ? 45px : 21px;width:parent.width - 112px;font-weight:600;text:domain.host;}
+      if domain.sources!="":T{x:0;y:23px;height:18px;width:parent.width - 112px;font-size:12px;color:#616169;text:domain.sources;}
       Btn{x:parent.width - 98px;width:98px;text:domain.allowed ? "撤销授权" : "允许访问";red:!domain.allowed;fire=>{root.manage(domain.allowed ? "revoke" : "grant",root.inspector,domain.host);}}
     }
     T{x:24px;y:parent.height - 51px;height:36px;width:parent.width - 48px;color:#86868b;font-size:12px;text:"可随时撤销权限。重新安装后需再次授权。";}

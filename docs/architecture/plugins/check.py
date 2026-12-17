@@ -20,6 +20,8 @@ validator = Draft202012Validator(schema)
 def accepts(doc, packed=False):
     if not validator.is_valid(doc) or packed != ("files" in doc):
         return False
+    if doc["kind"] != "js-provider":
+        return True
     sources = doc["sources"]
     ids = {source["id"] for source in sources}
     domains = {host for source in sources for host in source["domains"]}
@@ -47,4 +49,25 @@ if __name__ == "__main__":
         bad = deepcopy(example)
         bad["sources"][0].update(changes)
         assert not accepts(bad), changes
+    common = {k: example[k] for k in ("api", "id", "version", "name", "description")}
+    script = {"requires": ["javascript"]}
+    samples = {
+        "decoder": {"extensions": ["demo"]},
+        "effects": {},
+        "javascript": {},
+        "lyrics": {"suffixes": ["lrc"]},
+        "translation": {"requires": ["lyrics"], "suffixes": ["translated.lrc"]},
+        "sidecar": {"suffixes": ["demo.lrc"]},
+        "js-lyrics": dict(script, suffixes=["demo.lyrics.txt"]),
+        "js-command": script,
+        "js-ui": dict(script, placements=[{"target": "cache", "id": "info", "title": "Info"}]),
+    }
+    assert set(samples) | {"js-provider"} == set(schema["properties"]["kind"]["enum"])
+    for kind, fields in samples.items():
+        doc = dict(common, kind=kind, **fields)
+        assert accepts(doc), kind
+        assert not accepts(dict(doc, sources=example["sources"])), kind
+        assert not accepts(dict(doc, requires=["unknown"])), kind
+        if kind.startswith("js-"):
+            assert not accepts(dict(doc, requires=["effects"])), kind
     print("API 2 checks passed")

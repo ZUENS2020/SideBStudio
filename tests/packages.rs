@@ -1,5 +1,6 @@
 //! Exercise an actual local release, not a mocked service. The driver creates
 //! an isolated home and a synthetic library, and supplies the catalog path.
+use side_b::plugins::Kind;
 use side_b::{
     deck::{self, Deck},
     lyrics,
@@ -198,12 +199,12 @@ fn installed_packages() -> Result<()> {
     set("converter", false)?;
     assert!(media::files(&root).iter().all(|p| !p.ends_with(".opus")));
     set("converter", true)?;
-    assert!(plugins::by_kind("frontend").is_none());
+    assert!(serde_json::from_str::<Kind>(r#""frontend""#).is_err());
     for id in ["lyrics", "javascript", "cloudmusic"] {
         set(id, false)?;
     }
     assert!(!lyrics::enabled());
-    assert!(plugins::by_kind("decoder").is_some());
+    assert!(plugins::by_kind(Kind::Decoder).is_some());
     for id in ["lyrics", "javascript", "cloudmusic"] {
         set(id, true)?;
     }

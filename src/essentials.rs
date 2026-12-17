@@ -1,5 +1,5 @@
 use super::*;
-use plugins::Store;
+use plugins::{Kind, Store};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::{fs, io::Write, path::Path};
@@ -24,6 +24,15 @@ pub fn prepare() -> bool {
     std::env::var_os("SIDEB_CATALOG").is_none() && pending(&home())
 }
 
+// A remote entry can only bootstrap the matching, signed local protocol.
+fn basic_kind(id: &str) -> Option<Kind> {
+    match id {
+        "lyrics" => Some(Kind::Lyrics),
+        "translation" => Some(Kind::Translation),
+        "javascript" => Some(Kind::Javascript),
+        _ => None,
+    }
+}
 fn pins(data: &[u8]) -> media::Result<BTreeMap<String, market::Pin>> {
     let value: serde_json::Value = serde_json::from_slice(data)?;
     if value["schema"] != 1 {
@@ -34,7 +43,7 @@ fn pins(data: &[u8]) -> media::Result<BTreeMap<String, market::Pin>> {
         .as_object()
         .ok_or("缺少 Windows 清单")?;
     for (id, entry) in target {
-        if !matches!(id.as_str(), "lyrics" | "translation" | "javascript") {
+        if basic_kind(id).is_none() {
             continue;
         }
         let mut item = entry.clone();
@@ -52,14 +61,14 @@ fn pins(data: &[u8]) -> media::Result<BTreeMap<String, market::Pin>> {
 }
 
 fn download(store: &Store, id: &str, pin: &market::Pin) -> media::Result<()> {
-    let raw = github::fetch(&pin.url()?, 32 * 1024 * 1024, "35")?;
+    let raw = github::fetch(&pin.url()?, 32 * 1024 * 1024, 35)?;
     if format!("{:x}", Sha256::digest(&raw)) != pin.sha256 {
         return Err("基础插件摘要不匹配".into());
     }
     let mut file = tempfile::NamedTempFile::new()?;
     file.write_all(&raw)?;
     let m = store.inspect(file.path())?;
-    if m.id != id || m.kind != id || m.signature.is_none() {
+    if m.id != id || Some(m.kind) != basic_kind(id) || m.signature.is_none() {
         return Err("基础插件校验失败".into());
     }
     // Install privately, then publish the complete directory in a single rename.
@@ -81,7 +90,7 @@ fn run(store: &Store) -> bool {
         return false;
     };
     let queue = dir.join("essentials-pending");
-    let Ok(live) = github::fetch(URL, 65536, "12").and_then(|data| pins(&data)) else {
+    let Ok(live) = github::fetch(URL, 65536, 30).and_then(|data| pins(&data)) else {
         return false;
     };
     apply(store, &queue, live)

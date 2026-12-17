@@ -1,5 +1,6 @@
 //! Basic file discovery and playback. Optional decoders announce their suffixes
 //! in packages. The built-in reader never launches an implicit fallback tool.
+use crate::plugins::Kind;
 use crate::plugins::{self, Plugin};
 use lofty::{config::ParseOptions, file::AudioFile, prelude::*, probe::Probe};
 use rodio::Source;
@@ -23,7 +24,7 @@ pub fn supported(p: &Path) -> bool {
     STANDARD.iter().any(|x| x.eq_ignore_ascii_case(ext))
         || plugins::current().iter().any(|p| {
             p.active()
-                && p.info.kind == "decoder"
+                && p.info.kind == Kind::Decoder
                 && p.info
                     .extensions
                     .iter()
@@ -34,7 +35,7 @@ fn adapters(path: &str) -> Vec<Plugin> {
     let ext = extension(Path::new(path));
     plugins::current()
         .iter()
-        .filter(|p| p.active() && p.info.kind == "decoder" && p.info.extensions.contains(&ext))
+        .filter(|p| p.active() && p.info.kind == Kind::Decoder && p.info.extensions.contains(&ext))
         .cloned()
         .collect()
 }
@@ -134,7 +135,7 @@ pub fn enrich(tracks: &mut [Track], changed: &[usize], cancel: impl Fn() -> bool
     let mut done = std::collections::HashSet::new();
     for p in plugins::current()
         .iter()
-        .filter(|p| p.active() && p.info.kind == "decoder")
+        .filter(|p| p.active() && p.info.kind == Kind::Decoder)
     {
         let ids = changed
             .iter()
@@ -247,7 +248,7 @@ pub fn catalog(root: &str, mut inspect: impl FnMut(&Path)) -> Vec<String> {
     let plugins = plugins::current();
     let extensions = plugins
         .iter()
-        .filter(|p| p.active() && p.info.kind == "decoder")
+        .filter(|p| p.active() && p.info.kind == Kind::Decoder)
         .flat_map(|p| p.info.extensions.iter())
         .collect::<std::collections::HashSet<_>>();
     let base = Path::new(root);

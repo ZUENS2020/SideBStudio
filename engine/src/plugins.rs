@@ -14,6 +14,7 @@ use std::{
 };
 #[path = "capabilities.rs"]
 pub mod capabilities;
+pub use capabilities::{Available, Kind};
 const MANIFEST_MAX: u64 = 128 * 1024;
 const PACKAGE_MAX: u64 = 160 * 1024 * 1024;
 
@@ -67,7 +68,7 @@ pub struct Manifest {
     pub name: String,
     pub version: String,
     pub description: String,
-    pub kind: String,
+    pub kind: Kind,
     #[serde(default)]
     pub platforms: Vec<String>,
     #[serde(default)]
@@ -87,7 +88,7 @@ pub struct Manifest {
     #[serde(default)]
     pub skip_with_marker: BTreeMap<String, String>,
     #[serde(default)]
-    pub requires: Vec<String>,
+    pub requires: Vec<Kind>,
     #[serde(default)]
     pub hooks: Vec<String>,
     #[serde(default)]
@@ -197,8 +198,8 @@ fn verify_signature(raw: &[u8], sig: &str, key: &[u8]) -> Result<()> {
 impl Manifest {
     pub fn script(&self) -> bool {
         matches!(
-            self.kind.as_str(),
-            "js-command" | "js-lyrics" | "js-ui" | "js-provider"
+            self.kind,
+            Kind::JsCommand | Kind::JsLyrics | Kind::JsUi | Kind::JsProvider
         )
     }
     fn parse(raw: &[u8], pins: &BTreeSet<String>) -> Result<Self> {
@@ -221,20 +222,8 @@ impl Manifest {
         if m.api != 2 {
             return Err("需要 API 2 插件，请从市场重新安装".into());
         }
-        if !matches!(
-            m.kind.as_str(),
-            "decoder"
-                | "lyrics"
-                | "translation"
-                | "effects"
-                | "javascript"
-                | "js-provider"
-                | "js-command"
-                | "js-ui"
-                | "js-lyrics"
-                | "sidecar"
-        ) || !capabilities::validate(&m)
-            || (m.probe_batch && m.kind != "decoder")
+        if !capabilities::validate(&m)
+            || (m.probe_batch && m.kind != Kind::Decoder)
             || !valid_id(&m.id)
             || m.name.trim().is_empty()
             || m.name.len() > 128
@@ -252,12 +241,15 @@ impl Manifest {
             || m.skip_with_marker
                 .iter()
                 .any(|(key, val)| !safe_part(key) || !safe_part(val))
-            || m.requires.iter().any(|r| !valid_id(r))
+            || m.requires
+                .iter()
+                .enumerate()
+                .any(|(i, r)| m.requires[..i].contains(r))
         {
             return Err("插件标识、版本或能力描述无效".into());
         }
         if let Some(a) = &m.appearance
-            && (m.kind != "js-ui"
+            && (m.kind != Kind::JsUi
                 || a.sidebar_width.is_some_and(|v| !(197..=260).contains(&v))
                 || a.tile_width.is_some_and(|v| !(165..=285).contains(&v))
                 || a.radius.is_some_and(|v| v > 36)
@@ -271,7 +263,7 @@ impl Manifest {
         {
             return Err("界面主题参数超出范围".into());
         }
-        if m.kind == "js-ui" {
+        if m.kind == Kind::JsUi {
             let mut ids = BTreeSet::new();
             if m.placements.is_empty()
                 || m.placements.len() > 8
@@ -302,11 +294,11 @@ impl Manifest {
         } else if !m.hooks.is_empty() || !m.placements.is_empty() {
             return Err("只有界面扩展可以声明入口和事件".into());
         }
-        if m.kind == "js-provider" && m.domains.is_empty() {
+        if m.kind == Kind::JsProvider && m.domains.is_empty() {
             return Err("在线歌词来源必须声明域名".into());
         }
         if !m.domains.is_empty()
-            && (!matches!(m.kind.as_str(), "js-command" | "js-provider")
+            && (!matches!(m.kind, Kind::JsCommand | Kind::JsProvider)
                 || m.domains.len() > 8
                 || m.domains.iter().any(|name| !domain_name(name))
                 || m.domains.iter().collect::<BTreeSet<_>>().len() != m.domains.len())
@@ -321,23 +313,23 @@ impl Manifest {
                 || !m.extensions.is_empty()
                 || !m.skip_with_marker.is_empty()
                 || m.priority != 0
-                || m.requires != ["javascript"]
+                || m.requires != [Kind::Javascript]
                 || !m.platforms.is_empty()
                 || m.fallback
             {
                 return Err("脚本包仅可包含 main.js 并依赖 JavaScript 引擎".into());
             }
-            if (m.kind == "js-lyrics"
+            if (m.kind == Kind::JsLyrics
                 && (m.suffixes.is_empty()
                     || m.suffixes.len() > 4
                     || m.suffixes
                         .iter()
                         .any(|s| !s.ends_with(".lyrics.json") && !s.ends_with(".lyrics.txt"))))
-                || (m.kind != "js-lyrics" && !m.suffixes.is_empty())
+                || (m.kind != Kind::JsLyrics && !m.suffixes.is_empty())
             {
                 return Err("歌词脚本只可读取同名的 *.lyrics.json 或 *.lyrics.txt".into());
             }
-        } else if m.kind == "sidecar" {
+        } else if m.kind == Kind::Sidecar {
             // Untrusted third-party packages can register filename patterns.
             // They cannot ship code, commands, templates, URLs or absolute paths.
             if !m.files.is_empty()
@@ -383,7 +375,7 @@ impl Plugin {
         self.enabled && self.problem.is_empty()
     }
     pub fn executable(&self) -> Result<PathBuf> {
-        if !self.active() || self.info.kind == "sidecar" || self.info.script() {
+        if !self.active() || self.info.kind == Kind::Sidecar || self.info.script() {
             return Err("插件未启用".into());
         }
         if self.info.files.len() > 1 {
@@ -614,29 +606,12 @@ impl Store {
     }
     fn resolve(&self, check: bool) -> Vec<Plugin> {
         let mut out = self.inventory(check);
-        for _ in 0..out.len() {
-            let kinds: BTreeSet<_> = out
-                .iter()
-                .filter(|p| p.active())
-                .map(|p| {
-                    if matches!(p.info.kind.as_str(), "js-lyrics" | "js-provider") {
-                        "lyrics".to_owned()
-                    } else {
-                        p.info.kind.clone()
-                    }
-                })
-                .collect();
-            let mut changed = false;
-            for p in &mut out {
-                if p.active()
-                    && let Some(missing) = p.info.requires.iter().find(|k| !kinds.contains(*k))
-                {
-                    p.problem = format!("需要先启用 {} 类型的插件", missing);
-                    changed = true;
-                }
-            }
-            if !changed {
-                break;
+        let available = Available::resolve(&out);
+        for p in &mut out {
+            if p.active()
+                && let Some(missing) = available.missing(&p.info)
+            {
+                p.problem = format!("需要先启用{}", missing.label());
             }
         }
         out
@@ -783,7 +758,7 @@ impl Store {
             .into_iter()
             .find(|p| p.info.id == id)
             .ok_or("插件未安装")?;
-        if !matches!(plugin.info.kind.as_str(), "js-command" | "js-provider")
+        if !matches!(plugin.info.kind, Kind::JsCommand | Kind::JsProvider)
             || !plugin.info.domains.iter().any(|s| s == domain)
         {
             return Err("插件未声明这个域名".into());
@@ -832,13 +807,14 @@ pub fn refresh() -> Shared {
     list
 }
 /// Probe capabilities without cloning a plugin manifest or its paths.
-pub fn has_any(kinds: &[&str]) -> bool {
+pub fn has(kind: Kind) -> bool {
     current()
         .iter()
-        .any(|p| p.active() && kinds.contains(&p.info.kind.as_str()))
+        .any(|p| p.active() && p.info.kind.provides(kind))
 }
 
-pub fn by_kind(kind: &str) -> Option<Plugin> {
+/// Worker dispatch must match the exact protocol, unlike dependency resolution.
+pub fn by_kind(kind: Kind) -> Option<Plugin> {
     current()
         .iter()
         .find(|p| p.active() && p.info.kind == kind)

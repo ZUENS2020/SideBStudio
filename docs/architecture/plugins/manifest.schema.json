@@ -1,18 +1,15 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "Side B API 2 • JavaScript 歌词服务试点",
+  "title": "Side B API 2 · 插件声明",
   "type": "object",
   "additionalProperties": false,
   "required": [
     "api",
     "id",
-    "name",
-    "version",
-    "description",
-    "requires",
-    "sources",
     "kind",
-    "domains"
+    "version",
+    "name",
+    "description"
   ],
   "properties": {
     "api": {
@@ -39,9 +36,24 @@
       "pattern": "^[^\\x00-\\x1F\\x7F]+$"
     },
     "requires": {
-      "const": [
-        "javascript"
-      ]
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 10,
+      "uniqueItems": true,
+      "items": {
+        "enum": [
+          "decoder",
+          "lyrics",
+          "translation",
+          "effects",
+          "javascript",
+          "sidecar",
+          "js-command",
+          "js-lyrics",
+          "js-ui",
+          "js-provider"
+        ]
+      }
     },
     "sources": {
       "type": "array",
@@ -111,19 +123,24 @@
     },
     "files": {
       "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "main.js"
-      ],
-      "properties": {
-        "main.js": {
-          "type": "string",
-          "pattern": "^[a-f0-9]{64}$"
-        }
+      "additionalProperties": {
+        "type": "string",
+        "pattern": "^[a-f0-9]{64}$"
       }
     },
     "kind": {
-      "const": "js-provider"
+      "enum": [
+        "decoder",
+        "lyrics",
+        "translation",
+        "effects",
+        "javascript",
+        "sidecar",
+        "js-command",
+        "js-lyrics",
+        "js-ui",
+        "js-provider"
+      ]
     },
     "domains": {
       "type": "array",
@@ -135,6 +152,443 @@
         "maxLength": 253,
         "pattern": "^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}$"
       }
+    },
+    "platforms": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 8,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64
+      }
+    },
+    "source_commit": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{40}$"
+    },
+    "signature": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{128}$"
+    },
+    "priority": {
+      "type": "integer",
+      "minimum": -32768,
+      "maximum": 32767
+    },
+    "extensions": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 96,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 40
+      }
+    },
+    "suffixes": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 32,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 40
+      }
+    },
+    "fallback": {
+      "type": "boolean"
+    },
+    "probe_batch": {
+      "type": "boolean"
+    },
+    "skip_with_marker": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 110
+      }
+    },
+    "hooks": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 9,
+      "uniqueItems": true,
+      "items": {
+        "enum": [
+          "app.ready",
+          "library.changed",
+          "lyrics.loaded",
+          "page.changed",
+          "playback.pause",
+          "playback.play",
+          "playback.seek",
+          "queue.changed",
+          "track.changed"
+        ]
+      }
+    },
+    "placements": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 8,
+      "uniqueItems": true,
+      "items": {
+        "type": "object",
+        "required": [
+          "target",
+          "id",
+          "title"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "target": {
+            "enum": [
+              "album",
+              "cache",
+              "home",
+              "player",
+              "playlist",
+              "selection",
+              "settings",
+              "sidebar",
+              "track"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{0,47}$"
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 32
+          }
+        }
+      }
+    },
+    "appearance": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "accent": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 16777215
+        },
+        "sidebar": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 16777215
+        },
+        "canvas": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 16777215
+        },
+        "sidebar_width": {
+          "type": "integer",
+          "minimum": 197,
+          "maximum": 260
+        },
+        "tile_width": {
+          "type": "integer",
+          "minimum": 165,
+          "maximum": 285
+        },
+        "radius": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 36
+        },
+        "heading": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24
+        }
+      }
     }
-  }
+  },
+  "oneOf": [
+    {
+      "properties": {
+        "kind": {
+          "const": "decoder"
+        },
+        "api": true,
+        "description": true,
+        "extensions": true,
+        "fallback": true,
+        "files": true,
+        "id": true,
+        "name": true,
+        "platforms": true,
+        "priority": true,
+        "probe_batch": true,
+        "requires": true,
+        "signature": true,
+        "skip_with_marker": true,
+        "source_commit": true,
+        "version": true
+      },
+      "required": [
+        "extensions"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "properties": {
+        "kind": {
+          "const": "lyrics"
+        },
+        "api": true,
+        "description": true,
+        "files": true,
+        "id": true,
+        "name": true,
+        "platforms": true,
+        "priority": true,
+        "requires": true,
+        "signature": true,
+        "source_commit": true,
+        "suffixes": true,
+        "version": true
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    {
+      "properties": {
+        "kind": {
+          "const": "translation"
+        },
+        "api": true,
+        "description": true,
+        "files": true,
+        "id": true,
+        "name": true,
+        "platforms": true,
+        "priority": true,
+        "requires": true,
+        "signature": true,
+        "source_commit": true,
+        "suffixes": true,
+        "version": true
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    {
+      "properties": {
+        "kind": {
+          "const": "effects"
+        },
+        "api": true,
+        "description": true,
+        "files": true,
+        "id": true,
+        "name": true,
+        "platforms": true,
+        "priority": true,
+        "requires": true,
+        "signature": true,
+        "source_commit": true,
+        "version": true
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    {
+      "properties": {
+        "kind": {
+          "const": "javascript"
+        },
+        "api": true,
+        "description": true,
+        "files": true,
+        "id": true,
+        "name": true,
+        "platforms": true,
+        "priority": true,
+        "requires": true,
+        "signature": true,
+        "source_commit": true,
+        "version": true
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    {
+      "properties": {
+        "kind": {
+          "const": "sidecar"
+        },
+        "files": {
+          "const": {}
+        },
+        "api": true,
+        "description": true,
+        "id": true,
+        "name": true,
+        "requires": true,
+        "suffixes": true,
+        "version": true
+      },
+      "required": [
+        "suffixes"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "properties": {
+        "kind": {
+          "const": "js-command"
+        },
+        "requires": {
+          "const": [
+            "javascript"
+          ]
+        },
+        "files": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "main.js"
+          ],
+          "properties": {
+            "main.js": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            }
+          }
+        },
+        "api": true,
+        "description": true,
+        "domains": true,
+        "id": true,
+        "name": true,
+        "version": true
+      },
+      "required": [
+        "requires"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "properties": {
+        "kind": {
+          "const": "js-lyrics"
+        },
+        "requires": {
+          "const": [
+            "javascript"
+          ]
+        },
+        "files": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "main.js"
+          ],
+          "properties": {
+            "main.js": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            }
+          }
+        },
+        "api": true,
+        "description": true,
+        "id": true,
+        "name": true,
+        "suffixes": true,
+        "version": true
+      },
+      "required": [
+        "suffixes",
+        "requires"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "properties": {
+        "kind": {
+          "const": "js-ui"
+        },
+        "requires": {
+          "const": [
+            "javascript"
+          ]
+        },
+        "files": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "main.js"
+          ],
+          "properties": {
+            "main.js": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            }
+          }
+        },
+        "api": true,
+        "appearance": true,
+        "description": true,
+        "hooks": true,
+        "id": true,
+        "name": true,
+        "placements": true,
+        "version": true
+      },
+      "required": [
+        "placements",
+        "requires"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "properties": {
+        "kind": {
+          "const": "js-provider"
+        },
+        "requires": {
+          "const": [
+            "javascript"
+          ]
+        },
+        "files": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "main.js"
+          ],
+          "properties": {
+            "main.js": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            }
+          }
+        },
+        "api": true,
+        "description": true,
+        "domains": true,
+        "id": true,
+        "name": true,
+        "sources": true,
+        "version": true
+      },
+      "required": [
+        "sources",
+        "domains",
+        "requires"
+      ],
+      "additionalProperties": false
+    }
+  ]
 }

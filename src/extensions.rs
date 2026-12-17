@@ -1,7 +1,7 @@
 //! The library, player and settings are built into Side B. Discovery reads
 //! manifests only, and installs from files always start disabled.
 use super::*;
-use plugins::{Manifest, Plugin, Store};
+use plugins::{Available, Kind, Manifest, Plugin, Store};
 use std::{collections::BTreeMap, path::PathBuf};
 
 type Offers = BTreeMap<String, (Manifest, PathBuf)>;
@@ -18,19 +18,6 @@ fn folder(store: &Store) -> PathBuf {
         return parent.join("Plugins");
     }
     local
-}
-const BASIC: [&str; 3] = ["lyrics", "translation", "javascript"];
-fn offers(store: &Store) -> Offers {
-    // Old installers left optional packages next to the executable. They are
-    // not an update source, even if they have a different manifest.
-    BASIC
-        .iter()
-        .filter_map(|id| {
-            let path = folder(store).join(format!("{id}.sbp"));
-            let m = store.inspect(&path).ok()?;
-            (m.id == *id && m.kind == *id).then(|| (m.id.clone(), (m, path)))
-        })
-        .collect()
 }
 #[cfg(feature = "view-tests")]
 fn fixtures(store: &Store) -> Offers {
@@ -73,16 +60,16 @@ fn upgrade(current: &Manifest, candidate: &Manifest) -> bool {
         _ => false,
     }
 }
-fn group(kind: &str) -> (&'static str, &'static str) {
+fn group(kind: Kind) -> (u8, &'static str, &'static str) {
     match kind {
-        "decoder" => ("音频", "vol"),
-        "lyrics" | "sidecar" | "js-lyrics" => ("歌词", "lyrics"),
-        "js-provider" => ("在线歌词", "lyrics"),
-        "translation" => ("翻译", "translate"),
-        "effects" => ("音效", "vol"),
-        "js-ui" => ("界面", "grid"),
-        "javascript" | "scripts" | "js-command" => ("脚本", "plugin"),
-        _ => ("插件", "plugin"),
+        Kind::Lyrics | Kind::Sidecar | Kind::JsLyrics => (0, "歌词", "lyrics"),
+        Kind::Translation => (1, "翻译", "translate"),
+        Kind::JsProvider => (2, "在线歌词", "lyrics"),
+        Kind::Decoder => (3, "音频", "vol"),
+        Kind::Javascript | Kind::JsCommand => (4, "脚本", "plugin"),
+        Kind::Effects => (5, "音效", "eq"),
+        Kind::JsUi => (6, "界面", "grid"),
+        Kind::Invalid => (7, "插件", "plugin"),
     }
 }
 fn rows(known: &[Plugin], offers: &Offers, online: bool) -> Vec<Addon> {
@@ -92,30 +79,19 @@ fn rows(known: &[Plugin], offers: &Offers, online: bool) -> Vec<Addon> {
         .collect::<Vec<_>>();
     ids.sort();
     ids.dedup();
-    let order = [
-        "lyrics",
-        "translation",
-        "cloudmusic",
-        "lrclib",
-        "ncm",
-        "converter",
-        "javascript",
-        "scripts",
-        "effects",
-    ];
-    ids.sort_by_key(|id| order.iter().position(|k| k == id).unwrap_or(99));
-    ids.into_iter()
+    let mut entries = ids
+        .into_iter()
         .map(|id| {
             let local = known.iter().find(|p| &p.info.id == id);
             let offer = offers.get(id).map(|(m, _)| m);
-            let broken =
-                local.is_some_and(|p| p.info.kind.is_empty() || p.problem.contains("校验失败"));
+            let broken = local
+                .is_some_and(|p| p.info.kind == Kind::Invalid || p.problem.contains("校验失败"));
             let m = offer
                 .filter(|_| online)
                 .or_else(|| local.map(|p| &p.info).filter(|_| !broken).or(offer))
                 .or_else(|| local.map(|p| &p.info))
                 .unwrap();
-            let (kind, icon) = group(&m.kind);
+            let (rank, kind, icon) = group(m.kind);
             let enabled = local.is_some_and(|p| p.enabled);
             let active = local.is_some_and(Plugin::active);
             let problem = local.map(|p| p.problem.as_str()).unwrap_or("");
@@ -123,9 +99,7 @@ fn rows(known: &[Plugin], offers: &Offers, online: bool) -> Vec<Addon> {
             let info = if broken && offer.is_some() {
                 "已安装的版本与播放器不匹配，可重新安装。".to_owned()
             } else if !problem.is_empty() {
-                problem
-                    .replace("javascript", "JavaScript 引擎")
-                    .replace("lyrics", "本地歌词")
+                problem.to_owned()
             } else {
                 m.description.clone()
             };
@@ -138,42 +112,48 @@ fn rows(known: &[Plugin], offers: &Offers, online: bool) -> Vec<Addon> {
             } else {
                 "已停用"
             };
-            Addon {
-                id: id.as_str().into(),
-                category: kind.into(),
-                source: Default::default(),
-                permissions: m.domains.join("、").into(),
-                needs: m
-                    .requires
-                    .iter()
-                    .map(|s| dependency(s).trim())
-                    .collect::<Vec<_>>()
-                    .join("、")
-                    .into(),
-                description: m.description.as_str().into(),
-                signed: m.signature.is_some(),
-                name: m.name.as_str().into(),
-                summary: if online {
-                    m.description
-                        .split(['。', '；', '，'])
-                        .next()
-                        .unwrap_or("")
-                        .trim()
-                        .into()
-                } else {
-                    info.into()
+            (
+                rank,
+                Addon {
+                    id: id.as_str().into(),
+                    category: kind.into(),
+                    source: Default::default(),
+                    permissions: m.domains.join("、").into(),
+                    needs: m
+                        .requires
+                        .iter()
+                        .map(|s| s.label())
+                        .collect::<Vec<_>>()
+                        .join("、")
+                        .into(),
+                    description: m.description.as_str().into(),
+                    signed: m.signature.is_some(),
+                    name: m.name.as_str().into(),
+                    summary: if online {
+                        m.description
+                            .split(['。', '；', '，'])
+                            .next()
+                            .unwrap_or("")
+                            .trim()
+                            .into()
+                    } else {
+                        info.into()
+                    },
+                    icon: icon.into(),
+                    detail: format!("{kind} · {} · {badge}", m.version).into(),
+                    active,
+                    installed: local.is_some(),
+                    enabled,
+                    repair: (broken || update) && offer.is_some(),
+                    network: local.is_some_and(|p| !p.info.domains.is_empty()),
+                    bad: !problem.is_empty(),
                 },
-                icon: icon.into(),
-                detail: format!("{kind} · {} · {badge}", m.version).into(),
-                active,
-                installed: local.is_some(),
-                enabled,
-                repair: (broken || update) && offer.is_some(),
-                network: local.is_some_and(|p| !p.info.domains.is_empty()),
-                bad: !problem.is_empty(),
-            }
+            )
         })
-        .collect()
+        .collect::<Vec<_>>();
+    // Preserve the stable ID order within each category, including third-party providers.
+    entries.sort_by_key(|(rank, _)| *rank);
+    entries.into_iter().map(|(_, row)| row).collect()
 }
 fn change(
     store: &Store,
@@ -212,20 +192,14 @@ fn change(
             } else {
                 None
             };
-            let catalog = if selected.is_some() {
-                Offers::new()
-            } else {
-                offers(store)
-            };
             #[cfg(feature = "view-tests")]
-            let catalog = if op == "get"
-                && !catalog.contains_key(id)
-                && std::env::var_os("SIDEB_FIXTURES").is_some()
-            {
+            let catalog = if op == "get" && std::env::var_os("SIDEB_FIXTURES").is_some() {
                 fixtures(store)
             } else {
-                catalog
+                Offers::new()
             };
+            #[cfg(not(feature = "view-tests"))]
+            let catalog = Offers::new();
             let meta = if op == "download" {
                 &selected.as_ref().ok_or("请刷新插件市场")?.0
             } else {
@@ -233,8 +207,8 @@ fn change(
             };
             let current = store.list();
             let local = current.iter().find(|p| p.info.id == id);
-            let repairing =
-                local.is_some_and(|p| p.info.kind.is_empty() || p.problem.contains("校验失败"));
+            let repairing = local
+                .is_some_and(|p| p.info.kind == Kind::Invalid || p.problem.contains("校验失败"));
             if let Some(p) = local
                 && !repairing
                 && (op == "get" || !upgrade(&p.info, meta))
@@ -243,8 +217,8 @@ fn change(
             }
             // Only allow explicit activation of the item shown. Dependencies
             // are separate user choices. No network permission is implied.
-            if let Some(dep) = meta.requires.iter().find(|dep| !has_kind(&current, dep)) {
-                return Err(format!("请先启用{}", dependency(dep)).into());
+            if let Some(dep) = Available::resolve(&current).missing(meta) {
+                return Err(format!("请先启用{}", dep.label()).into());
             }
             let installed = if let Some((m, pin)) = selected {
                 market::install(store, &m, &pin)?
@@ -277,20 +251,14 @@ fn change(
     }
     Ok(String::new())
 }
-fn dependency(kind: &str) -> &str {
-    match kind {
-        "javascript" => " JavaScript 引擎",
-        "lyrics" => "本地歌词或其他歌词来源",
-        other => other,
-    }
-}
-fn has_kind(all: &[Plugin], kind: &str) -> bool {
-    all.iter().any(|p| {
-        p.active()
-            && (p.info.kind == kind
-                || (kind == "lyrics"
-                    && matches!(p.info.kind.as_str(), "js-lyrics" | "js-provider")))
-    })
+fn source_names(manifest: &Manifest, host: &str) -> String {
+    manifest
+        .sources
+        .iter()
+        .filter(|source| source.domains.iter().any(|domain| domain == host))
+        .map(|source| source.name.as_str())
+        .collect::<Vec<_>>()
+        .join("、")
 }
 fn access(u: &Studio, id: &str, all: &[Plugin]) {
     if let Some(p) = all
@@ -304,12 +272,13 @@ fn access(u: &Studio, id: &str, all: &[Plugin]) {
             .iter()
             .map(|host| Access {
                 host: host.as_str().into(),
+                sources: source_names(&p.info, host).into(),
                 allowed: granted.contains(host),
             })
             .collect::<Vec<_>>();
         u.set_domains(ModelRc::new(VecModel::from(items)));
         u.set_permission_title(format!("{} · 联网权限", p.info.name).into());
-        u.set_permission_text(if p.info.kind=="js-provider"{
+        u.set_permission_text(if p.info.kind==Kind::JsProvider{
             "允许后，缺少本地时间轴时会自动向所选域名发送曲名、歌手、专辑和时长。不会发送音频文件或本地路径。"
         }else{"允许后，手动运行脚本时可向所选域名发送歌曲信息。每次运行最多一次 HTTPS 请求。"}.into());
         u.set_inspector(id.into())
@@ -317,37 +286,21 @@ fn access(u: &Studio, id: &str, all: &[Plugin]) {
         u.set_inspector("".into())
     }
 }
-fn signature(all: &[Plugin], audio: bool) -> Vec<(String, String)> {
-    all.iter()
-        .filter(|p| {
-            p.active()
-                && if audio {
-                    p.info.kind == "decoder"
-                } else {
-                    matches!(
-                        p.info.kind.as_str(),
-                        "lyrics"
-                            | "translation"
-                            | "sidecar"
-                            | "js-lyrics"
-                            | "js-provider"
-                            | "javascript"
-                    )
-                }
-        })
-        .map(|p| {
-            (
-                p.info.id.clone(),
-                format!("{}:{:?}", p.info.version, p.info.files),
-            )
-        })
-        .collect()
+// A manifest-only change (new extensions, priority or sources) must also
+// invalidate consumers. Compare the snapshots directly, without copying files.
+fn changed(before: &[Plugin], after: &[Plugin], affects: fn(Kind) -> bool) -> bool {
+    fn active(all: &[Plugin], affects: fn(Kind) -> bool) -> impl Iterator<Item = &Manifest> {
+        all.iter()
+            .filter(move |p| p.active() && affects(p.info.kind))
+            .map(|p| &p.info)
+    }
+    active(before, affects).ne(active(after, affects))
 }
 pub fn refresh_features(u: &Studio) {
     crate::hooks::configure(u);
     u.set_can_read(side_b::lyrics::enabled());
-    u.set_can_script(plugins::has_any(&["js-command"]));
-    u.set_can_effect(plugins::has_any(&["effects"]));
+    u.set_can_script(plugins::has(Kind::JsCommand));
+    u.set_can_effect(plugins::has(Kind::Effects));
 }
 pub fn manage(u: &Studio, op: String, id: String, host: String, paths: Option<Vec<PathBuf>>) {
     if u.get_installing() {
@@ -403,15 +356,15 @@ pub fn manage(u: &Studio, op: String, id: String, host: String, paths: Option<Ve
                 })
                 .collect()
         } else {
-            offers(&store)
+            Offers::new()
         };
         let visible = all
             .iter()
             .filter(|p| !online || catalog.contains_key(&p.info.id))
             .cloned()
             .collect::<Vec<_>>();
-        let audio = signature(&before, true) != signature(&all, true);
-        let lyrics = signature(&before, false) != signature(&all, false)
+        let audio = changed(&before, &all, |k| k == Kind::Decoder);
+        let lyrics = changed(&before, &all, Kind::affects_lyrics)
             || matches!(op.as_str(), "grant" | "revoke" | "install");
         let _ = weak.upgrade_in_event_loop(move |u| {
             u.set_installing(false);
@@ -500,9 +453,16 @@ pub fn bind(u: &Studio) {
                 };
                 matches
                     && (q.is_empty()
-                        || [&p.id, &p.name, &p.category, &p.description, &p.source]
-                            .iter()
-                            .any(|s| s.to_lowercase().contains(&q)))
+                        || [
+                            &p.id,
+                            &p.name,
+                            &p.category,
+                            &p.description,
+                            &p.source,
+                            &p.permissions,
+                        ]
+                        .iter()
+                        .any(|s| s.to_lowercase().contains(&q)))
             })
             .collect::<Vec<_>>();
         ModelRc::new(VecModel::from(result))
@@ -561,10 +521,41 @@ fn watch_plugins(weak: slint::Weak<Studio>) {
 mod tests {
     use super::*;
     #[test]
+    fn replacing_metadata_refreshes_only_its_consumers() {
+        let mut p = Plugin {
+            info: Manifest {
+                kind: Kind::Decoder,
+                id: "third-party".into(),
+                ..Default::default()
+            },
+            dir: PathBuf::new(),
+            enabled: true,
+            problem: String::new(),
+        };
+        let before = [p.clone()];
+        p.info.extensions.push("demo".into());
+        let after = [p];
+        assert!(changed(&before, &after, |k| k == Kind::Decoder));
+        assert!(!changed(&before, &after, Kind::affects_lyrics));
+    }
+    #[test]
+    fn permission_labels_follow_manifest_domains() {
+        let m: Manifest = serde_json::from_value(serde_json::json!({
+            "api":2, "id":"demo", "name":"Demo", "kind":"js-provider", "version":"2.0.0", "description":"Demo",
+            "sources":[
+                {"id":"a","name":"甲","domains":["a.example","common.example"],"capabilities":["lyrics.fetch"],"outputs":["line"]},
+                {"id":"b","name":"乙","domains":["b.example","common.example"],"capabilities":["lyrics.fetch"],"outputs":["line"]}
+            ]
+        })).unwrap();
+        assert_eq!(source_names(&m, "a.example"), "甲");
+        assert_eq!(source_names(&m, "common.example"), "甲、乙");
+        assert_eq!(source_names(&m, "unknown.example"), "");
+    }
+    #[test]
     fn offline_packages_do_not_offer_rollback() {
         let mut latest = Manifest {
             id: "demo".into(),
-            kind: "js-command".into(),
+            kind: Kind::JsCommand,
             version: "1.2.0".into(),
             ..Default::default()
         };
@@ -591,8 +582,7 @@ mod tests {
         let root = std::path::PathBuf::from(std::env::var_os("SIDEB_UPGRADE_FIXTURE").unwrap());
         assert!(root.join("isolated-test").is_file());
         let s = Store::at(root.join("Plugins"), root.join("App/sideb.catalog.json"));
-        let offline = offers(&s);
-        assert_eq!(offline.len(), 3);
+        let offline = Offers::new();
         market::refresh(&s).unwrap();
         let listings = market::cached();
         for name in [
@@ -612,6 +602,7 @@ mod tests {
             "converter",
             "effects",
             "lrclib",
+            "aggregate-lyrics",
             "ncm",
         ] {
             let (m, _) = &listings[key];

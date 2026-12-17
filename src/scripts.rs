@@ -1,4 +1,5 @@
 //! Manual, offline scripts. Inputs are metadata only. No paths or commands from stdout.
+use crate::plugins::Kind;
 use crate::{deck::Deck, media::Result};
 use serde::Deserialize;
 use std::sync::atomic::Ordering;
@@ -42,7 +43,7 @@ pub fn available() -> Vec<String> {
     names.extend(
         crate::plugins::current()
             .iter()
-            .filter(|p| p.active() && p.info.kind == "js-command")
+            .filter(|p| p.active() && p.info.kind == Kind::JsCommand)
             .map(title),
     );
     names
@@ -56,9 +57,9 @@ pub fn run(name: &str, context: &str) -> std::result::Result<Reply, String> {
 fn inner(name: &str, context: &str) -> Result<Reply> {
     if let Some(addon) = crate::plugins::current()
         .iter()
-        .find(|p| p.active() && p.info.kind == "js-command" && title(p) == name)
+        .find(|p| p.active() && p.info.kind == Kind::JsCommand && title(p) == name)
     {
-        let worker = crate::plugins::by_kind("javascript").ok_or("请先启用 JavaScript 引擎")?;
+        let worker = crate::plugins::by_kind(Kind::Javascript).ok_or("请先启用 JavaScript 引擎")?;
         let input: serde_json::Value = serde_json::from_str(context)?;
         let request = serde_json::json!({"source":addon.script_text()?,"input":input,"grants":addon.grants()});
         let raw = worker.request(

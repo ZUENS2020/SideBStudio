@@ -1,6 +1,7 @@
 //! Folder collections, selection and background copies, independent of playlists.
 use super::*;
 use side_b::collections;
+use side_b::plugins::Kind;
 use std::{
     collections::{HashSet, VecDeque},
     path::{Path, PathBuf},
@@ -174,7 +175,7 @@ fn choose_songs(u: &Studio, root: String) {
         ext.extend(
             plugins
                 .iter()
-                .filter(|p| p.active() && p.info.kind == "decoder")
+                .filter(|p| p.active() && p.info.kind == Kind::Decoder)
                 .flat_map(|p| p.info.extensions.iter().map(String::as_str)),
         );
         ext.sort_unstable();

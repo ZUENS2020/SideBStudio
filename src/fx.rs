@@ -1,5 +1,6 @@
 //! Optional external stereo effects. Never load a third-party DLL in the player.
 //! Bounded pipe round trip per block. Late/failed processors permanently bypass this track.
+use crate::plugins::Kind;
 use crate::{media::Result, platform::home};
 use rodio::{Source, source::SeekError};
 use std::{
@@ -10,7 +11,7 @@ use std::{
     time::Duration,
 };
 pub fn catalog() -> Vec<String> {
-    if !crate::plugins::has_any(&["effects"]) {
+    if !crate::plugins::has(Kind::Effects) {
         return vec![];
     }
     let mut result: Vec<_> = std::fs::read_dir(home().join("effects"))
@@ -37,7 +38,7 @@ struct Worker {
     rx: mpsc::Receiver<Block>,
 }
 fn spawn(path: &Path, rate: u32) -> Result<(Child, ChildStdin)> {
-    let plugin = crate::plugins::by_kind("effects").ok_or("未启用效果器宿主")?;
+    let plugin = crate::plugins::by_kind(Kind::Effects).ok_or("未启用效果器宿主")?;
     let mut child = plugin
         .command()?
         .args(["fx", "stereo"])
