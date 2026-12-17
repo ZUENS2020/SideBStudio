@@ -1,6 +1,6 @@
 Slint: Build config: release; Backend: Skia renderer (skia backend opengl; surface: 32 bpp)
-average frames per second: 15
-average frames per second: 29
+average frames per second: 16
+average frames per second: 30
 home
 average frames per second: 35
 average frames per second: 3
@@ -10,9 +10,9 @@ average frames per second: 3
 average frames per second: 3
 average frames per second: 4
 average frames per second: 3
-average frames per second: 9
 playing
-average frames per second: 101
+average frames per second: 10
+average frames per second: 117
 average frames per second: 120
 average frames per second: 120
 average frames per second: 120
@@ -73,8 +73,7 @@ average frames per second: 120
 average frames per second: 120
 average frames per second: 120
 return
-average frames per second: 95
-average frames per second: 5
+average frames per second: 78
 average frames per second: 3
 average frames per second: 3
 average frames per second: 4
@@ -83,3 +82,4 @@ average frames per second: 3
 average frames per second: 4
 average frames per second: 3
 average frames per second: 3
+average frames per second: 4
