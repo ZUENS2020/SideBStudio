@@ -33,6 +33,8 @@ def notices():
     seen = {}
     path = OUT / "NOTICE.txt"
     with path.open("w", encoding="utf8", newline="\n") as f:
+        print("Side B | AGPL-3.0-only | https://github.com/ZUENS2020/SideBStudio/releases", file=f)
+        print((HERE / "LICENSE").read_text(encoding="utf8"), file=f)
         print(
             "Side B | Rust lock inventory, including optional and development packages",
             file=f,
@@ -345,6 +347,7 @@ def main():
         and (p.relative_to(source_sdk).parts[0] in ("sdk", "crates") or p.parent == source_sdk)
         and p.suffix in (".py", ".js", ".json", ".md", ".cjs", ".ts", ".rs", ".toml", ".lock")
     }
+    sdk["LICENSE"] = HERE / "LICENSE"
     archive(dist / "SideB-SDK.zip", sdk)
     if args.source:
         name = dist / "SideB-Source.zip"

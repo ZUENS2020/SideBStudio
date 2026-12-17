@@ -48,3 +48,7 @@ Windows 11 单机实测，预置 12 首歌。热启动取 7 次中位数，播�
 | Windows x64 | 安装版 `SideB-Setup-x64.exe` 或便携版 `SideB-Windows-x86_64.zip` |
 
 [安装、升级与备份](docs/GUIDE.md)　·　[构建与测试](docs/TESTS.md)　·　[发布流程](docs/RELEASE.md)　·　[设计记录](docs/PLAN.md)
+
+## 许可
+
+本仓库的原创代码采用 [GNU AGPL v3.0 only](https://github.com/ZUENS2020/SideBStudio/blob/main/LICENSE)。第三方组件、素材及索引指向的外部项目保留各自许可。

@@ -84,3 +84,7 @@ Rust 2024、Slint、Rodio、Symphonia 与 SQLite。仓库根目录执行 `cargo 
 打开「设置 → 关于」，点击「检查更新」。Side B 只在点击时查询 GitHub 正式版，不发送曲库或播放记录。点击「下载更新」后可以继续听歌。下载完成并核对大小与 SHA-256 后，点击「重启安装」。应用会保存进度，等待安装器更新当前目录并重新打开。原先正在播放的歌曲会继续播放，已暂停则保持暂停。
 
 便携版保留 `portable.flag` 和 `Data`，不会添加开始菜单快捷方式或注册卸载项。0.7.2 及更早版本仍需从发布页手动升级一次。
+
+## 许可
+
+本仓库的原创代码采用 [GNU AGPL v3.0 only](https://github.com/ZUENS2020/SideBStudio/blob/main/LICENSE)。第三方组件、素材及索引指向的外部项目保留各自许可。
