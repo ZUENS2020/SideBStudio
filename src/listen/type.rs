@@ -163,15 +163,24 @@ impl Typesetter {
         let mut words = Vec::new();
         let main = self.shape(&c.text, w, fs, c.right, false);
         let pad = pad as f32;
-        self.draw_layout(&main, &mut sharp, pad, pad);
+        // A glyph can descend past the nominal line box. Keep those pixels
+        // in the same sweep as the rest of the glyph, even at fractional sizes.
+        let mut edges = Vec::new();
+        let mut body_h = (m.main + pad).round() as usize;
+        self.draw_layout(&main, &mut sharp, pad, pad, |bottom| {
+            body_h = body_h.max(bottom);
+            if !c.words.is_empty() {
+                edges.push(bottom);
+            }
+        });
         if m.height > m.main {
             let sub = self.shape(&c.secondary, w, fs * 0.60, c.right, true);
-            self.draw_layout(&sub, &mut sharp, pad, pad + m.main + fs * 0.16);
+            self.draw_layout(&sub, &mut sharp, pad, pad + m.main + fs * 0.16, |_| {});
         }
         if !c.words.is_empty() {
-            for (li, line) in main.lines().enumerate() {
+            let mut y0 = 0;
+            for (line, y1) in main.lines().zip(edges) {
                 let mut x = line.metrics().offset + pad;
-                let y = pad + (li as f32) * fs * 1.21;
                 let mut spans: Vec<(usize, f32, f32, bool)> = Vec::new();
                 for run in line.runs() {
                     for cluster in run.visual_clusters() {
@@ -208,13 +217,14 @@ impl Typesetter {
                         advance: (b - a).max(1.),
                         x0: x0.round() as usize,
                         x1: (x1.round() as usize).min(width),
-                        y0: y.round() as usize,
-                        y1: ((y + fs * 1.21).round() as usize).min(sharp.height() as usize),
+                        y0,
+                        y1,
                         t: word.start,
                         end: word.end,
                         rtl,
                     });
                 }
+                y0 = y1;
             }
             // A span may wrap. Give each visual fragment its actual fraction
             // of the word clock, so the second line starts after the first.
@@ -284,14 +294,22 @@ impl Typesetter {
             far,
             words,
             margin: pad as i32,
-            body_h: (m.main + pad).round() as usize,
+            body_h,
         }
     }
-    fn draw_layout(&mut self, layout: &Layout<()>, out: &mut GrayImage, x: f32, y: f32) {
+    fn draw_layout(
+        &mut self,
+        layout: &Layout<()>,
+        out: &mut GrayImage,
+        x: f32,
+        y: f32,
+        mut end_line: impl FnMut(usize),
+    ) {
         for line in layout.lines() {
             if line.metrics().baseline + y > out.height() as f32 {
                 break;
             }
+            let mut bottom = (y + line.metrics().block_max_coord).round() as i32;
             for item in line.items() {
                 let PositionedLayoutItem::GlyphRun(gr) = item else {
                     continue;
@@ -321,6 +339,7 @@ impl Typesetter {
                     if w == 0 {
                         continue;
                     }
+                    bottom = bottom.max(top + bitmap.placement.height as i32);
                     let stride = out.width() as usize;
                     for (j, row) in bitmap.data.chunks_exact(w).enumerate() {
                         let v = top + j as i32;
@@ -337,6 +356,7 @@ impl Typesetter {
                     }
                 }
             }
+            end_line(bottom.clamp(0, out.height() as i32) as usize);
         }
     }
 }
@@ -437,6 +457,10 @@ pub struct Style {
     pub opacity: f32,
 }
 impl Ink {
+    pub fn body_height(&self) -> i32 {
+        self.body_h as i32 - self.margin
+    }
+
     pub fn draw(&self, canvas: &mut Canvas<'_>, s: Style) {
         let w = canvas.width;
         debug_assert!(w >= self.extent);
@@ -574,6 +598,46 @@ mod tests {
         let last = wrapped.lines().next_back().unwrap();
         assert!(text[last.text_range()].chars().count() >= 3);
         assert_eq!(last.text_range().end, text.len());
+    }
+    #[test]
+    fn unlit_descenders_stay_in_the_word_mask() {
+        let mut t = Typesetter::new();
+        let sheet =
+            parse("[00:00]<00:00>Way up <00:01>way up, <00:02>oh no<00:03>\n[00:00]快活啊，快活啊");
+        for (width, fs) in [(1200, 74.), (410, 48.5), (750, 88.)] {
+            for bilingual in [true, false] {
+                let m = t.measure(&sheet.cues, (width - 48) as f32, fs, bilingual);
+                let mask = t.ink(&sheet.cues[0], m[0], width, 24, fs);
+                let mut pixels = vec![0; width * 1000];
+                mask.draw(
+                    &mut Canvas {
+                        pixels: &mut pixels,
+                        width,
+                        height: 1000,
+                        origin: 0,
+                        viewport: 1000,
+                        fs,
+                    },
+                    Style {
+                        over_hover: false,
+                        top: 200.,
+                        light: 1.,
+                        blur: 0.,
+                        time: -1.,
+                        opacity: 1.,
+                    },
+                );
+                let original = &pixels[176 * width..(176 + mask.body_h) * width];
+                assert_eq!(original.iter().copied().max(), Some(107));
+                if bilingual {
+                    assert!(
+                        pixels[(176 + mask.body_h) * width..]
+                            .iter()
+                            .any(|&v| v > 150)
+                    );
+                }
+            }
+        }
     }
     #[test]
     fn singing_changes_light_without_moving_glyphs() {

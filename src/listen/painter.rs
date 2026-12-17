@@ -481,11 +481,6 @@ impl Reader {
             } else {
                 pad as i32
             };
-            let high = (top + m.height.ceil() as i32 + bottom_pad).max(0) as usize;
-            let high = high.min(height);
-            if low >= high {
-                continue;
-            }
             let glyphs = if c.dots {
                 None
             } else {
@@ -497,6 +492,13 @@ impl Reader {
                         .into()
                 }))
             };
+            // Closing the translation must never clip the original's descenders.
+            let body = glyphs.as_ref().map_or(0, |g| g.body_height());
+            let bottom = (m.height.ceil() as i32 + bottom_pad).max(body);
+            let high = (top + bottom).clamp(0, height as i32) as usize;
+            if low >= high {
+                continue;
+            }
             let cols = if hover > 0. {
                 width
             } else {

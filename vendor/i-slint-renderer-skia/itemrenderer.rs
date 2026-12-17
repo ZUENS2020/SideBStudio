@@ -611,12 +611,22 @@ impl<'a> SkiaItemRenderer<'a> {
                     ));
                 }
                 crate::liquid::ink(&item.colorize(), &mut image_paint);
-                self.canvas.draw_image_with_sampling_options(
-                    skia_image.clone(),
-                    skia_safe::Point::default(),
-                    filter_mode,
-                    Some(&image_paint),
-                );
+                if source_size.width == 1 && source_size.height == 1
+                    && let Some(shader) = crate::flow::output(
+                        &source, &skia_image, filter_mode,
+                        [dst.width() / src.width() as f32, dst.height() / src.height() as f32],
+                    )
+                {
+                    image_paint.set_shader(shader);
+                    self.canvas.draw_paint(&image_paint);
+                } else {
+                    self.canvas.draw_image_with_sampling_options(
+                        skia_image.clone(),
+                        skia_safe::Point::default(),
+                        filter_mode,
+                        Some(&image_paint),
+                    );
+                }
             }
 
             self.canvas.restore();

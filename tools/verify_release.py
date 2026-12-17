@@ -185,6 +185,8 @@ def verify(folder):
                         "SideB/vendor/i-slint-renderer-skia/contrast.sksl",
                         "SideB/vendor/i-slint-renderer-skia/flow.rs",
                         "SideB/vendor/i-slint-renderer-skia/flow.sksl",
+                        "SideB/vendor/i-slint-renderer-skia/flow-output.sksl",
+                        "SideB/vendor/i-slint-renderer-skia/flow-noise.bin",
                         "SideB/vendor/i-slint-renderer-skia/lyrics.rs",
                         "SideB/vendor/i-slint-renderer-skia/lyrics.sksl",
                         "SideB/vendor/i-slint-renderer-skia/lens.sksl",

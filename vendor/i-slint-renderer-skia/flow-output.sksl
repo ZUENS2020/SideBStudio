@@ -1,0 +1,11 @@
+uniform shader grid;
+uniform shader noise;
+uniform float2 pixelsPerCell;
+
+half4 main(float2 p) {
+    // One shared threshold keeps neutral colours neutral. Screen-locked
+    // coordinates give identical output for every frame of a paused song.
+    float threshold = noise.eval(p * pixelsPerCell).a;
+    float3 rgb = grid.eval(p).rgb;
+    return half4(clamp(rgb + (threshold - 0.5) / 255.0, 0.0, 1.0), 1.0);
+}

@@ -10,8 +10,11 @@ pub struct Album {
     art: Shader,
     colors: [[f32; 4]; 6],
 }
+enum Source {
+    Animated(Frame),
+    Sampled(skia_safe::Image),
+}
 struct Frame {
-    token: Image,
     album: Album,
     motion: [f32; 4],
     fraction: f32,
@@ -22,7 +25,9 @@ thread_local! {
     #[cfg(windows)]
     static RETURNING: Cell<bool> = const { Cell::new(false) };
     static RELEASE_LAYERS: Cell<bool> = const { Cell::new(false) };
-    static FRAME: RefCell<Option<Frame>> = const {RefCell::new(None)};
+    static OUTPUT: Option<RuntimeEffect> = RuntimeEffect::make_for_shader(include_str!("flow-output.sksl"),None).ok();
+    static NOISE: Option<Shader> = noise_shader();
+    static FRAME: RefCell<Option<(Image,Source)>> = const {RefCell::new(None)};
     static FAILED: Cell<bool> = const {Cell::new(false)};
     static EFFECT: Result<RuntimeEffect,String> = RuntimeEffect::make_for_shader(include_str!("flow.sksl"),None);
     #[cfg(feature = "flow-validation")]
@@ -95,17 +100,12 @@ impl Album {
         fraction: f32,
         cpu: impl Fn() -> Pixels + 'static,
     ) -> Image {
-        let token = Image::from_rgb8(SharedPixelBuffer::<Rgb8Pixel>::new(1, 1));
-        FRAME.with_borrow_mut(|slot| {
-            *slot = Some(Frame {
-                token: token.clone(),
-                album: self.clone(),
-                motion,
-                fraction,
-                cpu: Box::new(cpu),
-            })
-        });
-        token
+        publish(Source::Animated(Frame {
+            album: self.clone(),
+            motion,
+            fraction,
+            cpu: Box::new(cpu),
+        }))
     }
 }
 impl Frame {
@@ -122,7 +122,7 @@ impl Frame {
                 None,
             )
         })?;
-        let info = crate::image_info((128, 80), ColorType::RGBA8888, AlphaType::Opaque);
+        let info = crate::image_info((128, 80), ColorType::RGBAF16, AlphaType::Opaque);
         let mut target = canvas.new_surface(&info, None)?;
         let mut paint = skia_safe::Paint::default();
         paint
@@ -131,6 +131,7 @@ impl Frame {
         target.canvas().draw_paint(&paint);
         #[cfg(feature = "flow-validation")]
         if CHECK.get() {
+            let info = crate::image_info((128, 80), ColorType::RGBA8888, AlphaType::Opaque);
             let cpu = (self.cpu)();
             let mut bytes = vec![0u8; 128 * 80 * 4];
             if !target.read_pixels(&info, &mut bytes, 128 * 4, (0, 0)) {
@@ -149,14 +150,65 @@ impl Frame {
     }
 }
 
+fn publish(source: Source) -> Image {
+    let token = Image::from_rgb8(SharedPixelBuffer::<Rgb8Pixel>::new(1, 1));
+    FRAME.with_borrow_mut(|slot| *slot = Some((token.clone(), source)));
+    token
+}
+
+/// Crossfades and still frames already have fixed-point CPU samples.
+/// Keep their fractional bits until the same final pass used for motion.
+pub fn sampled(rgb: impl Iterator<Item = [f32; 3]>) -> Option<Image> {
+    let rgba: Vec<_> = rgb.map(|[r, g, b]| [r, g, b, 1.0]).collect();
+    let info = crate::image_info((128, 80), ColorType::RGBAF32, AlphaType::Opaque);
+    let grid = skia_safe::images::raster_from_data(
+        &info,
+        Data::new_copy(bytemuck::cast_slice(&rgba)),
+        128 * 16,
+    )?;
+    Some(publish(Source::Sampled(grid)))
+}
+
 pub(crate) fn resolve(image: &Image, canvas: &skia_safe::Canvas) -> Option<skia_safe::Image> {
     FRAME.with_borrow(|slot| {
-        let frame = slot.as_ref().filter(|f| f.token == *image)?;
-        frame.render(canvas).or_else(|| {
-            FAILED.set(true);
-            super::cached_image::image_buffer_to_skia_image(
-                &i_slint_core::graphics::SharedImageBuffer::RGBA8((frame.cpu)()),
-            )
-        })
+        let (_, source) = slot.as_ref().filter(|(token, _)| token == image)?;
+        match source {
+            Source::Sampled(grid) => Some(grid.clone()),
+            Source::Animated(frame) => frame.render(canvas).or_else(|| {
+                FAILED.set(true);
+                super::cached_image::image_buffer_to_skia_image(
+                    &i_slint_core::graphics::SharedImageBuffer::RGBA8((frame.cpu)()),
+                )
+            }),
+        }
+    })
+}
+
+fn noise_shader() -> Option<Shader> {
+    // Periodic void-and-cluster ranking, 64x64, 16 samples per threshold.
+    let bytes: &[u8; 4096] = include_bytes!("flow-noise.bin");
+    let info = ImageInfo::new((64, 64), ColorType::Alpha8, AlphaType::Premul, None);
+    let noise = skia_safe::images::raster_from_data(&info, Data::new_copy(bytes), 64)?;
+    let repeat = skia_safe::TileMode::Repeat;
+    noise.to_shader((repeat, repeat), FilterMode::Nearest, None)
+}
+
+pub(crate) fn output(
+    token: &Image,
+    grid: &skia_safe::Image,
+    sampling: skia_safe::SamplingOptions,
+    scale: [f32; 2],
+) -> Option<Shader> {
+    if !FRAME.with_borrow(|slot| slot.as_ref().is_some_and(|(image, _)| image == token)) {
+        return None;
+    }
+    let grid = grid.to_shader(None, sampling, None)?;
+    let noise = NOISE.with(Clone::clone)?;
+    OUTPUT.with(|effect| {
+        effect.as_ref()?.make_shader(
+            Data::new_copy(bytemuck::bytes_of(&scale)),
+            &[grid.into(), noise.into()],
+            None,
+        )
     })
 }

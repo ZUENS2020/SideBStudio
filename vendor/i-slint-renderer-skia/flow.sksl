@@ -34,12 +34,12 @@ float3 field(float2 uv, float p, float env) {
     float shade = 1.04-0.30*uv.y*uv.y-0.115*uv.x+0.065*env+0.245*wave;
     float energy = max(dot(col,float3(0.27,0.58,0.15)),1.0)*shade;
     float soft = energy > 85.0 ? 85.0+26.0*(1.0-26.0/(energy-59.0)) : energy;
-    return floor(clamp(col*(shade*soft/energy)+2.0,0.0,255.0)*256.0);
+    return clamp(col*(shade*soft/energy)+2.0,0.0,255.0)/255.0;
 }
 
 half4 main(float2 pos) {
     float2 uv = (pos-0.5)/float2(127,79);
     float3 a = field(uv,motion.x,motion.y);
     float3 b = field(uv,motion.z,motion.w);
-    return half4(floor(mix(a,b,fraction.x)/256.0+0.5)/255.0,1.0);
+    return half4(mix(a,b,fraction.x),1.0);
 }

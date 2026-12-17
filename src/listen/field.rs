@@ -320,6 +320,24 @@ impl Field {
                 pixels
             });
         }
+        if gpu {
+            let t = (span.elapsed / span.length).clamp(0., 1.);
+            let left = span.left.as_chunks::<3>().0;
+            let right = span.right.as_chunks::<3>().0;
+            let samples = left.iter().zip(right).map(|(a, b)| {
+                std::array::from_fn(|i| {
+                    let x = f32::from(a[i]);
+                    (x + (f32::from(b[i]) - x) * t) / (256. * 255.)
+                })
+            });
+            if let Some(image) = flow::sampled(samples) {
+                if immediate {
+                    span.length = 0.;
+                }
+                self.span = span;
+                return image;
+            }
+        }
         let mut pixels = SharedPixelBuffer::<Rgba8Pixel>::new(W as u32, H as u32);
         span.pixels(pixels.make_mut_slice());
         if immediate {
