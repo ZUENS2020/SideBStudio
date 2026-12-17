@@ -127,7 +127,14 @@ pub fn attach(ui: &super::Studio) {
     UI.with(|slot| {
         let _ = slot.set(ui.as_weak());
     });
-    ui.window().with_winit_window(|native| {
+    // On startup show() can precede HWND creation. Await the real window
+    // on each show, and release the native handle before the next hide.
+    let weak = ui.as_weak();
+    let _ = slint::spawn_local(async move {
+        let Some(ui) = weak.upgrade() else { return };
+        let Ok(native) = ui.window().winit_window().await else {
+            return;
+        };
         if let Ok(handle) = native.window_handle()
             && let RawWindowHandle::Win32(win) = handle.as_raw()
         {
