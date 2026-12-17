@@ -1,9 +1,18 @@
-use super::{Studio, github, platform};
+use super::{APP, Studio, github, media, platform};
+use sha2::{Digest, Sha256};
 use slint::ComponentHandle;
+use std::{
+    fs,
+    io::{Read, Write},
+    path::PathBuf,
+    process::Stdio,
+    sync::{Arc, Mutex},
+};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const LATEST: &str = "https://api.github.com/repos/ZUENS2020/SideBStudio/releases/latest";
-
+const SETUP: &str = "SideB-Setup-x64.exe";
+const LIMIT: u64 = 150 * 1024 * 1024;
 #[derive(serde::Deserialize)]
 struct Release {
     tag_name: String,
@@ -14,6 +23,25 @@ struct Release {
 #[derive(serde::Deserialize)]
 struct Asset {
     name: String,
+    size: Option<u64>,
+    digest: Option<String>,
+}
+#[derive(Debug, PartialEq)]
+struct Update {
+    tag: String,
+    size: u64,
+    hash: String,
+}
+struct Ready {
+    path: PathBuf,
+    _guard: fs::File,
+}
+#[derive(Default)]
+enum State {
+    #[default]
+    Check,
+    Download(Update),
+    Install(Ready),
 }
 
 fn version(input: &str) -> Option<[u64; 3]> {
@@ -29,77 +57,251 @@ fn version(input: &str) -> Option<[u64; 3]> {
     parts.next().is_none().then_some(result)
 }
 
-fn check(bytes: &[u8], installed: &str) -> Option<Option<String>> {
+fn check(bytes: &[u8], installed: &str) -> Option<Option<Update>> {
     let r: Release = serde_json::from_slice(bytes).ok()?;
-    if r.draft || r.prerelease || !r.assets.iter().any(|a| a.name == "SideB-Setup-x64.exe") {
+    if r.draft || r.prerelease {
         return None;
     }
     let remote = version(r.tag_name.strip_prefix('v')?)?;
-    Some((remote > version(installed)?).then_some(r.tag_name))
+    let mut assets = r.assets.into_iter().filter(|a| a.name == SETUP);
+    let asset = assets.next()?;
+    if assets.next().is_some() {
+        return None;
+    }
+    if remote <= version(installed)? {
+        return Some(None);
+    }
+    let size = asset.size?;
+    let digest = asset.digest?;
+    let hash = digest.strip_prefix("sha256:")?;
+    if !(1..=LIMIT).contains(&size)
+        || hash.len() != 64
+        || !hash.bytes().all(|b| b.is_ascii_hexdigit())
+    {
+        return None;
+    }
+    Some(Some(Update {
+        tag: r.tag_name,
+        size,
+        hash: hash.to_ascii_lowercase(),
+    }))
+}
+
+fn cache() -> PathBuf {
+    platform::home().join("Updates").join("SideB-pending.exe")
+}
+
+fn stream(
+    mut source: impl Read,
+    mut dest: impl Write,
+    meta: &Update,
+    mut progress: impl FnMut(u64),
+) -> media::Result<()> {
+    let mut sha = Sha256::new();
+    let mut buf = [0; 65536];
+    let mut total = 0;
+    let mut last = 0;
+    loop {
+        let n = source.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        total += n as u64;
+        if total > meta.size {
+            return Err("安装包过大".into());
+        }
+        dest.write_all(&buf[..n])?;
+        sha.update(&buf[..n]);
+        let pct = total * 100 / meta.size;
+        if pct >= last + 2 {
+            progress(pct);
+            last = pct
+        }
+    }
+    if total != meta.size || format!("{:x}", sha.finalize()) != meta.hash {
+        return Err("安装包校验失败".into());
+    }
+    Ok(())
+}
+
+fn download(meta: &Update, path: PathBuf, progress: impl FnMut(u64)) -> media::Result<Ready> {
+    let dir = path.parent().unwrap();
+    fs::create_dir_all(dir)?;
+    let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
+    let url = format!(
+        "https://github.com/ZUENS2020/SideBStudio/releases/download/{}/{SETUP}",
+        meta.tag
+    );
+    let curl = PathBuf::from(std::env::var_os("SystemRoot").ok_or("找不到系统目录")?)
+        .join("System32/curl.exe");
+    let mut child = platform::command(curl)
+        .args([
+            "-qfsSL",
+            "--proto",
+            "=https",
+            "--proto-redir",
+            "=https",
+            "--max-redirs",
+            "4",
+            "--connect-timeout",
+            "12",
+            "--max-time",
+            "300",
+            "--max-filesize",
+            &meta.size.to_string(),
+            &url,
+        ])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .stdout(Stdio::piped())
+        .spawn()?;
+    let r = stream(child.stdout.take().unwrap(), &mut tmp, meta, progress);
+    if r.is_err() {
+        let _ = child.kill();
+    }
+    let status = child.wait()?;
+    r?;
+    if !status.success() {
+        return Err("下载失败".into());
+    }
+    tmp.as_file().sync_all()?;
+    drop(tmp.persist(&path)?);
+    // Keep the verified file locked against writes and replacement through CreateProcess.
+    let mut opts = fs::OpenOptions::new();
+    opts.read(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        opts.share_mode(1);
+    }
+    let mut guard = opts.open(&path)?;
+    stream(&mut guard, std::io::sink(), meta, |_| {})?;
+    Ok(Ready {
+        path,
+        _guard: guard,
+    })
+}
+
+fn launch(ready: &Ready) -> media::Result<()> {
+    let dir = platform::app_dir();
+    let mut cmd = platform::command(&ready.path);
+    cmd.current_dir(&dir).args([
+        "/SILENT",
+        "/SP-",
+        "/NORESTART",
+        "/SIDEBUPDATE=1",
+        "/SIDEBRESTART=1",
+    ]);
+    let mut target = std::ffi::OsString::from("/DIR=");
+    target.push(&dir);
+    cmd.arg(target);
+    if dir.join("portable.flag").is_file() {
+        cmd.arg("/SIDEBPORTABLE=1");
+    }
+    let playing = APP.with_borrow_mut(|a| -> media::Result<bool> {
+        if a.files.copying.is_some() {
+            return Err("请等待文件复制完成".into());
+        }
+        a.d.s.pos = a.d.playback_time();
+        a.d.error.clear();
+        a.d.save();
+        if !a.d.error.is_empty() {
+            return Err("无法保存进度".into());
+        }
+        Ok(a.d.playing())
+    })?;
+    if playing {
+        cmd.arg("/SIDEBRESUME=1");
+    }
+    cmd.spawn().map_err(|_| "无法启动安装器")?;
+    slint::quit_event_loop()?;
+    Ok(())
 }
 
 pub fn bind(u: &Studio) {
+    if std::env::args_os().any(|arg| arg == "--after-update") {
+        slint::Timer::single_shot(std::time::Duration::from_secs(5), || {
+            let _ = fs::remove_file(cache());
+        });
+    }
     u.set_app_version(VERSION.into());
+    u.set_update_action("检查更新".into());
+    let state = Arc::new(Mutex::new(State::Check));
     let weak = u.as_weak();
     u.on_check_update(move || {
         let Some(u) = weak.upgrade() else { return };
         if u.get_checking_update() {
             return;
         }
+        let state = state.clone();
+        let action = std::mem::take(&mut *state.lock().unwrap());
+        if let State::Install(ready) = action {
+            if let Err(e) = launch(&ready) {
+                u.set_update_message(e.to_string().into());
+                *state.lock().unwrap() = State::Install(ready);
+            }
+            return;
+        }
         u.set_checking_update(true);
-        u.set_available_tag("".into());
-        u.set_update_message("正在检查…".into());
         let w = u.as_weak();
+        u.set_update_action(
+            if matches!(action, State::Download(_)) {
+                "下载中…"
+            } else {
+                "检查中…"
+            }
+            .into(),
+        );
+        u.set_update_message("正在连接 GitHub…".into());
         std::thread::spawn(move || {
-            let result = github::fetch(LATEST, 1024 * 1024, "12")
-                .ok()
-                .and_then(|b| check(&b, VERSION));
-            let _ = w.upgrade_in_event_loop(move |u| {
-                u.set_checking_update(false);
-                match result {
-                    Some(Some(tag)) => {
-                        u.set_update_message(format!("发现新版 {tag}").into());
-                        u.set_available_tag(tag.into());
-                    }
-                    Some(None) => u.set_update_message("已是最新版本".into()),
-                    None => u.set_update_message("检查失败，请重试".into()),
+            let (next, label, msg) = if let State::Download(meta) = action {
+                let res = download(&meta, cache(), |pct| {
+                    let _ = w.upgrade_in_event_loop(move |u| {
+                        u.set_update_message(format!("正在下载 {pct}%").into())
+                    });
+                });
+                match res {
+                    Ok(ready) => (
+                        State::Install(ready),
+                        "重启安装",
+                        format!("{} 已校验", meta.tag),
+                    ),
+                    Err(_) => (State::Check, "重试", "下载或校验失败".into()),
                 }
+            } else {
+                match github::fetch(LATEST, 1024 * 1024, "15")
+                    .ok()
+                    .and_then(|b| check(&b, VERSION))
+                {
+                    Some(Some(meta)) => {
+                        let msg = format!("发现 {} · {:.1} MB", meta.tag, meta.size as f64 / 1e6);
+                        (State::Download(meta), "下载更新", msg)
+                    }
+                    Some(None) => (State::Check, "检查更新", "已是最新版本".into()),
+                    None => (State::Check, "重试", "检查失败".into()),
+                }
+            };
+            let _ = w.upgrade_in_event_loop(move |u| {
+                *state.lock().unwrap() = next;
+                u.set_update_action(label.into());
+                u.set_update_message(msg.into());
+                u.set_checking_update(false);
             });
         });
     });
-    let weak = u.as_weak();
-    u.on_open_release(move || {
-        let Some(u) = weak.upgrade() else { return };
-        let tag = u.get_available_tag();
-        if tag.strip_prefix('v').and_then(version).is_none() {
-            return;
-        }
-        let url = format!("https://github.com/ZUENS2020/SideBStudio/releases/tag/{tag}");
-        #[cfg(windows)]
-        let cmd = "explorer.exe";
-        #[cfg(target_os = "macos")]
-        let cmd = "open";
-        #[cfg(all(not(windows), not(target_os = "macos")))]
-        let cmd = "xdg-open";
-        if platform::command(cmd).arg(url).spawn().is_err() {
-            u.set_update_message("无法打开发布页".into());
-        }
-        u.set_available_tag("".into());
-    });
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
     #[test]
     fn check_stable_windows_only() {
         let run = |tag: &str, draft: bool, prerelease: bool, name: &str| {
-            let value = serde_json::json!({"tag_name":tag,"draft":draft,"prerelease":prerelease,"assets":[{"name":name}]});
+            let value = serde_json::json!({"tag_name":tag,"draft":draft,"prerelease":prerelease,"assets":[{"name":name,"size":3,"digest":format!("sha256:{}", "0".repeat(64))}]});
             check(&serde_json::to_vec(&value).unwrap(), "0.7.0")
         };
         let exe = "SideB-Setup-x64.exe";
         assert_eq!(
-            run("v0.10.0", false, false, exe),
+            run("v0.10.0", false, false, exe).map(|v| v.map(|x| x.tag)),
             Some(Some("v0.10.0".into()))
         );
         assert_eq!(run("v0.7.0", false, false, exe), Some(None));
@@ -118,5 +320,51 @@ mod tests {
             assert!(run(t, false, false, exe).is_none());
         }
         assert!(check(b"{}", "0.7.0").is_none());
+    }
+
+    #[test]
+    #[ignore = "downloads the current stable installer in a temporary directory without running it"]
+    fn live_release_download() {
+        let root = tempfile::tempdir().unwrap();
+        let meta = check(&github::fetch(LATEST, 1024 * 1024, "20").unwrap(), "0.0.0")
+            .unwrap()
+            .unwrap();
+        let mut pct = 0;
+        let ready = download(&meta, root.path().join("update.exe"), |p| pct = p).unwrap();
+        assert!(pct >= 98);
+        assert_eq!(ready.path.metadata().unwrap().len(), meta.size);
+        #[cfg(windows)]
+        assert!(
+            fs::OpenOptions::new()
+                .write(true)
+                .open(&ready.path)
+                .is_err()
+        );
+    }
+    #[test]
+    fn require_exact_payload() {
+        let meta = Update {
+            tag: "v1.2.3".into(),
+            size: 3,
+            hash: format!("{:x}", Sha256::digest(b"abc")),
+        };
+        for (input, ok) in [
+            ("abc", true),
+            ("ab", false),
+            ("abcd", false),
+            ("abd", false),
+        ] {
+            assert_eq!(
+                stream(input.as_bytes(), Vec::new(), &meta, |_| {}).is_ok(),
+                ok
+            );
+        }
+    }
+    #[test]
+    fn reject_missing_or_bad_digest() {
+        for digest in ["", "sha1:a", "sha256:00"] {
+            let body = serde_json::json!({"tag_name":"v2.0.0","draft":false,"prerelease":false,"assets":[{"name":SETUP,"size":3,"digest":digest}]});
+            assert!(check(&serde_json::to_vec(&body).unwrap(), "1.0.0").is_none());
+        }
     }
 }

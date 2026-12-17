@@ -285,10 +285,9 @@ export component Studio inherits Window {
  in property<[Addon]> addons;
  in property<string> app-version;
  in property<string> update-message;
- in property<string> available-tag;
+ in property<string> update-action;
  in property<bool> checking-update;
  callback check-update();
- callback open-release();
  in property<bool> market-open;
  in property<string> addon-notice;
  in property<bool> installing;
@@ -865,9 +864,8 @@ export component Studio inherits Window {
   eq:root.eq;preset:root.preset;effects:root.effects;scripts:root.scripts;chosen:root.chosen;
   devices:root.devices;checking-outputs:root.checking-outputs;output-missing:root.output-missing;device:root.device;
   filter-addons(a,q,i)=>{root.filter-addons(a,q,i)}
-  app-version:root.app-version;update-message:root.update-message;available-tag:root.available-tag;checking-update:root.checking-update;
+  app-version:root.app-version;update-message:root.update-message;update-action:root.update-action;checking-update:root.checking-update;
   check-update=>{root.check-update();}
-  open-release=>{root.open-release();}
   addons:root.addons;market-open:root.market-open;addon-notice:root.addon-notice;installing:root.installing;removing <=> root.removing;
   manage(k,id,host)=>{root.manage(k,id,host);}
   action(k,n)=>{root.action(k,n);}

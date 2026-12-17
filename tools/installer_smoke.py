@@ -6,6 +6,7 @@ import tempfile
 import time
 import tomllib
 import winreg
+import psutil
 import zipfile
 
 KEY = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\SideB_is1"
@@ -70,6 +71,25 @@ def main():
             for name in z.namelist():
                 if not name.endswith("portable.flag"):
                     assert (custom / Path(name).relative_to("SideB")).read_bytes() == z.read(name)
+        # Run the real restart path on the disposable runner, with a separate
+        # test profile and no first-run plugin downloads.
+        os.environ["SIDEB_HOME"] = str(Path(d) / "test-profile")
+        os.environ["SIDEB_CATALOG"] = str(custom / "sideb.catalog.json")
+        invoke(SETUP, f"/DIR={custom}", "/SIDEBUPDATE=1", "/SIDEBRESTART=1")
+        expected = (custom / "SideB.exe").resolve()
+        for _ in range(60):
+            restart = next((p for p in psutil.process_iter(["exe", "cmdline"])
+                            if p.info["exe"] and Path(p.info["exe"]).name.lower() == "sideb.exe"
+                            and Path(p.info["exe"]).resolve() == expected
+                            and "--after-update" in (p.info["cmdline"] or [])), None)
+            if restart:
+                break
+            time.sleep(0.25)
+        assert restart, "Updated Side B was not launched"
+        restart.terminate()
+        restart.wait(timeout=15)
+        del os.environ["SIDEB_HOME"], os.environ["SIDEB_CATALOG"]
+        assert Path(registration()["InstallLocation"]) == custom
         invoke(uninstall_exe(info))
         assert not registration() and not shortcut.exists() and not (custom / "SideB.exe").exists()
 
@@ -90,6 +110,21 @@ def main():
     info = registration()
     assert Path(info["InstallLocation"]) == app
     assert player.read_bytes()[:2] == b"MZ"
+    with tempfile.TemporaryDirectory() as d:
+        portable = Path(d) / "便携升级"
+        portable.mkdir()
+        with zipfile.ZipFile(DIST / "SideB-Windows-x86_64.zip") as z:
+            z.extractall(portable)
+        target = portable / "SideB"
+        data = target / "Data"
+        data.mkdir()
+        (data / "library.sqlite").write_bytes(b"preserve")
+        (target / "SideB.exe").write_bytes(b"old")
+        invoke(SETUP, f"/DIR={target}", "/SIDEBUPDATE=1", "/SIDEBPORTABLE=1")
+        assert (target / "SideB.exe").read_bytes() == player.read_bytes()
+        assert (data / "library.sqlite").read_bytes() == b"preserve"
+        assert (target / "portable.flag").exists() and not list(target.glob("unins*.exe"))
+        assert registration() == info
     (app / "README.md").unlink()
     invoke(SETUP)
     assert (app / "README.md").is_file()

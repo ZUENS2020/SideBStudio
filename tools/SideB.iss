@@ -16,11 +16,13 @@ ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0.17763
 PrivilegesRequired=lowest
 DefaultDirName={localappdata}\Programs\SideB
+UsePreviousAppDir=not PortableUpdate
+Uninstallable=not PortableUpdate
+UsePreviousTasks=not PortableUpdate
 DisableDirPage=auto
 DisableProgramGroupPage=yes
 DisableWelcomePage=no
 DisableReadyPage=no
-UsePreviousTasks=yes
 WizardStyle=modern dynamic
 WizardImageFile={#Art}\wizard.png
 WizardSmallImageFile={#Art}\small.png
@@ -63,21 +65,44 @@ zh.Launch=打开 Side B
 en.Launch=Launch Side B
 
 [Tasks]
-Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; Flags: unchecked
+Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; Flags: unchecked; Check: not PortableUpdate
 
 [Files]
 #include "payload.iss"
 
 [Icons]
-Name: "{userprograms}\Side B"; Filename: "{app}\SideB.exe"; WorkingDir: "{app}"
-Name: "{userdesktop}\Side B"; Filename: "{app}\SideB.exe"; WorkingDir: "{app}"; Tasks: desktopicon
+Name: "{userprograms}\Side B"; Filename: "{app}\SideB.exe"; WorkingDir: "{app}"; Check: not PortableUpdate
+Name: "{userdesktop}\Side B"; Filename: "{app}\SideB.exe"; WorkingDir: "{app}"; Tasks: desktopicon; Check: not PortableUpdate
 
 [Run]
+Filename: "{app}\SideB.exe"; Parameters: "{code:ResumeArgs}"; WorkingDir: "{app}"; Flags: nowait; Check: RestartPlayer
 Filename: "{app}\SideB.exe"; Description: "{cm:Launch}"; WorkingDir: "{app}"; Flags: postinstall nowait skipifsilent
 
 [Code]
 const
   UninstallKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\SideB_is1';
+
+function Updating: Boolean;
+begin
+  Result := WizardSilent and (ExpandConstant('{param:SIDEBUPDATE|0}') = '1');
+end;
+
+function PortableUpdate: Boolean;
+begin
+  Result := Updating and (ExpandConstant('{param:SIDEBPORTABLE|0}') = '1');
+end;
+
+function RestartPlayer: Boolean;
+begin
+  Result := Updating and (ExpandConstant('{param:SIDEBRESTART|0}') = '1');
+end;
+
+function ResumeArgs(Param: String): String;
+begin
+  Result := '--after-update';
+  if ExpandConstant('{param:SIDEBRESUME|0}') = '1' then
+    Result := Result + ' --resume-after-update';
+end;
 
 function Busy: Boolean;
 var
@@ -86,7 +111,11 @@ var
 begin
   Result := False;
   Lock := ExpandConstant('{localappdata}\SideB\instance.lock');
-  if not DirExists(ExtractFileDir(Lock)) then
+  if not IsUninstaller then begin
+    if PortableUpdate then Lock := ExpandConstant('{app}\Data\instance.lock');
+  end;
+  if (Lock = ExpandConstant('{localappdata}\SideB\instance.lock')) and
+     not DirExists(ExtractFileDir(Lock)) then
     Lock := ExpandConstant('{localappdata}\SideBStudio\instance.lock');
   if not FileExists(Lock) then exit;
   try
@@ -113,9 +142,29 @@ var
   Dir, Registered, Old: String;
   V, NewV: Int64;
   Entry: TFindRec;
+  Wait: Integer;
 begin
   Result := '';
   Dir := RemoveBackslashUnlessRoot(ExpandConstant('{app}'));
+  if Updating then begin
+    Wait := 0;
+    while Busy and (Wait < 100) do begin
+      Sleep(100);
+      Wait := Wait + 1;
+    end;
+    if Busy then begin
+      Result := CustomMessage('Busy');
+      exit;
+    end;
+    if not FileExists(Dir + '\SideB.exe') or not FileExists(Dir + '\sideb.catalog.json') then begin
+      Result := CustomMessage('Unsafe');
+      exit;
+    end;
+    if PortableUpdate then begin
+      if not FileExists(Dir + '\portable.flag') then Result := CustomMessage('Unsafe');
+      exit;
+    end;
+  end;
   Registered := '';
   if RegQueryStringValue(HKCU, UninstallKey, 'InstallLocation', Registered) then
     Registered := RemoveBackslashUnlessRoot(Registered);

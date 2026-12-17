@@ -1066,6 +1066,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 a.pending = Some(p);
             }
         }
+        if std::env::args_os().any(|arg| arg == "--resume-after-update")
+            && a.d.current().is_some()
+            && !a.d.playing()
+            && let Err(e) = a.d.toggle()
+        {
+            a.d.error = e.to_string();
+        }
         sync(&u, a);
         if (a.pending.is_some() || a.d.tracks.is_empty()) && !a.d.s.roots.is_empty() {
             rescan(&u, a)

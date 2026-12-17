@@ -327,10 +327,9 @@ export component Preferences inherits Rectangle {
     in property<[Addon]> addons;
     in property<string> app-version;
     in property<string> update-message;
-    in property<string> available-tag;
+    in property<string> update-action;
     in property<bool> checking-update;
     callback check-update();
-    callback open-release();
     in property<bool> market-open;
  in property<string> addon-notice;
  in property<bool> installing;
@@ -569,8 +568,8 @@ export component Preferences inherits Rectangle {
                 T{x:108px;y:27px;height:30px;font-weight:700;font-size:21px;text:"Side B";}
                 T{x:108px;y:59px;height:23px;color:#73737b;font-size:13px;width:parent.width - 350px;text:root.update-message=="" ? "版本 " + root.app-version + "  ·  本地音乐播放器" : "版本 " + root.app-version + "  ·  " + root.update-message;}
                 Btn{x:parent.width - 228px;width:102px;height:29px;accent:true;
-                    text:root.checking-update ? "检查中…" : root.available-tag!="" ? "查看新版" : "检查更新";
-                    fire=>{if !root.checking-update {if root.available-tag!="" {root.open-release();} else {root.check-update();}}}}
+                    text:root.update-action;
+                    fire=>{if !root.checking-update {root.check-update();}}}
                 Btn{x:parent.width - 118px;width:100px;height:29px;text:"退出应用";fire=>{root.action("quit",0);}}
             }
             Section{y:141px;text:"键盘快捷键";}
