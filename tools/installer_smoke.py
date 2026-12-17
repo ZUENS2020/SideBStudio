@@ -23,6 +23,15 @@ def registration():
         return {}
 
 
+def uninstall_exe(info):
+    # Inno appends /LOG when UninstallLogging is enabled. We supply our own log.
+    prefix, exe, flags = info["UninstallString"].split('"')
+    assert not prefix and flags.strip().upper() in ("", "/LOG")
+    path = Path(exe)
+    assert path.is_file() and path.parent.samefile(info["InstallLocation"])
+    return path
+
+
 def invoke(exe, *args, success=True):
     log = Path(os.environ["RUNNER_TEMP"]) / f"sideb-{time.time_ns()}.log"
     result = subprocess.run([exe, "/SP-", "/VERYSILENT", "/SUPPRESSMSGBOXES",
@@ -61,7 +70,7 @@ def main():
             for name in z.namelist():
                 if not name.endswith("portable.flag"):
                     assert (custom / Path(name).relative_to("SideB")).read_bytes() == z.read(name)
-        invoke(Path(info["UninstallString"].strip('"')))
+        invoke(uninstall_exe(info))
         assert not registration() and not shortcut.exists() and not (custom / "SideB.exe").exists()
 
     # Simulate the unregistered 0.7.x installation and user-owned files.
@@ -84,7 +93,7 @@ def main():
     (app / "README.md").unlink()
     invoke(SETUP)
     assert (app / "README.md").is_file()
-    uninstaller = Path(info["UninstallString"].strip('"'))
+    uninstaller = uninstall_exe(info)
     with lock.open("rb"):
         invoke(uninstaller, success=False)
         assert player.exists() and registration()
