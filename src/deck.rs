@@ -184,12 +184,16 @@ impl Deck {
     pub fn load(db: Connection) -> Self {
         db.execute_batch("CREATE TABLE IF NOT EXISTS kv(k TEXT PRIMARY KEY,v TEXT NOT NULL)")
             .unwrap();
-        let read = |k: &str| {
-            db.query_row("SELECT v FROM kv WHERE k=?", [k], |r| r.get::<_, String>(0))
-                .unwrap_or_default()
-        };
-        let mut tracks: Vec<Track> = serde_json::from_str(&read("tracks")).unwrap_or_default();
-        let mut s: Session = serde_json::from_str(&read("session")).unwrap_or_else(|_| Session {
+        // Deserialize while SQLite owns the row, without duplicating the entire library.
+        fn read<T: serde::de::DeserializeOwned>(db: &Connection, key: &str) -> Option<T> {
+            db.query_row("SELECT v FROM kv WHERE k=?", [key], |row| {
+                Ok(serde_json::from_str(row.get_ref(0)?.as_str()?).ok())
+            })
+            .ok()
+            .flatten()
+        }
+        let mut tracks: Vec<Track> = read(&db, "tracks").unwrap_or_default();
+        let mut s: Session = read(&db, "session").unwrap_or_else(|| Session {
             volume: 0.35,
             ..Default::default()
         });
@@ -737,6 +741,23 @@ impl Drop for Deck {
         self.save()
     }
 }
+#[test]
+fn restore_library_from_sqlite_rows() {
+    let db = Connection::open_in_memory().unwrap();
+    db.execute_batch(
+        r#"CREATE TABLE kv(k TEXT PRIMARY KEY,v TEXT NOT NULL);
+        INSERT INTO kv VALUES('tracks','[{"path":"夜行.Mp3","title":"夜行","seconds":90.0},{"path":"silent.unknown"}]');
+        INSERT INTO kv VALUES('session','{"queue":[0],"cursor":0,"pos":27.25,"lists":{"朝":[0]}}');"#,
+    ).unwrap();
+    let deck = Deck::load(db);
+    assert_eq!(deck.tracks[0].title, "夜行");
+    assert!(!deck.tracks[0].offline);
+    assert!(deck.tracks[1].offline);
+    assert_eq!(deck.s.lists["朝"], [0]);
+    assert_eq!(deck.current(), Some(0));
+    assert_eq!(deck.s.pos, 27.25);
+}
+
 #[test]
 fn cycle_order_and_stop_only_at_the_end() {
     let mut d = Deck::load(Connection::open_in_memory().unwrap());

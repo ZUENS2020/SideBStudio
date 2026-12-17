@@ -17,6 +17,8 @@ mod preferences;
 #[cfg(windows)]
 mod resize_win;
 #[cfg(windows)]
+mod shader_cache;
+#[cfg(windows)]
 mod taskbar;
 mod updates;
 
@@ -559,7 +561,34 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         Err(std::fs::TryLockError::Error(e)) => return Err(e.into()),
     }
+    #[cfg(windows)]
+    i_slint_renderer_skia::opengl_surface::prepare_display();
     let pending = essentials::prepare();
+    let (loader, requests) = std::sync::mpsc::channel::<side_b::audio::Open>();
+    let (window, ui) = std::sync::mpsc::sync_channel::<slint::Weak<Studio>>(1);
+    std::thread::spawn(move || {
+        // Read manifests while the graphics backend initializes. The registry's
+        // OnceLock also handles the UI reaching it first. No workers are launched.
+        #[cfg(windows)]
+        shader_cache::prime();
+        drop(plugins::current());
+        let Ok(w) = ui.recv() else { return };
+        drop(ui);
+        while let Ok(request) = requests.recv() {
+            let request = requests.try_iter().last().unwrap_or(request);
+            let ready = request.prepare();
+            if w.upgrade_in_event_loop(move |u| {
+                APP.with_borrow_mut(|a| {
+                    a.d.accept_audio(ready);
+                    sync(&u, a)
+                })
+            })
+            .is_err()
+            {
+                break;
+            }
+        }
+    });
     i_slint_renderer_skia::liquid::enable();
     #[cfg(windows)]
     {
@@ -604,24 +633,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         });
     }
-    let (loader, requests) = std::sync::mpsc::channel::<side_b::audio::Open>();
-    let w = u.as_weak();
-    std::thread::spawn(move || {
-        while let Ok(request) = requests.recv() {
-            let request = requests.try_iter().last().unwrap_or(request);
-            let ready = request.prepare();
-            if w.upgrade_in_event_loop(move |u| {
-                APP.with_borrow_mut(|a| {
-                    a.d.accept_audio(ready);
-                    sync(&u, a)
-                })
-            })
-            .is_err()
-            {
-                break;
-            }
-        }
-    });
+    window
+        .send(u.as_weak())
+        .map_err(|_| "音频加载线程初始化失败")?;
+    drop(window);
     APP.with_borrow_mut(|a| a.d.loader = Some(loader));
     extensions::refresh_features(&u);
     extensions::bind(&u);
@@ -973,6 +988,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         u.window().set_size(slint::PhysicalSize::new(2560, 1440));
     }
     u.show()?;
+    #[cfg(windows)]
+    Timer::single_shot(Duration::from_millis(800), shader_cache::finish);
     #[cfg(windows)]
     resize_win::attach(&u);
 

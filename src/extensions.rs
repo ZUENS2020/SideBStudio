@@ -346,7 +346,7 @@ fn signature(all: &[Plugin], audio: bool) -> Vec<(String, String)> {
 pub fn refresh_features(u: &Studio) {
     crate::hooks::configure(u);
     u.set_can_read(side_b::lyrics::enabled());
-    u.set_can_script(!scripts::available().is_empty());
+    u.set_can_script(plugins::has_any(&["js-command"]));
     u.set_can_effect(plugins::has_any(&["effects"]));
 }
 pub fn manage(u: &Studio, op: String, id: String, host: String, paths: Option<Vec<PathBuf>>) {

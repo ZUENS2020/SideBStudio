@@ -2,6 +2,9 @@
 // SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-Slint-Royalty-free-2.0 OR LicenseRef-Slint-Software-3.0
 
 // cSpell: ignore fboid multisampled renderbuffer Veri
+#[cfg(windows)]
+pub mod programs;
+
 use std::num::NonZeroU32;
 use std::{cell::RefCell, sync::Arc};
 
@@ -19,6 +22,38 @@ use i_slint_core::platform::PlatformError;
 use i_slint_core::renderer::DrawOutcome;
 
 use crate::SkiaSharedContext;
+
+// On Windows the EGL display is independent of any HWND. Start only device
+// discovery here. Pixel format selection, surfaces and the context stay on
+// the window thread. The first window consumes the handle exactly once.
+#[cfg(windows)]
+thread_local! {
+    static PENDING_DISPLAY: RefCell<Option<std::thread::JoinHandle<Option<glutin::display::Display>>>> =
+        const { RefCell::new(None) };
+}
+
+#[cfg(windows)]
+pub fn prepare_display() {
+    PENDING_DISPLAY.with_borrow_mut(|slot| {
+        if slot.is_none() {
+            *slot = std::thread::Builder::new()
+                .name("egl-display".into())
+                .spawn(|| {
+                    let display = raw_window_handle::WindowsDisplayHandle::new();
+                    // SAFETY: the Windows display handle has no borrowed pointers.
+                    // No window handle or thread-bound rendering context is shared.
+                    unsafe {
+                        glutin::display::Display::new(
+                            display.into(),
+                            glutin::display::DisplayApiPreference::Egl,
+                        )
+                        .ok()
+                    }
+                })
+                .ok();
+        }
+    });
+}
 
 /// Wraps a [`glutin::context::PossiblyCurrentContext`] and makes it not-current on drop,
 /// so that no stale thread-local state remains after the context is destroyed.
@@ -213,7 +248,8 @@ impl super::Surface for OpenGLSurface {
         let now = std::time::Instant::now();
         #[cfg(windows)]
         if crate::lyrics::take_upload_batch() && self.trim_at.get().is_none() {
-            self.trim_at.set(Some(now+std::time::Duration::from_millis(850)));
+            self.trim_at
+                .set(Some(now + std::time::Duration::from_millis(850)));
         }
         if self.trim_at.get().is_some_and(|t| now >= t) {
             self.trim_at.set(None);
@@ -360,6 +396,9 @@ impl OpenGLSurface {
             })
         };
 
+        #[cfg(windows)]
+        programs::attach(&current_glutin_context.display());
+
         let fb_info = {
             use glow::HasContext;
 
@@ -426,7 +465,7 @@ impl OpenGLSurface {
             gr_context: RefCell::new(gr_context),
             last_size: std::cell::Cell::new(size),
             trim_at: std::cell::Cell::new(Some(
-                std::time::Instant::now() + std::time::Duration::from_secs(3),
+                std::time::Instant::now() + std::time::Duration::from_millis(900),
             )),
             last_cleanup: std::cell::Cell::new(std::time::Instant::now()),
             glutin_context: GlutinContext::new(current_glutin_context),
@@ -463,15 +502,25 @@ impl OpenGLSurface {
             }
         }
 
-        let gl_display = unsafe {
-            glutin::display::Display::new(_display_handle.as_raw(), display_api_preference)
-                .map_err(|glutin_error| {
-                    format!(
-                        "Error creating glutin display for native display {:?}: {}",
-                        _display_handle.as_raw(),
-                        glutin_error
-                    )
-                })?
+        #[cfg(windows)]
+        let prepared = PENDING_DISPLAY
+            .with_borrow_mut(Option::take)
+            .and_then(|task| task.join().ok().flatten());
+        #[cfg(not(windows))]
+        let prepared: Option<glutin::display::Display> = None;
+        let gl_display = if let Some(display) = prepared {
+            display
+        } else {
+            unsafe {
+                glutin::display::Display::new(_display_handle.as_raw(), display_api_preference)
+                    .map_err(|glutin_error| {
+                        format!(
+                            "Error creating glutin display for native display {:?}: {}",
+                            _display_handle.as_raw(),
+                            glutin_error
+                        )
+                    })?
+            }
         };
 
         // On macOS, there's only one GL config and that's initialized based on the values in the config template

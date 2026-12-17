@@ -431,6 +431,8 @@ pub fn connect(u: &Studio, validating: bool) {
     let mut pressed = false;
     let mut surface_changed = false;
     let art_resize = Timer::default();
+    #[cfg(windows)]
+    let settle = Timer::default();
     u.window().on_winit_window_event(move |window, event| {
         if let Some(u) = weak.upgrade() {
             file_drop.handle(&u, event);
@@ -523,6 +525,24 @@ pub fn connect(u: &Studio, validating: bool) {
                 // A resized swap chain must receive a frame at its new pixel size.
                 surface_changed = size.width > 0 && size.height > 0;
                 if surface_changed {
+                    // A static page stops drawing before the renderer can retire
+                    // the old swap chain. Coalesce a drag into one final present.
+                    #[cfg(windows)]
+                    {
+                        let weak = weak.clone();
+                        settle.start(
+                            slint::TimerMode::SingleShot,
+                            Duration::from_millis(1250),
+                            move || {
+                                if let Some(ui) = weak.upgrade() {
+                                    let window = ui.window();
+                                    if window.is_visible() && !window.is_minimized() {
+                                        window.request_redraw();
+                                    }
+                                }
+                            },
+                        );
+                    }
                     window.request_redraw();
                 }
             }

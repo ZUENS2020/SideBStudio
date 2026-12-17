@@ -1,7 +1,7 @@
 //! Basic file discovery and playback. Optional decoders announce their suffixes
 //! in packages. The built-in reader never launches an implicit fallback tool.
 use crate::plugins::{self, Plugin};
-use lofty::{file::AudioFile, prelude::*};
+use lofty::{config::ParseOptions, file::AudioFile, prelude::*, probe::Probe};
 use rodio::Source;
 pub use sideb_media_api::{Result, Track};
 use std::{fs::File, path::Path, time::Duration};
@@ -17,11 +17,18 @@ pub fn extension(p: &Path) -> String {
         .to_ascii_lowercase()
 }
 pub fn supported(p: &Path) -> bool {
-    let ext = extension(p);
-    STANDARD.contains(&ext.as_str())
-        || plugins::current()
-            .iter()
-            .any(|p| p.active() && p.info.kind == "decoder" && p.info.extensions.contains(&ext))
+    let Some(ext) = p.extension().and_then(|s| s.to_str()) else {
+        return false;
+    };
+    STANDARD.iter().any(|x| x.eq_ignore_ascii_case(ext))
+        || plugins::current().iter().any(|p| {
+            p.active()
+                && p.info.kind == "decoder"
+                && p.info
+                    .extensions
+                    .iter()
+                    .any(|e| e.eq_ignore_ascii_case(ext))
+        })
 }
 fn adapters(path: &str) -> Vec<Plugin> {
     let ext = extension(Path::new(path));
@@ -70,7 +77,11 @@ pub fn tags(path: &str, flag: impl FnOnce(&lofty::tag::Tag) -> bool) -> Track {
         ..Default::default()
     };
     if STANDARD.contains(&extension(Path::new(path)).as_str())
-        && let Ok(v) = lofty::read_from_path(path)
+        && let Ok(v) = Probe::open(path).and_then(|probe| {
+            probe
+                .options(ParseOptions::new().read_cover_art(false))
+                .read()
+        })
     {
         t.seconds = v.properties().duration().as_secs_f32();
         if let Some(tag) = v.primary_tag().or(v.first_tag()) {
@@ -179,14 +190,21 @@ pub fn cover(path: &str) -> Option<image::RgbImage> {
 /// small embedded thumbnail. Only the listening view requests a large texture.
 pub fn cover_at(path: &str, limit: u32) -> Option<image::RgbImage> {
     let p = Path::new(path);
-    let bytes = lofty::read_from_path(p)
+    let bytes = Probe::open(p)
         .ok()
-        .and_then(|v| {
-            v.primary_tag()
-                .or(v.first_tag())?
-                .pictures()
-                .first()
-                .map(|p| p.data().to_vec())
+        .and_then(|probe| {
+            probe
+                .options(ParseOptions::new().read_properties(false))
+                .read()
+                .ok()
+        })
+        .and_then(|mut file| {
+            let tag = if file.primary_tag().is_some() {
+                file.primary_tag_mut()?
+            } else {
+                file.first_tag_mut()?
+            };
+            (!tag.pictures().is_empty()).then(|| tag.remove_picture(0).into_data())
         })
         .or_else(|| {
             adapters(path).iter().find_map(|worker| {

@@ -1,6 +1,6 @@
 # 2K 动态播放实测
 
-[首页](../../README.md)　·　[逐次资源采样](samples.csv)　·　[渲染日志](frames.txt)　·　[复现方法](../../tools/showcase/README.md)
+[首页](../../README.md)　·　[渲染优化技术分享 · v1.0.2](optimization.md)　·　[逐次资源采样](samples.csv)　·　[渲染日志](frames.txt)　·　[复现方法](../../tools/showcase/README.md)
 
 2026-12-17 · Side B 1.0.3 · Windows 11 Insider Preview 26340 · i9-12900H · 32 GB · RTX 3070 Ti Laptop
 
