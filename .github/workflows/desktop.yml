@@ -133,6 +133,10 @@ jobs:
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           python tools/verify_release.py release
           python tools/release_notes.py release "$GITHUB_REF_NAME" "$GITHUB_SHA" > notes.md
+      - name: Sign verified Windows update
+        env:
+          SIDEB_RELEASE_ED25519: ${{ secrets.SIDEB_RELEASE_ED25519 }}
+        run: python tools/sign_update.py release "$GITHUB_REF_NAME"
       - name: Stage assets, verify uploaded bytes, then publish
         env:
           GH_TOKEN: ${{ github.token }}

@@ -331,6 +331,8 @@ pub fn rebuild(u: &Studio, a: &mut App) {
     }
     crate::listen::request(u);
     u.set_now_fav(actual.is_some_and(|id| d.s.lists.get(FAV).is_some_and(|g| g.contains(&id))));
+    #[cfg(windows)]
+    crate::taskbar::sync(u);
     if pg == 2 || crate::preferences::is_pane(pg) {
         load_art(u, a, pending);
         return;

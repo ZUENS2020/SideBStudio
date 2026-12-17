@@ -21,6 +21,7 @@ export component Studio inherits Window {
  in property<string> ui-font;
  default-font-family:root.ui-font;
  title:"Side B";icon:@image-url("icons/app.svg");preferred-width:1180px;preferred-height:758px;
+ property<length> mini-header-center:22px;
  in property<string> mini-line;
  in property<string> mini-secondary;
  in-out property<bool> mini-translated:false;
@@ -38,7 +39,8 @@ export component Studio inherits Window {
  callback drag-window();
  in property<bool> window-focused:true;
  no-frame:root.custom-frame;
- resize-border-width:root.page!=4 && root.custom-frame && !root.full-screen && !root.maximized ? 6px : 0px;
+ resize-border-width:root.page!=4 && root.custom-frame && !root.full-screen && !root.maximized ? 10px : 0px;
+ out property<bool> native-caption:root.chrome && !root.drawer && !root.create && root.source-dialog==0 && root.inspector=="";
  property<bool> chrome:root.custom-frame && !root.full-screen;
  function zoom-window() { if root.page==4 {root.action("restore",0);} else if !root.full-screen {root.maximized=!root.maximized;} }
  in property<float> probe-scroll;
@@ -732,7 +734,7 @@ export component Studio inherits Window {
  Bar{light:root.over-art;x:52px;y:39px;width:parent.width - 64px;ratio:root.position;ink:#57575d;seek(v)=>{root.action("seek",round(v*1000));}}
  }
  Btn{adaptive:!root.over-art && !root.on-paper;light-ink:root.over-art;x:parent.width - 242px;icon:root.volume==0 ? "mute" : "vol";accessible-label:root.volume==0 ? "取消静音" : "静音";sz:16px;muted:true;fire=>{root.action("mute",0);}}
- Bar{light:root.over-art;x:parent.width - 207px;width:80px;ratio:root.volume;seek(v)=>{root.action("volume",round(v*100));}}
+ Bar{continuous:true;light:root.over-art;x:parent.width - 207px;width:80px;ratio:root.volume;seek(v)=>{root.action("volume",round(v*100));}}
  Btn{adaptive:!root.over-art && !root.on-paper;light-ink:root.over-art;x:parent.width - 114px;icon:"lyrics";plain:root.page==2;fire=>{root.action("listen",0);}}
  Btn{adaptive:!root.over-art && !root.on-paper;light-ink:root.over-art;x:parent.width - 79px;icon:"queue";plain:root.panel;fire=>{root.action("panel",0);}}
  Btn{adaptive:!root.over-art && !root.on-paper;light-ink:root.over-art;x:parent.width - 44px;icon:"mini";fire=>{root.action("page",4);}}
@@ -912,7 +914,7 @@ if page==4:Rectangle{
  Rectangle{background:#ffffffca;}
  Art{x:16px;y:root.chrome ? 41px : (parent.height - self.height)/2;width:root.chrome ? min(98px,parent.height - 54px) : 98px;height:self.width;pic:root.cover;}
  if root.chrome:TitleStrip{immediate:root.direct-drag;grab=>{root.drag-window();}x:6px;y:6px;width:parent.width - 92px;height:54px;zoom=>{root.zoom-window();}}
- T{x:130px;y:12px;height:25px;width:parent.width - 218px;text:root.actual;font-size:16px;font-weight:700;}
+ T{x:130px;y:root.mini-header-center - self.height/2;height:26px;width:parent.width - 218px;text:root.actual;font-size:16px;font-weight:700;}
  T{x:130px;y:39px;height:31px;width:parent.width - (root.mini-secondary!="" ? 193px : 158px);
    text:root.mini-caption;
    color:#303036;font-size:18px;font-weight:root.mini-line=="" ? 400 : 500;}
@@ -920,13 +922,13 @@ if page==4:Rectangle{
   text:root.mini-translated ? "译" : "原";accessible-label:root.mini-translated ? "显示原文" : "显示译文";
   fire=>{root.mini-translated=!root.mini-translated;}}
  Bar{x:130px;y:76px;width:parent.width - 158px;ratio:root.position;seek(v)=>{root.action("seek",round(v*1000));}}
- Btn{x:parent.width - 82px;y:10px;icon:"pin";bare:true;accent:root.mini-pinned;accessible-label:root.mini-pinned ? "取消置顶" : "窗口置顶";fire=>{root.mini-pinned=!root.mini-pinned;}}
- Btn{x:parent.width - 44px;y:10px;accessible-label:"还原窗口";icon:"mini";fire=>{root.action("restore",0);}}
+ Btn{x:parent.width - 82px;y:root.mini-header-center - self.height/2;icon:"pin";bare:true;accent:root.mini-pinned;accessible-label:root.mini-pinned ? "取消置顶" : "窗口置顶";fire=>{root.mini-pinned=!root.mini-pinned;}}
+ Btn{x:parent.width - 44px;y:root.mini-header-center - self.height/2;accessible-label:"还原窗口";icon:"mini";fire=>{root.action("restore",0);}}
  for k[i] in ["prev",root.playing ? "pause" : "play","next"]:Btn{x:128px + i*45px;y:parent.height - 45px;icon:k;fire=>{root.action(i==1 ? "toggle" : "next",i - 1);}}
  Btn{x:263px;y:parent.height - 45px;icon:root.mode-icon;bare:true;accessible-label:"播放顺序 · "+root.mode;fire=>{root.action("mode",0);}}
  Btn{x:308px;y:parent.height - 45px;icon:"plus";accessible-label:"添加到播放列表";fire=>{root.action("restore",0);root.action("save-now",0);}}
  Btn{x:parent.width - 178px;y:parent.height - 44px;icon:root.volume==0 ? "mute" : "vol";accessible-label:root.volume==0 ? "取消静音" : "静音";sz:16px;muted:true;fire=>{root.action("mute",0);}}
- Bar{x:parent.width - 140px;y:parent.height - 36px;width:106px;ratio:root.volume;seek(v)=>{root.action("volume",round(v*100));}}
+ Bar{continuous:true;x:parent.width - 140px;y:parent.height - 36px;width:106px;ratio:root.volume;seek(v)=>{root.action("volume",round(v*100));}}
  }
  if root.inspector!="" && root.page==15:Rectangle{
   background:#10101632;TouchArea{clicked=>{root.inspector="";}}
@@ -1034,7 +1036,7 @@ if page==4:Rectangle{
      x:parent.width*block.col/12;y:86px + block.line*92px;width:max(1px,parent.width*block.span/12 - 10px);height:82px;border-radius:15px;background:Skin.accent.transparentize(94%);clip:true;
      T{x:16px;y:9px;width:parent.width - 28px;height:24px;color:#6d6879;font-size:13px;text:block.kind=="volume" ? "音量" : block.kind=="progress" ? "播放进度" : block.label;}
      if block.kind=="metric" || block.kind=="text":T{x:16px;y:33px;width:parent.width - 28px;height:40px;font-size:block.kind=="metric" ? 22px : 14px;font-weight:block.kind=="metric" ? 700 : 500;text:block.value;}
-     if block.kind=="volume" || block.kind=="progress":Bar{x:19px;y:43px;width:max(1px,parent.width - 38px);ink:Skin.accent;ratio:block.kind=="volume" ? root.volume : root.position;
+     if block.kind=="volume" || block.kind=="progress":Bar{continuous:block.kind=="volume";x:19px;y:43px;width:max(1px,parent.width - 38px);ink:Skin.accent;ratio:block.kind=="volume" ? root.volume : root.position;
       seek(v)=>{if block.kind=="volume"{root.action("volume",round(v*100));}else{root.action("seek",round(v*1000));}}}
     }
     for row[i] in root.widget-rows:Rectangle{x:0;y:96px + root.widget-lines*92px + i*36px;height:36px;width:100%;
@@ -1104,7 +1106,7 @@ if page==4:Rectangle{
   }
  }
  if root.chrome:WindowLights {
-  x:13px; y:root.page==4 ? 9px : 17px;
+  x:13px; y:root.page==4 ? root.mini-header-center - self.height/2 : 17px;
   focused:root.window-focused; zoomed:root.maximized; mini:root.page==4; reduced:root.still;
   dismiss=>{root.close();} minimize=>{root.action("minimize",0);} zoom=>{root.zoom-window();}
  }

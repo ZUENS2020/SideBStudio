@@ -62,12 +62,22 @@ export component Bar inherits Rectangle {
  in property<float> ratio;
  in property<color> ink:#77777d;
  in property<bool> light;
+ in property<bool> continuous;
+ property<float> display:drag.pressed ? clamp(drag.mouse-x / max(self.width,1px),0,1) : root.ratio;
  callback seek(float);
  height:16px;
  Rectangle {height:4px;border-radius:2px;background:root.light ? #ffffff4a : #dcdce0;}
- Rectangle {x:0;height:4px;border-radius:2px;width:parent.width * root.ratio;background:root.light ? #ffffffef : root.ink;}
- Rectangle {x:parent.width * root.ratio - 5px;width:10px;height:10px;property<float> grow:drag.pressed ? 1.35 : drag.has-hover ? 1.2 : 1;transform-scale-x:grow*100%;transform-scale-y:grow*100%;animate grow{duration:140ms;easing:ease-out;}border-radius:self.width/2;background:white;border-width:1px;border-color:root.light ? #ffffff92 : #c9c9cd;}
- drag:=TouchArea{mouse-cursor:pointer;moved=>{if self.pressed {root.seek(clamp(self.mouse-x / self.width,0,1));}}clicked=>{root.seek(clamp(self.mouse-x/self.width,0,1));}}
+ Rectangle {x:0;height:4px;border-radius:2px;width:parent.width * root.display;background:root.light ? #ffffffef : root.ink;}
+ Rectangle {x:parent.width * root.display - 5px;width:10px;height:10px;property<float> grow:drag.pressed ? 1.35 : drag.has-hover ? 1.2 : 1;transform-scale-x:grow*100%;transform-scale-y:grow*100%;animate grow{duration:140ms;easing:ease-out;}border-radius:self.width/2;background:white;border-width:1px;border-color:root.light ? #ffffff92 : #c9c9cd;}
+ drag:=TouchArea {
+   mouse-cursor:pointer;
+   moved=>{if self.pressed && root.continuous {root.seek(root.display);}}
+   pointer-event(e)=>{
+     if e.kind==PointerEventKind.up && e.button==PointerEventButton.left {
+       root.seek(clamp(self.mouse-x / max(self.width,1px),0,1));
+     }
+   }
+ }
 }
 
 export component Art inherits Rectangle {

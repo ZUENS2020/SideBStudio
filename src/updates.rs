@@ -28,13 +28,30 @@ struct Asset {
     size: Option<u64>,
     digest: Option<String>,
 }
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 struct Update {
     tag: String,
     size: u64,
     hash: String,
 }
+const PUBLIC_KEY: &[u8; 32] = include_bytes!("update-key.pub");
+impl Update {
+    fn message(&self) -> String {
+        format!(
+            "SideB/stable/windows-x64/{}/{}/{}",
+            self.tag, self.size, self.hash
+        )
+    }
+    fn verify(&self, key: &[u8], signature: &[u8]) -> media::Result<()> {
+        ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, key)
+            .verify(self.message().as_bytes(), signature)
+            .map_err(|_| "安装包发布签名无效".into())
+    }
+}
+
 struct Ready {
+    meta: Update,
+    signature: Vec<u8>,
     path: PathBuf,
     _guard: fs::File,
 }
@@ -136,6 +153,8 @@ fn download(meta: &Update, path: PathBuf, progress: impl FnMut(u64)) -> media::R
         meta.tag,
         setup(&meta.tag)
     );
+    let signature = github::fetch(&format!("{}.sig", url.trim_end_matches(".exe")), 64, "20")?;
+    meta.verify(PUBLIC_KEY, &signature)?;
     let curl = PathBuf::from(std::env::var_os("SystemRoot").ok_or("找不到系统目录")?)
         .join("System32/curl.exe");
     let mut child = platform::command(curl)
@@ -170,6 +189,10 @@ fn download(meta: &Update, path: PathBuf, progress: impl FnMut(u64)) -> media::R
     }
     tmp.as_file().sync_all()?;
     drop(tmp.persist(&path)?);
+    locked(path, meta, signature)
+}
+
+fn locked(path: PathBuf, meta: &Update, signature: Vec<u8>) -> media::Result<Ready> {
     // Keep the verified file locked against writes and replacement through CreateProcess.
     let mut opts = fs::OpenOptions::new();
     opts.read(true);
@@ -181,52 +204,23 @@ fn download(meta: &Update, path: PathBuf, progress: impl FnMut(u64)) -> media::R
     let mut guard = opts.open(&path)?;
     stream(&mut guard, std::io::sink(), meta, |_| {})?;
     Ok(Ready {
+        meta: meta.clone(),
+        signature,
         path,
         _guard: guard,
     })
 }
 
-fn launch(ready: &Ready) -> media::Result<()> {
-    let dir = platform::app_dir();
-    let mut cmd = platform::command(&ready.path);
-    cmd.current_dir(&dir).args([
-        "/SILENT",
-        "/SP-",
-        "/NORESTART",
-        "/SIDEBUPDATE=1",
-        "/SIDEBRESTART=1",
-    ]);
-    let mut target = std::ffi::OsString::from("/DIR=");
-    target.push(&dir);
-    cmd.arg(target);
-    if dir.join("portable.flag").is_file() {
-        cmd.arg("/SIDEBPORTABLE=1");
-    }
-    let playing = APP.with_borrow_mut(|a| -> media::Result<bool> {
-        if a.files.copying.is_some() {
-            return Err("请等待文件复制完成".into());
-        }
-        a.d.s.pos = a.d.playback_time();
-        a.d.error.clear();
-        a.d.save();
-        if !a.d.error.is_empty() {
-            return Err("无法保存进度".into());
-        }
-        Ok(a.d.playing())
-    })?;
-    if playing {
-        cmd.arg("/SIDEBRESUME=1");
-    }
-    cmd.spawn().map_err(|_| "无法启动安装器")?;
-    slint::quit_event_loop()?;
-    Ok(())
-}
+pub mod handoff;
 
 pub fn bind(u: &Studio) {
     if std::env::args_os().any(|arg| arg == "--after-update") {
         slint::Timer::single_shot(std::time::Duration::from_secs(5), || {
-            let _ = fs::remove_file(cache());
+            std::thread::spawn(handoff::cleanup);
         });
+    }
+    if std::env::var_os("SIDEB_UPDATE_FAILED").is_some() {
+        u.set_update_message("安装失败，已重新打开旧版。详见 Updates/update.log".into());
     }
     u.set_app_version(VERSION.into());
     u.set_update_action("检查更新".into());
@@ -240,7 +234,7 @@ pub fn bind(u: &Studio) {
         let state = state.clone();
         let action = std::mem::take(&mut *state.lock().unwrap());
         if let State::Install(ready) = action {
-            if let Err(e) = launch(&ready) {
+            if let Err(e) = handoff::launch(&ready) {
                 u.set_update_message(e.to_string().into());
                 *state.lock().unwrap() = State::Install(ready);
             }
@@ -270,7 +264,7 @@ pub fn bind(u: &Studio) {
                         "重启安装",
                         format!("{} 已校验", meta.tag),
                     ),
-                    Err(_) => (State::Check, "重试", "下载或校验失败".into()),
+                    Err(err) => (State::Check, "重试", format!("下载或校验失败 · {err}")),
                 }
             } else {
                 match github::fetch(LATEST, 1024 * 1024, "15")
@@ -346,6 +340,47 @@ mod tests {
                 .open(&ready.path)
                 .is_err()
         );
+    }
+    #[test]
+    #[cfg(windows)]
+    fn verified_file_stays_locked_until_release() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("payload");
+        fs::write(&path, b"abc").unwrap();
+        let meta = Update {
+            tag: "v1.1.0".into(),
+            size: 3,
+            hash: format!("{:x}", Sha256::digest(b"abc")),
+        };
+        let ready = locked(path.clone(), &meta, vec![]).unwrap();
+        assert!(fs::write(&path, b"x").is_err());
+        assert!(fs::rename(&path, temp.path().join("other")).is_err());
+        assert!(fs::remove_file(&path).is_err());
+        drop(ready);
+        fs::write(&path, b"def").unwrap();
+        assert!(locked(path, &meta, vec![]).is_err());
+    }
+    #[test]
+    fn reject_changed_release_identity() {
+        use ring::signature::{Ed25519KeyPair, KeyPair};
+        let key = Ed25519KeyPair::from_seed_unchecked(&[7; 32]).unwrap();
+        let mut m = Update {
+            tag: "v1.1.0".into(),
+            size: 3,
+            hash: "a".repeat(64),
+        };
+        let sig = key.sign(m.message().as_bytes());
+        let verify = |m: &Update| m.verify(key.public_key().as_ref(), sig.as_ref()).is_ok();
+        assert!(verify(&m));
+        assert!(m.verify(PUBLIC_KEY, sig.as_ref()).is_err());
+        m.tag = "v1.1.1".into();
+        assert!(!verify(&m));
+        m.tag = "v1.1.0".into();
+        m.size += 1;
+        assert!(!verify(&m));
+        m.size -= 1;
+        m.hash = "b".repeat(64);
+        assert!(!verify(&m));
     }
     #[test]
     fn require_exact_payload() {

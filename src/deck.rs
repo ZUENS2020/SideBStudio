@@ -46,6 +46,8 @@ pub struct Deck {
     pub audio: Option<Audio>,
     pub loader: Option<std::sync::mpsc::Sender<Open>>,
     ticket: u64,
+    restored_ticket: Option<u64>,
+    original_track: Option<usize>,
     pending: Option<(usize, bool)>,
     pub gains: Gains,
     pub error: String,
@@ -223,6 +225,8 @@ impl Deck {
             a.store(b, Ordering::Relaxed)
         }
         let mut d = Self {
+            original_track: s.queue.get(s.cursor).copied(),
+            restored_ticket: None,
             tracks,
             s,
             view: vec![],
@@ -524,6 +528,9 @@ impl Deck {
         self.offset = pos;
         self.s.pos = pos;
         self.error = warning;
+        if self.restored_ticket.take() == Some(self.ticket) {
+            return Ok(());
+        }
         self.s.history.retain(|x| *x != i);
         self.s.history.insert(0, i);
         *self.s.counts.entry(i).or_default() += 1;
@@ -563,6 +570,16 @@ impl Deck {
     pub fn playing(&self) -> bool {
         self.pending.is_some_and(|p| p.1)
             || self.audio.as_ref().is_some_and(|a| !a.sink.is_paused())
+    }
+    pub fn resume_update(&mut self, expected: Option<&str>) -> Result<()> {
+        let i = self.current().ok_or("原曲不可用，已暂停")?;
+        if self.original_track != Some(i)
+            || expected.is_some_and(|path| path != self.tracks[i].path.as_str())
+        {
+            return Err("原曲不可用，已暂停".into());
+        }
+        self.restored_ticket = Some(self.ticket.wrapping_add(1));
+        self.start(i, self.s.pos)
     }
     pub fn toggle(&mut self) -> Result<()> {
         if let Some((_, play)) = &mut self.pending {
@@ -819,4 +836,47 @@ fn smart_filter_intersects_search_without_changing_queue() {
     d.refresh();
     assert_eq!(d.view, [0, 3]);
     assert_eq!(d.s.queue, [3, 0]);
+}
+
+#[cfg(test)]
+mod update_tests {
+    use super::*;
+    #[test]
+    fn queue_repair_never_autoplays_another_track() {
+        for (path, expected) in [("A.mp3", 0), ("A.unknown-format", 1)] {
+            let mut d = Deck::load(Connection::open_in_memory().unwrap());
+            d.write(
+                "tracks",
+                &vec![
+                    Track {
+                        path: path.into(),
+                        ..Default::default()
+                    },
+                    Track {
+                        path: "B.mp3".into(),
+                        ..Default::default()
+                    },
+                ],
+            )
+            .unwrap();
+            d.s.queue = vec![0, 1];
+            d.s.cursor = 0;
+            d.s.pos = 37.;
+            d.save();
+            d.audio = None;
+            d.save();
+            let mut restored = Deck::load(std::mem::replace(
+                &mut d.db,
+                Connection::open_in_memory().unwrap(),
+            ));
+            assert_eq!(restored.current(), Some(expected));
+            if expected == 0 {
+                assert_eq!(restored.s.pos, 37.);
+                assert!(restored.resume_update(Some("different.mp3")).is_err());
+            } else {
+                assert!(restored.resume_update(None).is_err());
+            }
+            assert!(!restored.playing());
+        }
+    }
 }

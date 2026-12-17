@@ -11,6 +11,11 @@ pub fn fetch(url: &str, limit: u64, timeout: &str) -> media::Result<Vec<u8>> {
         .args([
             "-q",
             "--fail",
+            "--location",
+            "--max-redirs",
+            "4",
+            "--proto-redir",
+            "=https",
             "--silent",
             "--proto",
             "=https",

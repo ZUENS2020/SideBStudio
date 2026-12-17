@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+import sqlite3
 import time
 import tomllib
 import winreg
@@ -118,11 +119,29 @@ def main():
         target = portable / "SideB"
         data = target / "Data"
         data.mkdir()
-        (data / "library.sqlite").write_bytes(b"preserve")
-        (target / "SideB.exe").write_bytes(b"old")
+        db = sqlite3.connect(data / "library.sqlite")
+        db.execute("CREATE TABLE kv(k TEXT PRIMARY KEY,v TEXT NOT NULL)")
+        db.executemany("INSERT INTO kv VALUES(?,?)", [
+            ("tracks", '[{"path":"A.mp3"}]'),
+            ("session", '{"queue":[0],"cursor":0,"pos":37,"lists":{"收藏":[0]}}'),
+        ])
+        db.commit()
+        db.close()
+        for relative in ("Lyrics/A.lrc", "Plugins/demo/config.json"):
+            path = data / relative
+            path.parent.mkdir(parents=True)
+            path.write_bytes(b"preserve")
+        before = {p:p.read_bytes() for p in data.rglob("*") if p.is_file()}
+        (target / "SideB.exe").write_bytes(b"unknown")
+        invoke(SETUP, f"/DIR={target}", "/SIDEBUPDATE=1", "/SIDEBPORTABLE=1", success=False)
+        (target / "SideB.exe").write_bytes(player.read_bytes())
         invoke(SETUP, f"/DIR={target}", "/SIDEBUPDATE=1", "/SIDEBPORTABLE=1")
         assert (target / "SideB.exe").read_bytes() == player.read_bytes()
-        assert (data / "library.sqlite").read_bytes() == b"preserve"
+        assert all(path.read_bytes() == original for path, original in before.items())
+        db = sqlite3.connect(data / "library.sqlite")
+        assert db.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+        assert db.execute("SELECT count(*) FROM kv").fetchone() == (2,)
+        db.close()
         assert (target / "portable.flag").exists() and not list(target.glob("unins*.exe"))
         assert registration() == info
     (app / "README.md").unlink()

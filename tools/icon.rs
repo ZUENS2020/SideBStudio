@@ -45,6 +45,30 @@ pub fn embed(svg: &str) {
     }
     #[cfg(windows)]
     {
+        // Windows accepts PNG icon resources. Rasterize once at build time.
+        let heart = "M12 21L3 12C-2 4 7 0 12 6C17 0 26 4 21 12Z";
+        for (name, path) in [
+            ("like", heart),
+            ("liked", heart),
+            ("prev", "M3 4H6V20H3Z M20 4L7 12L20 20Z"),
+            ("play", "M6 3L21 12L6 21Z"),
+            ("pause", "M5 4H10V20H5Z M14 4H19V20H14Z"),
+            ("next", "M18 4H21V20H18Z M4 4L17 12L4 20Z"),
+        ] {
+            let (fill, stroke) = match name {
+                "liked" => ("#ff375f", "#b71039"),
+                "like" => ("none", "#888891"),
+                _ => ("white", "#25252b"),
+            };
+            let weight = if name == "like" { 2.5 } else { 1.25 };
+            let svg = format!(
+                r##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"><path d="{path}" fill="{fill}" stroke="{stroke}" stroke-width="{weight}" stroke-linejoin="round"/></svg>"##
+            );
+            let tree = usvg::Tree::from_str(&svg, &usvg::Options::default()).unwrap();
+            raster(&tree, 48)
+                .save_png(out.join(format!("{name}.png")))
+                .unwrap();
+        }
         println!("cargo:rerun-if-changed=tools/SideB.manifest");
         println!("cargo:rerun-if-changed=tools/wizard.svg");
         let logo = std::str::from_utf8(&source)
@@ -97,10 +121,11 @@ pub fn embed(svg: &str) {
         let manifest = out.join("SideB.manifest");
         fs::write(&manifest, include_str!("SideB.manifest")).unwrap();
         let rc = out.join("SideB.rc");
+        let version = env::var("CARGO_PKG_VERSION").unwrap().replace('.', ",");
         fs::write(
             &rc,
             format!(
-                "1 ICON \"{}\"\r\n1 24 \"{}\"\r\n",
+                "1 ICON \"{}\"\r\n1 24 \"{}\"\r\n1 VERSIONINFO\r\nFILEVERSION {version},0\r\nPRODUCTVERSION {version},0\r\nBEGIN\r\nEND\r\n",
                 file.display().to_string().replace('\\', "/"),
                 manifest.display().to_string().replace('\\', "/")
             ),

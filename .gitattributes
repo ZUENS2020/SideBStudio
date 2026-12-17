@@ -1,3 +1,4 @@
 tools/essentials.lock.json text eol=lf
 *.ed25519 binary
 tools/official.lock.json text eol=lf
+src/update-key.pub binary

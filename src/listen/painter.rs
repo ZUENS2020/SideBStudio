@@ -305,29 +305,51 @@ impl Reader {
             ..
         } = *job;
         let pad = (fs * 0.34).round() as usize;
-        let reset = self.width != width
-            || self.height != height
-            || self.rev != job.rev
-            || self.bilingual != bilingual
-            || self.fs != fs;
+        let reset =
+            self.width != width || self.height != height || self.rev != job.rev || self.fs != fs;
         if reset {
             self.width = width;
             self.height = height;
             self.fs = fs;
             self.rev = job.rev;
-            self.bilingual = bilingual;
+            self.drawer = if bilingual { 1. } else { 0. };
             self.scale = scale;
             self.cache.clear();
             self.plates.clear();
-            self.layout = self.fonts.get_or_insert_with(Typesetter::new).measure(
+            self.full_rows = self.fonts.get_or_insert_with(Typesetter::new).measure(
                 &sheet.cues,
                 (width - 2 * pad) as f32,
                 fs,
-                bilingual,
+                true,
             );
+            self.layout.clone_from(&self.full_rows);
             self.motion = vec![RowMotion::default(); self.layout.len()];
             self.hold = 0.;
             self.last = None;
+        }
+        let previous = self.drawer;
+        let goal = if bilingual { 1. } else { 0. };
+        self.drawer = if still {
+            goal
+        } else {
+            let step = dt.min(0.032) / 0.22;
+            previous + (goal - previous).clamp(-step, step)
+        };
+        let unfolding = previous != self.drawer || self.drawer != goal;
+        if reset || unfolding {
+            // Slide the lower clip edge, retaining the shaped glyphs and word clock.
+            let open = self.drawer * self.drawer * (3. - 2. * self.drawer);
+            let mut removed = 0.;
+            for (row, full) in self.layout.iter_mut().zip(&self.full_rows) {
+                let hidden = if full.main > 0. {
+                    (full.height - full.main) * (1. - open)
+                } else {
+                    0.
+                };
+                row.height = full.height - hidden;
+                row.center = full.center - removed - hidden * 0.5;
+                removed += hidden;
+            }
         }
         let lyric = lyric_index(sheet, time);
         let active = lyric.unwrap_or_else(|| sheet.active(time));
@@ -345,7 +367,7 @@ impl Reader {
             self.hold = (self.hold - dt).max(0.);
         }
         let reading = self.hold > 0. || self.hover.is_some() || sheet.plain || job.clear;
-        let mut dirty = reset || self.redraw;
+        let mut dirty = reset || unfolding || self.redraw;
         self.redraw = false;
         let focusing = fade(&mut self.clarity, reading, dt, snap);
         dirty |= focusing;
@@ -368,9 +390,15 @@ impl Reader {
         } else {
             let first = self.layout[first_voice];
             let last = self.layout[last_voice];
-            (first.center - first.height / 2. + last.center + last.height / 2.) / 2.
+            (first.center - first.height / 2. + last.center - last.height / 2.
+                + if last.main > 0. {
+                    last.main
+                } else {
+                    last.height
+                })
+                / 2.
         };
-        let mut animating = focusing;
+        let mut animating = focusing || self.drawer != goal;
         let mut visible = vec![];
         let mut hits = vec![];
         for (i, (&m, row)) in self.layout.iter().zip(&mut self.motion).enumerate() {
@@ -387,7 +415,7 @@ impl Reader {
                 continue;
             }
             let old = row.y;
-            if snap {
+            if snap || unfolding {
                 row.y = target;
                 row.v = 0.
             } else {
@@ -447,7 +475,13 @@ impl Reader {
             let hover = if hits.contains(&i) { row.hover } else { 0. };
             let top = (row.y - m.height / 2.).round() as i32;
             let low = (top - pad as i32).max(0) as usize;
-            let high = (top + m.height.ceil() as i32 + pad as i32).max(0) as usize;
+            let full = self.full_rows[i];
+            let bottom_pad = if full.height > full.main && full.main > 0. {
+                (pad as f32 * self.drawer.powi(4)) as i32
+            } else {
+                pad as i32
+            };
+            let high = (top + m.height.ceil() as i32 + bottom_pad).max(0) as usize;
             let high = high.min(height);
             if low >= high {
                 continue;
@@ -459,7 +493,7 @@ impl Reader {
                     self.fonts
                         .as_mut()
                         .unwrap()
-                        .ink(c, m, width, pad, fs)
+                        .ink(c, full, width, pad, fs)
                         .into()
                 }))
             };
@@ -631,6 +665,48 @@ impl Reader {
 #[cfg(test)]
 mod idle_tests {
     use super::*;
+    #[test]
+    fn drawer_reverses_without_moving_the_main_line() {
+        let mut sheet = Sheet::default();
+        sheet.cues.resize_with(1, Default::default);
+        sheet.cues[0].text = "声".into();
+        sheet.cues[0].secondary = "声音".into();
+        sheet.cues[0].end = 10.;
+        let mut job = Sample {
+            update: None,
+            rev: 1,
+            time: 1.,
+            dt: 1. / 120.,
+            scale: 1.,
+            width: 500,
+            height: 768,
+            fs: 44.,
+            still: false,
+            playing: false,
+            clear: false,
+            bilingual: false,
+            redraw: false,
+            inputs: vec![],
+        };
+        let mut reader = Reader::default();
+        let mut frame = Layers::default();
+        reader.paint(&sheet, &job, &mut frame);
+        let top = reader.motion[0].y - reader.layout[0].height / 2.;
+        let body = reader.layout[0].height;
+        job.bilingual = true;
+        for _ in 0..12 {
+            reader.paint(&sheet, &job, &mut frame);
+        }
+        let partial = reader.layout[0].height;
+        assert!(partial > body && partial < reader.full_rows[0].height);
+        assert!((reader.motion[0].y - reader.layout[0].height / 2. - top).abs() < 0.01);
+        job.bilingual = false;
+        reader.paint(&sheet, &job, &mut frame);
+        assert!(reader.layout[0].height < partial && reader.layout[0].height > body);
+        job.still = true;
+        reader.paint(&sheet, &job, &mut frame);
+        assert_eq!(reader.drawer, 0.);
+    }
     #[test]
     fn mask_and_software_plate_preserve_every_coverage_value() {
         let mut data = SharedPixelBuffer::<Gray8Pixel>::new(16, 16);

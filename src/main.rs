@@ -16,6 +16,8 @@ mod market;
 mod preferences;
 #[cfg(windows)]
 mod resize_win;
+#[cfg(windows)]
+mod taskbar;
 mod updates;
 
 mod source_ui;
@@ -460,6 +462,8 @@ fn dispatch(u: &Studio, k: &str, n: i32) {
             }
             "open" => {
                 let _ = u.show();
+                #[cfg(windows)]
+                resize_win::attach(u);
                 u.window().set_minimized(false);
             }
             "outputs" => {
@@ -513,6 +517,12 @@ fn dispatch(u: &Studio, k: &str, n: i32) {
     })
 }
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    if std::env::args_os().any(|a| a == "--supervise-update") {
+        return updates::handoff::supervise().map_err(|e| e.to_string().into());
+    }
+    if !updates::handoff::can_start() {
+        return Ok(());
+    }
     let profile = home();
     std::fs::create_dir_all(&profile)?;
     // Migrate a 0.5 folder-only profile once. Never start audio on launch.
@@ -875,9 +885,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
         if std::env::args_os().any(|arg| arg == "--resume-after-update")
-            && a.d.current().is_some()
             && !a.d.playing()
-            && let Err(e) = a.d.toggle()
+            && let Err(e) =
+                a.d.resume_update(std::env::var("SIDEB_RESUME_TRACK").ok().as_deref())
         {
             a.d.error = e.to_string();
         }
@@ -936,9 +946,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     });
     listen::connect(&u, validating);
+    #[cfg(windows)]
+    taskbar::init(&u);
     u.show()?;
     #[cfg(windows)]
-    resize_win::attach(u.window());
+    resize_win::attach(&u);
 
     #[cfg(windows)]
     APP.with_borrow(|a| {
@@ -1047,6 +1059,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             });
         })
     }
+    updates::handoff::signal_ready();
     let result = slint::run_event_loop_until_quit();
     APP.with_borrow_mut(|a| {
         a.watch = None;

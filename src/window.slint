@@ -1,8 +1,8 @@
 // Custom titlebar for desktops without native macOS window controls.
 // The window manager owns drag, snap, and resize on the active monitor.
 export component TitleStrip inherits WindowMoveArea {
-    // Windows must start the OS move from the press. Waiting for the
-    // drag threshold twice loses short gestures on a frameless window.
+    // Let clicks reach Slint. Hand a real drag to Windows exactly once.
+    property <bool> moving;
     in property <bool> immediate;
     enabled: !immediate;
     callback grab();
@@ -10,11 +10,16 @@ export component TitleStrip inherits WindowMoveArea {
     out property <bool> hovering: strip.has-hover;
     strip := TouchArea {
         pointer-event(e) => {
-            if root.immediate && e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+            if e.kind == PointerEventKind.down { root.moving = false; }
+        }
+        moved => {
+            if root.immediate && self.pressed && !root.moving
+                && max(abs(self.mouse-x - self.pressed-x), abs(self.mouse-y - self.pressed-y)) >= 3px {
+                root.moving = true;
                 root.grab();
             }
         }
-        double-clicked => { root.zoom(); }
+        double-clicked => { if !root.moving { root.zoom(); } }
     }
 }
 

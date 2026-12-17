@@ -82,6 +82,9 @@ Filename: "{app}\SideB.exe"; Description: "{cm:Launch}"; WorkingDir: "{app}"; Fl
 const
   UninstallKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\SideB_is1';
 
+var
+  InstallGate: TFileStream;
+
 function Updating: Boolean;
 begin
   Result := WizardSilent and (ExpandConstant('{param:SIDEBUPDATE|0}') = '1');
@@ -115,8 +118,9 @@ begin
     if PortableUpdate then Lock := ExpandConstant('{app}\Data\instance.lock');
   end;
   if (Lock = ExpandConstant('{localappdata}\SideB\instance.lock')) and
-     not DirExists(ExtractFileDir(Lock)) then
+     not DirExists(ExtractFileDir(Lock)) and FileExists(ExpandConstant('{localappdata}\SideBStudio\library.sqlite')) then
     Lock := ExpandConstant('{localappdata}\SideBStudio\instance.lock');
+  if GetEnv('SIDEB_HOME') <> '' then Lock := AddBackslash(GetEnv('SIDEB_HOME')) + 'instance.lock';
   if not FileExists(Lock) then exit;
   try
     Stream := TFileStream.Create(Lock, fmOpenRead or fmShareExclusive);
@@ -161,7 +165,13 @@ begin
       exit;
     end;
     if PortableUpdate then begin
-      if not FileExists(Dir + '\portable.flag') then Result := CustomMessage('Unsafe');
+      if not FileExists(Dir + '\portable.flag') then Result := CustomMessage('Unsafe')
+      else if GetVersionNumbersString(Dir + '\SideB.exe', Old) then begin
+        if not StrToVersion(Old, V) or not StrToVersion('{#Version}', NewV) or
+           (ComparePackedVersion(V, NewV) > 0) then Result := CustomMessage('Older');
+      end else if CompareText(GetSHA256OfFile(Dir + '\SideB.exe'),
+          '205f4b79bfaaf766d8f8ddf490595cb75bbf990646fe21709c186d518d920cc9') <> 0 then
+        Result := CustomMessage('Unsafe');
       exit;
     end;
   end;
@@ -197,6 +207,28 @@ begin
       FindClose(Entry);
     end;
   end;
+end;
+
+procedure CurStepChanged(Step: TSetupStep);
+var
+  Path: String;
+begin
+  Path := ExpandConstant('{app}\.sideb-install.lock');
+  if Step = ssInstall then begin
+    ForceDirectories(ExtractFileDir(Path));
+    InstallGate := TFileStream.Create(Path, fmCreate);
+    if Busy then RaiseException(CustomMessage('Busy'));
+  end;
+  if (Step = ssPostInstall) and (InstallGate <> nil) then begin
+    InstallGate.Free;
+    InstallGate := nil;
+    DeleteFile(Path);
+  end;
+end;
+
+procedure DeinitializeSetup;
+begin
+  if InstallGate <> nil then InstallGate.Free;
 end;
 
 function InitializeUninstall(): Boolean;
