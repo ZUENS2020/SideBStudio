@@ -12,6 +12,7 @@ slint::slint! {
         width:760px; height:673px;
         background:@linear-gradient(97deg,#1c2b56,#538d9e 48%,#fcb16f);
         in-out property<length> rim;
+        in-out property<float> probe-opacity;
         in-out property<float> coverage:1;
         Rectangle{x:85px;y:112px;width:385px;height:55px;background:#3c2556;}
         for number in [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16]:Rectangle {
@@ -42,6 +43,10 @@ slint::slint! {
         Rectangle{x:0px;y:540px;width:140px;height:133px;background:black;}
         Rectangle{x:620px;y:540px;width:140px;height:133px;background:black;}
         if root.rim>0px:GlassPill{x:50px;y:568px;width:660px;media-coverage:1;}
+        Rectangle{opacity:root.probe-opacity;x:560px;y:32px;width:140px;height:42px;
+            border-radius:21px;backdrop-blur:11px;
+            Rectangle{background:#ffffff20;}
+        }
         Rectangle{x:88px;y:95px;width:388px;height:112px;border-radius:48px;backdrop-blur:root.rim;}
     }
 }
@@ -74,7 +79,15 @@ pub(super) fn run(u: &Studio) {
     target.show().unwrap();
     after(u, 230, move |_| {
         let scale = target.window().scale_factor();
+        let draws = liquid::draws();
         let raw = target.window().take_snapshot().unwrap();
+        assert_eq!(liquid::draws(), draws, "hidden glass sampled the backdrop");
+        target.set_probe_opacity(0.125);
+        let _ = target.window().take_snapshot().unwrap();
+        assert!(liquid::draws() > draws, "first fade frame skipped glass");
+        target.set_probe_opacity(0.);
+        let hidden = target.window().take_snapshot().unwrap();
+        assert_eq!(hidden.as_bytes(), raw.as_bytes(), "glass left stale pixels");
         save(&raw, "raw.png");
         target.set_rim(19.);
         let lens = target.window().take_snapshot().unwrap();

@@ -11,6 +11,9 @@ thread_local! {
     static ACTIVE:Cell<bool> = const { Cell::new(false) };
     static POINTER:Cell<Option<(f32,f32,bool)>> = const { Cell::new(None) };
     static SURFACES:RefCell<Vec<Rect>> = const { RefCell::new(Vec::new()) };
+    // The three playback controls and the dock. Only the immutable filter
+    // graph is shared. Each saveLayer still samples the current backdrop.
+    static FILTERS: RefCell<Vec<([f32; 10], ImageFilter)>> = const { RefCell::new(Vec::new()) };
     static EFFECT:Result<RuntimeEffect,String> = RuntimeEffect::make_for_shader(include_str!("lens.sksl"),None);
     static DRAWS:Cell<u64> = const { Cell::new(0) };
 }
@@ -91,40 +94,53 @@ pub(crate) fn filter(
     let pill = (12.999..=14.001).contains(&logical);
     let media = if pill { (logical - 13.).clamp(0., 1.) } else { 0. };
     let rim = thickness.min(radius * 0.78);
-    let result = EFFECT.with(|result| {
-        let mut builder = RuntimeShaderBuilder::new(result.as_ref().ok()?.clone());
-        builder
-            .set_uniform_float("geometry", &[half[0], half[1], radius, rim])
-            .ok()?;
-        builder
-            .set_uniform_float("pointerInfo", &[x, y, if down { 1. } else { 0. }, scale])
-            .ok()?;
-        builder.set_uniform_float("overMedia", &[media]).ok()?;
-        // Only the original content within this rounded surface and a narrow
-        // band at its boundary is needed. No whole-window offscreen pass.
-        // Put a small amount of diffusion underneath the large text-bearing
-        // surfaces only. Icons, captions and lens edges remain full resolution.
-        let sigma = if pill {
-            4.8 - 2.65 * media
-        } else if bounds.height() > 210. * scale {
-            8.0
-        } else if bounds.width() > 560. * scale {
-            4.8
-        } else {
-            0.0
-        } * scale;
-        let input = if sigma > 0. {
-            image_filters::blur((sigma, sigma), Some(skia_safe::TileMode::Clamp), None, None)
-        } else {
-            None
-        };
-        image_filters::runtime_shader_with_options(
-            &builder,
-            rim * 1.65 + 2. * scale,
-            "source",
-            input,
-            false,
-        )
+    let geometry = [half[0], half[1], radius, rim];
+    let pointer = [x, y, if down { 1. } else { 0. }, scale];
+    let key = [half[0], half[1], radius, rim, x, y, pointer[2], scale, media, pill as u8 as f32];
+    let result = FILTERS.with_borrow_mut(|filters| {
+        if let Some((_, filter)) = filters.iter().find(|(k, _)| *k == key) {
+            return Some(filter.clone());
+        }
+        let filter = EFFECT.with(|result| {
+            let mut builder = RuntimeShaderBuilder::new(result.as_ref().ok()?.clone());
+            builder
+                .set_uniform_float("geometry", &geometry)
+                .ok()?;
+            builder
+                .set_uniform_float("pointerInfo", &pointer)
+                .ok()?;
+            builder.set_uniform_float("overMedia", &[media]).ok()?;
+            // Only the original content within this rounded surface and a narrow
+            // band at its boundary is needed. No whole-window offscreen pass.
+            // Put a small amount of diffusion underneath the large text-bearing
+            // surfaces only. Icons, captions and lens edges remain full resolution.
+            let sigma = if pill {
+                4.8 - 2.65 * media
+            } else if bounds.height() > 210. * scale {
+                8.0
+            } else if bounds.width() > 560. * scale {
+                4.8
+            } else {
+                0.0
+            } * scale;
+            let input = if sigma > 0. {
+                image_filters::blur((sigma, sigma), Some(skia_safe::TileMode::Clamp), None, None)
+            } else {
+                None
+            };
+            image_filters::runtime_shader_with_options(
+                &builder,
+                rim * 1.65 + 2. * scale,
+                "source",
+                input,
+                false,
+            )
+        })?;
+        if filters.len() == 4 {
+            filters.remove(0);
+        }
+        filters.push((key, filter.clone()));
+        Some(filter)
     });
     // A clear surface has no opaque shadow caster. Clip a separate soft
     // contact shadow to the exterior. It must never tint the center of a

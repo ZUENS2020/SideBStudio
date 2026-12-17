@@ -1136,6 +1136,12 @@ impl ItemRenderer for SkiaItemRenderer<'_> {
         _size: LogicalSize,
     ) -> RenderingResult {
         let opacity = opacity_item.opacity();
+        // A zero-weight composite cannot change the destination. Avoid
+        // copying the framebuffer for hidden backdrop controls. Keep the
+        // opacity dependency so the first nonzero fade frame is rendered.
+        if opacity == 0. {
+            return RenderingResult::ContinueRenderingWithoutChildren;
+        }
         if Opacity::need_layer(item_rc, opacity) {
             let mut layer = skia_safe::canvas::SaveLayerRec::default();
             let paint = if opacity_item.wraps_backdrop_blur() {

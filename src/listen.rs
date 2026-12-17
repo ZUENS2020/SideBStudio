@@ -591,15 +591,12 @@ pub fn connect(u: &Studio, validating: bool) {
             }
             if matches!(event, WindowEvent::RedrawRequested) {
                 let start = Instant::now();
-                if !std::mem::take(&mut surface_changed)
-                    && !occluded
-                    && !window.is_minimized()
-                    && pacer.too_early(start)
-                {
+                let drawable = !occluded && !window.is_minimized() && window.is_visible();
+                if !std::mem::take(&mut surface_changed) && drawable && pacer.too_early(start) {
                     return EventResult::PreventDefault;
                 }
                 let mut again = false;
-                if !occluded && u.get_page() == 2 && window.is_visible() && !window.is_minimized() {
+                if drawable && u.get_page() == 2 {
                     APP.with_borrow(|a| {
                         let active = frame(&u, &a.d);
                         let reading = u.get_has_lyrics()
@@ -614,13 +611,7 @@ pub fn connect(u: &Studio, validating: bool) {
                         crate::validation::record(start.elapsed());
                     }
                 }
-                if pacer.arm(
-                    start,
-                    !occluded
-                        && (again || window.has_active_animations())
-                        && window.is_visible()
-                        && !window.is_minimized(),
-                ) {
+                if pacer.arm(start, drawable && (again || window.has_active_animations())) {
                     again = false;
                 }
                 if again || validating {
