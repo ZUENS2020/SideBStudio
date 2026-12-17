@@ -126,13 +126,13 @@ fn parse(store: &Store, bytes: &[u8]) -> media::Result<Listings> {
     Ok(result)
 }
 pub fn refresh(store: &Store) -> media::Result<String> {
-    let items = parse(store, &github::fetch(INDEX, 2 * 1024 * 1024, "45")?)?;
+    let items = parse(store, &github::fetch(INDEX, 2 * 1024 * 1024, 45)?)?;
     let count = items.len();
     *listings().lock().unwrap() = items;
     Ok(format!("Side B 插件市场 · {count} 个兼容插件 · GitHub"))
 }
 pub fn install(store: &Store, meta: &Manifest, pin: &Pin) -> media::Result<Manifest> {
-    let raw = github::fetch(&pin.url()?, 32 * 1024 * 1024, "45")?;
+    let raw = github::fetch(&pin.url()?, 32 * 1024 * 1024, 45)?;
     if format!("{:x}", Sha256::digest(&raw)) != pin.sha256 {
         return Err("下载校验失败，已取消安装".into());
     }

@@ -4914,7 +4914,7 @@ dependencies = [
 [[package]]
 name = "lyric-api"
 version = "1.0.0"
-source = "git+https://github.com/ZUENS2020/SideB-SDK.git?rev=a3d28aaaf699f623d74a0a507d013109cad266c6#a3d28aaaf699f623d74a0a507d013109cad266c6"
+source = "git+https://github.com/ZUENS2020/SideB-SDK.git?rev=a57a6d50ba47f8a7c68ef2ce2dc512d4627fe1d5#a57a6d50ba47f8a7c68ef2ce2dc512d4627fe1d5"
 dependencies = [
  "serde",
 ]
@@ -4922,7 +4922,7 @@ dependencies = [
 [[package]]
 name = "lyric-format"
 version = "1.0.0"
-source = "git+https://github.com/ZUENS2020/SideB-SDK.git?rev=a3d28aaaf699f623d74a0a507d013109cad266c6#a3d28aaaf699f623d74a0a507d013109cad266c6"
+source = "git+https://github.com/ZUENS2020/SideB-SDK.git?rev=a57a6d50ba47f8a7c68ef2ce2dc512d4627fe1d5#a57a6d50ba47f8a7c68ef2ce2dc512d4627fe1d5"
 dependencies = [
  "encoding_rs",
  "lyric-api",
@@ -7591,7 +7591,7 @@ checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
 
 [[package]]
 name = "side-b"
-version = "2.0.0"
+version = "2.0.1"
 dependencies = [
  "embed-resource",
  "global-hotkey",
@@ -7623,7 +7623,7 @@ dependencies = [
 
 [[package]]
 name = "sideb-engine"
-version = "2.0.0"
+version = "2.0.1"
 dependencies = [
  "dirs 6.0.0",
  "image",
@@ -7642,7 +7642,7 @@ dependencies = [
 [[package]]
 name = "sideb-media-api"
 version = "1.0.0"
-source = "git+https://github.com/ZUENS2020/SideB-SDK.git?rev=a3d28aaaf699f623d74a0a507d013109cad266c6#a3d28aaaf699f623d74a0a507d013109cad266c6"
+source = "git+https://github.com/ZUENS2020/SideB-SDK.git?rev=a57a6d50ba47f8a7c68ef2ce2dc512d4627fe1d5#a57a6d50ba47f8a7c68ef2ce2dc512d4627fe1d5"
 dependencies = [
  "serde",
 ]

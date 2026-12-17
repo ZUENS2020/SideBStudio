@@ -144,49 +144,24 @@ fn stream(
     Ok(())
 }
 
-fn download(meta: &Update, path: PathBuf, progress: impl FnMut(u64)) -> media::Result<Ready> {
+fn download(meta: &Update, path: PathBuf, mut progress: impl FnMut(u64)) -> media::Result<Ready> {
     let dir = path.parent().unwrap();
     fs::create_dir_all(dir)?;
-    let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
     let url = format!(
         "https://github.com/ZUENS2020/SideBStudio/releases/download/{}/{}",
         meta.tag,
         setup(&meta.tag)
     );
-    let signature = github::fetch(&format!("{}.sig", url.trim_end_matches(".exe")), 64, "20")?;
+    let signature = github::fetch(&format!("{}.sig", url.trim_end_matches(".exe")), 64, 40)
+        .map_err(|e| format!("获取更新签名失败 · {e}"))?;
     meta.verify(PUBLIC_KEY, &signature)?;
-    let curl = PathBuf::from(std::env::var_os("SystemRoot").ok_or("找不到系统目录")?)
-        .join("System32/curl.exe");
-    let mut child = platform::command(curl)
-        .args([
-            "-qfsSL",
-            "--proto",
-            "=https",
-            "--proto-redir",
-            "=https",
-            "--max-redirs",
-            "4",
-            "--connect-timeout",
-            "12",
-            "--max-time",
-            "300",
-            "--max-filesize",
-            &meta.size.to_string(),
-            &url,
-        ])
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .stdout(Stdio::piped())
-        .spawn()?;
-    let r = stream(child.stdout.take().unwrap(), &mut tmp, meta, progress);
-    if r.is_err() {
-        let _ = child.kill();
-    }
-    let status = child.wait()?;
-    r?;
-    if !status.success() {
-        return Err("下载失败".into());
-    }
+    let tmp = github::transfer(&url, meta.size, 300, |pipe| {
+        let mut file = tempfile::NamedTempFile::new_in(dir)?;
+        progress(0);
+        stream(pipe, &mut file, meta, &mut progress)?;
+        Ok(file)
+    })
+    .map_err(|e| format!("安装包 · {e}"))?;
     tmp.as_file().sync_all()?;
     drop(tmp.persist(&path)?);
     locked(path, meta, signature)
@@ -264,19 +239,17 @@ pub fn bind(u: &Studio) {
                         "重启安装",
                         format!("{} 已校验", meta.tag),
                     ),
-                    Err(err) => (State::Check, "重试", format!("下载或校验失败 · {err}")),
+                    Err(err) => (State::Check, "重试", err.to_string()),
                 }
             } else {
-                match github::fetch(LATEST, 1024 * 1024, "15")
-                    .ok()
-                    .and_then(|b| check(&b, VERSION))
-                {
-                    Some(Some(meta)) => {
+                match github::fetch(LATEST, 1024 * 1024, 30).map(|b| check(&b, VERSION)) {
+                    Ok(Some(Some(meta))) => {
                         let msg = format!("发现 {} · {:.1} MB", meta.tag, meta.size as f64 / 1e6);
                         (State::Download(meta), "下载更新", msg)
                     }
-                    Some(None) => (State::Check, "检查更新", "已是最新版本".into()),
-                    None => (State::Check, "重试", "检查失败".into()),
+                    Ok(Some(None)) => (State::Check, "检查更新", "已是最新版本".into()),
+                    Ok(None) => (State::Check, "重试", "发布信息无效".into()),
+                    Err(e) => (State::Check, "重试", format!("检查更新失败 · {e}")),
                 }
             };
             let _ = w.upgrade_in_event_loop(move |u| {
@@ -326,7 +299,7 @@ mod tests {
     #[ignore = "downloads the current stable installer in a temporary directory without running it"]
     fn live_release_download() {
         let root = tempfile::tempdir().unwrap();
-        let meta = check(&github::fetch(LATEST, 1024 * 1024, "20").unwrap(), "0.0.0")
+        let meta = check(&github::fetch(LATEST, 1024 * 1024, 30).unwrap(), "0.0.0")
             .unwrap()
             .unwrap();
         let mut pct = 0;
