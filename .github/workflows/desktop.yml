@@ -48,6 +48,11 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: ./tools/build.ps1
+      - name: Exercise setup, legacy upgrade, repair and uninstall
+        if: runner.os == 'Windows'
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: python tools/installer_smoke.py
       - name: Verify archives and compare plugin catalogs
         run: python tools/verify_release.py
       - uses: actions/upload-artifact@v4

@@ -173,51 +173,24 @@ def app_resource(release, filename):
 
 
 def compile_setup(dist, files, icon):
-    resource = OUT / "setup.res"
-    shutil.copyfile(icon, resource)
-    entries = [
-        f'({json.dumps(rel)},include_bytes!(r"{src.absolute()}") as &[u8])'
-        for rel, src in files.items()
-    ]
-    (OUT / "payload.rs").write_text(
-        "&[\n" + ",\n".join(entries) + "\n]", encoding="utf8"
-    )
-    setup = dist / "SideB-Setup-x64.exe"
-    subprocess.run(
-        [
-            "rustc",
-            "--edition=2024",
-            "-C",
-            "strip=symbols",
-            "-C",
-            "target-feature=+crt-static",
-            "-O",
-            "-C", f"link-arg={resource}",
-            "tools/setup.rs",
-            "-o",
-            str(OUT / setup.name),
-        ],
-        check=True,
-    )
-    shutil.copy2(OUT / setup.name, setup)
+    from inno import compiler
+    # Only explicitly selected files can enter the installer, never a profile
+    # or a stale directory of plugins from a developer build.
     with tempfile.TemporaryDirectory(dir=OUT) as tmp:
-        install = Path(tmp) / "安装测试"
-        subprocess.run([setup, install], check=True)
-        assert not (install / "Plugins").exists() and not (install / "Data/Plugins").exists()
-        assert {p.relative_to(install).as_posix() for p in install.rglob("*")
-                if p.is_file()} == set(files) | {"Data/instance.lock"}
-        marker = install / "Data/Plugins/lyrics/disabled"
-        marker.parent.mkdir(parents=True)
-        marker.touch()
-        db = install / "Data/library.sqlite"
-        db.write_bytes(b"preserve")
-        for rel, src in files.items():
-            assert (install / rel).read_bytes() == src.read_bytes()
-        subprocess.run([setup, install], check=True)
-        assert marker.exists() and db.read_bytes() == b"preserve"
-        assert (install / "SideB.exe.previous").read_bytes() == files[
-            "SideB.exe"
-        ].read_bytes()
+        stage = Path(tmp)
+        shutil.copyfile(HERE / "tools/SideB.iss", stage / "SideB.iss")
+        entries = []
+        for name, source in sorted(files.items()):
+            if (Path(name).name != name or name.endswith(".sbp")
+                    or name in {"portable.flag", "library.sqlite"}):
+                raise ValueError(f"Invalid setup member: {name}")
+            shutil.copyfile(source, stage / name)
+            entries.append(f'Source: "{name}"; DestDir: "{{app}}"; Flags: ignoreversion')
+        (stage / "payload.iss").write_text("\n".join(entries), encoding="utf-8-sig")
+        for name in ["SideB.ico", "small.png", "wizard.png"]:
+            shutil.copyfile(icon.with_name(name), stage / name)
+        subprocess.run([compiler(), "/Qp", "/DVersion=" + VERSION, "/DArt=.",
+                        "/O" + str(dist.resolve()), "SideB.iss"], cwd=stage, check=True)
 
 
 def checksum(dist):
@@ -305,7 +278,7 @@ def main():
         assert all(p.is_file() for p in files.values())
         addon_files = {"Plugins/" + p.name: p for p in addons}
         if os_name == "windows":
-            compile_setup(dist, {**files, **windows_crt()}, app_resource(release, "SideB.lib"))
+            compile_setup(dist, {**files, **windows_crt()}, app_resource(release, "SideB.ico"))
             (tmp / "portable.flag").touch()
             files["portable.flag"] = tmp / "portable.flag"
         if os_name == "macos":

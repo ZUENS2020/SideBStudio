@@ -46,6 +46,27 @@ pub fn embed(svg: &str) {
     #[cfg(windows)]
     {
         println!("cargo:rerun-if-changed=tools/SideB.manifest");
+        println!("cargo:rerun-if-changed=tools/wizard.svg");
+        let logo = std::str::from_utf8(&source)
+            .unwrap()
+            .split_once('>')
+            .unwrap()
+            .1
+            .split("</svg>")
+            .next()
+            .unwrap();
+        let grooves = (113..273)
+            .step_by(3)
+            .map(|r| format!(r#"<circle r="{r}" stroke-width="0.6"/>"#))
+            .collect::<String>();
+        let art = include_str!("wizard.svg")
+            .replace("{{logo}}", logo)
+            .replace("{{grooves}}", &grooves);
+        let panel = usvg::Tree::from_str(&art, &usvg::Options::default()).unwrap();
+        let mut pix = Pixmap::new(656, 1256).unwrap();
+        resvg::render(&panel, Transform::identity(), &mut pix.as_mut());
+        pix.save_png(out.join("wizard.png")).unwrap();
+        raster(&tree, 192).save_png(out.join("small.png")).unwrap();
         let sizes = [16u32, 20, 24, 28, 32, 40, 48, 64, 96, 128, 256];
         let mut icon = vec![0, 0, 1, 0, sizes.len() as u8, 0];
         let mut body = vec![];
@@ -97,10 +118,15 @@ pub fn embed(svg: &str) {
         let dest = PathBuf::from(dest);
         fs::create_dir_all(&dest).unwrap();
         #[cfg(target_os = "macos")]
-        let resource = "SideB.icns";
+        let resources = ["SideB.icns", "SideB.icon-source.svg"];
         #[cfg(windows)]
-        let resource = "SideB.lib";
-        for file in [resource, "SideB.icon-source.svg"] {
+        let resources = [
+            "SideB.ico",
+            "wizard.png",
+            "small.png",
+            "SideB.icon-source.svg",
+        ];
+        for file in resources {
             fs::copy(out.join(file), dest.join(file)).unwrap();
         }
     }

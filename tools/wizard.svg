@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="656" height="1256" viewBox="0 0 328 628">
+ <defs>
+  <linearGradient id="paper" x2=".22" y2="1">
+   <stop stop-color="#ff8277"/><stop offset=".47" stop-color="#fa2456"/><stop offset="1" stop-color="#780937"/>
+  </linearGradient>
+  <radialGradient id="disc">
+   <stop stop-color="#290f28"/><stop offset=".55" stop-color="#161425"/><stop offset=".94" stop-color="#32152c"/><stop offset="1" stop-color="#12101c"/>
+  </radialGradient>
+  <linearGradient id="shine" x2=".83" y2=".44">
+   <stop stop-color="#ffeffd" stop-opacity="0"/><stop offset=".27" stop-color="#ffeffd" stop-opacity=".05"/>
+   <stop offset=".46" stop-color="#ffeffd" stop-opacity=".27"/><stop offset=".58" stop-color="#ffeffd" stop-opacity=".04"/>
+   <stop offset="1" stop-color="#ffeffd" stop-opacity="0"/>
+  </linearGradient>
+ </defs>
+ <rect width="328" height="628" fill="url(#paper)"/>
+ <g fill="none" stroke="white" stroke-opacity=".25">
+  <circle cx="230" cy="350" r="306"/><circle cx="230" cy="350" r="311"/>
+  <circle cx="230" cy="350" r="322"/><circle cx="230" cy="350" r="352"/>
+ </g>
+ <g transform="translate(230 350)">
+  <circle cy="15" r="279" fill="#510421" opacity=".35"/>
+  <circle r="279" fill="url(#disc)" stroke="#ffadbf" stroke-width="1.5"/>
+  <g stroke="#ffdae6" stroke-opacity=".16" fill="none">{{grooves}}</g>
+  <circle r="275" fill="url(#shine)"/>
+  <circle r="105" fill="#14101a"/><circle r="100" fill="#fff7ef"/>
+  <g transform="translate(-66 -66) scale(.515625)">{{logo}}</g>
+ </g>
+</svg>

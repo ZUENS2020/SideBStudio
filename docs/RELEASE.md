@@ -31,3 +31,16 @@
 Desktop 工作流按目标预取并验证基础包。发行打包直接读取固定提交上的插件，重新计算实际分发的原生清单指纹。安装程序、便携包和可选插件压缩包均排除四个基础插件。首次启动按 Essentials 主分支清单下载，如清单不可用则使用构建时锁定的提交和摘要。验证程序拒绝缺包、多包、摘要不符或未受信任的构建。
 
 同步依赖时运行 `python tools/pin_plugins.py <官方发行提交> <官方源码提交> <Essentials提交>`。核对差异后运行 `./tools/build.ps1`。签名密钥仅由官方插件发布者管理，主程序 CI 无需密钥。
+
+## Windows 安装器
+
+采用 Inno Setup 7.1.1 x64。打包时在 target 中准备固定 SHA-256 的便携编译器。安装器支持简体中文和英语，不请求管理员权限，按当前用户注册卸载项。应用安装目录与用户数据目录相互独立。升级和卸载前从托盘退出播放器，安装器不会终止播放进程。
+
+静默部署使用 Inno Setup 原生参数，旧版自定义的 `--quiet` 已停用。
+
+```powershell
+$process = Start-Process -FilePath '.\SideB-Setup-x64.exe' -ArgumentList '/SP-','/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait -PassThru
+if ($process.ExitCode -ne 0) { throw "安装失败 $($process.ExitCode)" }
+```
+
+安装日志自动记录在系统临时目录，指定日志文件可用 `/LOG="文件路径"`。静默安装不启动播放器。CI 仅在 GitHub 托管的临时 Windows 环境中执行实际安装、旧版迁移、占用拦截、覆盖修复和卸载测试。安装与卸载不会请求插件下载，首启策略由播放器管理。
