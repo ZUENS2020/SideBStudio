@@ -815,6 +815,13 @@ pub fn refresh() -> Shared {
     *registry().write().unwrap() = list.clone();
     list
 }
+/// Probe capabilities without cloning a plugin manifest or its paths.
+pub fn has_any(kinds: &[&str]) -> bool {
+    current()
+        .iter()
+        .any(|p| p.active() && kinds.contains(&p.info.kind.as_str()))
+}
+
 pub fn by_kind(kind: &str) -> Option<Plugin> {
     current()
         .iter()

@@ -10,7 +10,7 @@ use std::{
     time::Duration,
 };
 pub fn catalog() -> Vec<String> {
-    if crate::plugins::by_kind("effects").is_none() {
+    if !crate::plugins::has_any(&["effects"]) {
         return vec![];
     }
     let mut result: Vec<_> = std::fs::read_dir(home().join("effects"))
@@ -127,7 +127,7 @@ impl<S: Source<Item = f32>> Iterator for Filter<S> {
         }
         if self.at == 0 {
             let mut n = 0;
-            for (i, chunk) in self.input.chunks_exact_mut(4).enumerate() {
+            for (i, chunk) in self.input.as_chunks_mut::<4>().0.iter_mut().enumerate() {
                 let value = self.src.next();
                 if value.is_some() {
                     n = i + 1

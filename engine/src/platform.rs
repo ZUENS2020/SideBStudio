@@ -15,7 +15,7 @@ pub fn app_dir() -> PathBuf {
         .to_owned()
 }
 pub fn home() -> PathBuf {
-    let dir = env::var_os("SIDEB_HOME")
+    env::var_os("SIDEB_HOME")
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
         .or_else(|| {
@@ -35,8 +35,7 @@ pub fn home() -> PathBuf {
                 }
             })
         })
-        .unwrap_or_else(|| app_dir().join("Data"));
-    dir
+        .unwrap_or_else(|| app_dir().join("Data"))
 }
 
 pub fn key(path: &str) -> String {

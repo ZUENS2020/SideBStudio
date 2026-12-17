@@ -133,7 +133,7 @@ fn context(u: &Studio, d: &Deck, event: &str, selected: bool) -> Value {
     let index = if selected {
         d.preview()
     } else {
-        d.current().or(d.preview())
+        d.current_or_preview()
     };
     let track = index.and_then(|i| {
         d.tracks.get(i).map(|t| {
@@ -347,7 +347,7 @@ pub fn notify(u: &Studio, d: &Deck, extra: Option<&'static str>) {
         let Some(h) = state.as_mut() else { return };
         let mut events = vec![];
         let old = &h.last;
-        let track = d.current().or(d.preview());
+        let track = d.current_or_preview();
         if !old.initialized {
             events.push("app.ready");
         }

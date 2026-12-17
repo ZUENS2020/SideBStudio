@@ -11,9 +11,7 @@ use std::{path::Path, time::Duration};
 
 const MAX: usize = 16 * 1024 * 1024;
 pub fn enabled() -> bool {
-    plugins::by_kind("lyrics").is_some()
-        || plugins::by_kind("js-lyrics").is_some()
-        || plugins::by_kind("js-provider").is_some()
+    plugins::has_any(&["lyrics", "js-lyrics", "js-provider"])
 }
 pub fn suffixes() -> Vec<String> {
     let mut list: Vec<_> = plugins::current()

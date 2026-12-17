@@ -60,7 +60,7 @@ impl<S: Source<Item = f32>> Iterator for Eq<S> {
     type Item = f32;
     fn next(&mut self) -> Option<f32> {
         let mut x = self.inner.next()?;
-        if self.n % 1024 == 0 {
+        if self.n.is_multiple_of(1024) {
             // A single relaxed store per block keeps visualization off the audio callback.
             self.level
                 .store((self.energy / 1024.).sqrt().to_bits(), Ordering::Relaxed);

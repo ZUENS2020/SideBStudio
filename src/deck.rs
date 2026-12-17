@@ -125,18 +125,18 @@ pub fn scan(mut roots: Vec<String>, old: Vec<Track>) -> Vec<Track> {
         all.sort();
         let mut changed = vec![];
         for p in all {
-            let stamp = std::fs::metadata(&p)
-                .and_then(|m| m.modified())
-                .ok()
-                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                .map(|x| x.as_millis() as u64)
-                .unwrap_or(0);
             let id = *map
                 .entry(std::path::PathBuf::from(key(&p)))
                 .or_insert(data.len());
             if data.get(id).is_some_and(|t| !t.offline) {
                 continue; // Already scanned through an overlapping folder.
             }
+            let stamp = std::fs::metadata(&p)
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|x| x.as_millis() as u64)
+                .unwrap_or(0);
             let sidecar = !lyrics.is_empty()
                 && lyrics.contains(&key(&std::path::Path::new(&p)
                     .with_extension("")
@@ -167,10 +167,17 @@ pub fn scan(mut roots: Vec<String>, old: Vec<Track>) -> Vec<Track> {
     }
     data
 }
+impl Default for Deck {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl Deck {
     pub fn new() -> Self {
-        std::fs::create_dir_all(home()).expect("data directory");
-        Self::load(Connection::open(home().join("library.sqlite")).unwrap())
+        let dir = home();
+        std::fs::create_dir_all(&dir).expect("data directory");
+        Self::load(Connection::open(dir.join("library.sqlite")).unwrap())
     }
     pub fn load(db: Connection) -> Self {
         db.execute_batch("CREATE TABLE IF NOT EXISTS kv(k TEXT PRIMARY KEY,v TEXT NOT NULL)")
@@ -305,6 +312,10 @@ impl Deck {
     pub fn preview(&self) -> Option<usize> {
         self.view.get(self.focus).copied()
     }
+    /// The playing track takes precedence over the library selection.
+    pub fn current_or_preview(&self) -> Option<usize> {
+        self.current().or_else(|| self.preview())
+    }
     pub fn refresh_lyric_filter(&mut self) {
         let tests_lyrics =
             |q: &str| q.contains("有歌词") || q.to_ascii_lowercase().contains("has:lyrics");
@@ -319,11 +330,14 @@ impl Deck {
         }
     }
     pub fn listed_lyrics(&self, t: &Track) -> bool {
-        (cfg!(test) || crate::lyrics::enabled())
-            && (t.sidecar || t.embedded == Some(true) || self.s.lyric_files.contains_key(&t.path))
+        (cfg!(test) || crate::lyrics::enabled()) && self.has_lyrics(t)
     }
-    pub fn refresh(&mut self) {
-        let mut list = match self.kind.as_str() {
+
+    pub fn has_lyrics(&self, t: &Track) -> bool {
+        t.sidecar || t.embedded == Some(true) || self.s.lyric_files.contains_key(&t.path)
+    }
+    fn source_ids(&self) -> Vec<usize> {
+        match self.kind.as_str() {
             ALL => self
                 .collection
                 .and_then(|i| self.collections.get(i))
@@ -338,36 +352,36 @@ impl Deck {
             }
             "最近添加" => (0..self.tracks.len()).rev().take(100).collect(),
             k => self.s.lists.get(k).cloned().unwrap_or_default(),
-        };
-        if let Some(rule) = self.s.rules.get(&self.kind) {
-            let rule = rule.to_lowercase();
-            list = (0..self.tracks.len())
-                .filter(|i| {
-                    crate::lists::matches(
-                        &self.tracks[*i],
-                        &rule,
-                        *self.s.counts.get(i).unwrap_or(&0),
-                        self.listed_lyrics(&self.tracks[*i]),
-                    )
-                })
-                .collect()
         }
-        let q = self.query.trim().to_lowercase();
-        list.retain(|i| {
-            self.tracks.get(*i).is_some_and(|t| {
-                if t.offline {
-                    return false;
-                }
-                q.is_empty()
-                    || crate::lists::matches(
-                        t,
-                        &q,
-                        *self.s.counts.get(i).unwrap_or(&0),
-                        self.listed_lyrics(t),
-                    )
-            })
-        });
-        self.view = list;
+    }
+
+    pub fn refresh(&mut self) {
+        use crate::query::Query;
+        let rule = self.s.rules.get(&self.kind).map(|r| r.to_lowercase());
+        let query = self.query.trim().to_lowercase();
+        let filters = [
+            rule.as_deref().map(Query::parse),
+            (!query.is_empty()).then(|| Query::parse(&query)),
+        ];
+        let lyrics_enabled = std::cell::LazyCell::new(|| cfg!(test) || crate::lyrics::enabled());
+        let keep = |&i: &usize| {
+            let Some(track) = self.tracks.get(i).filter(|t| !t.offline) else {
+                return false;
+            };
+            let plays = || self.s.counts.get(&i).copied().unwrap_or_default();
+            let lyrics = || *lyrics_enabled && self.has_lyrics(track);
+            filters
+                .iter()
+                .flatten()
+                .all(|filter| filter.matches(track, plays, lyrics))
+        };
+        self.view = if rule.is_some() {
+            (0..self.tracks.len()).filter(keep).collect()
+        } else {
+            let mut ids = self.source_ids();
+            ids.retain(keep);
+            ids
+        };
         self.focus = self.focus.min(self.view.len().saturating_sub(1))
     }
     pub fn browse(&mut self, n: i32) {
@@ -644,7 +658,7 @@ impl Deck {
                 }
             }
             "verse" | "jump" => {
-                let id = self.current().or(self.preview());
+                let id = self.current_or_preview();
                 if self.lyric_id != id {
                     self.load_sheet(id);
                 }
@@ -779,4 +793,30 @@ fn sidecar_filter_tracks_new_and_removed_files_without_retagging_audio() {
     assert_eq!(d.view, [0]);
     std::fs::remove_file(song).unwrap();
     std::fs::remove_dir(root).unwrap();
+}
+
+#[test]
+fn smart_filter_intersects_search_without_changing_queue() {
+    let mut d = Deck::load(Connection::open_in_memory().unwrap());
+    d.tracks = ["夜", "夜空", "夜曲", "Day"]
+        .into_iter()
+        .enumerate()
+        .map(|(i, title)| Track {
+            title: title.into(),
+            sidecar: i != 1,
+            offline: i == 2,
+            ..Default::default()
+        })
+        .collect();
+    d.s.queue = vec![3, 0];
+    d.kind = "smart".into();
+    d.s.rules.insert(d.kind.clone(), "HAS:LYRICS".into());
+    d.query = " 夜 ".into();
+    d.refresh();
+    assert_eq!(d.view, [0]);
+    assert_eq!(d.current_or_preview(), Some(3));
+    d.query.clear();
+    d.refresh();
+    assert_eq!(d.view, [0, 3]);
+    assert_eq!(d.s.queue, [3, 0]);
 }

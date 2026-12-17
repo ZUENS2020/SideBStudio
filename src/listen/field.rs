@@ -487,7 +487,9 @@ mod tests {
             let mut reference = vec![0; CHANNELS];
             field.sample(&mut reference);
             let error = bytes
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .flat_map(|px| &px[..3])
                 .zip(reference)
                 .map(|(&v, r)| f32::from(v.abs_diff(((u32::from(r) + 128) >> 8) as u8)))

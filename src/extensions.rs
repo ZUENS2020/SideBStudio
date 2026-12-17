@@ -347,7 +347,7 @@ pub fn refresh_features(u: &Studio) {
     crate::hooks::configure(u);
     u.set_can_read(side_b::lyrics::enabled());
     u.set_can_script(!scripts::available().is_empty());
-    u.set_can_effect(plugins::by_kind("effects").is_some());
+    u.set_can_effect(plugins::has_any(&["effects"]));
 }
 pub fn manage(u: &Studio, op: String, id: String, host: String, paths: Option<Vec<PathBuf>>) {
     if u.get_installing() {

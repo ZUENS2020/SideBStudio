@@ -7,6 +7,7 @@ pub mod deck;
 pub mod jewel;
 
 mod lists;
+mod query;
 
 pub mod scripts;
 

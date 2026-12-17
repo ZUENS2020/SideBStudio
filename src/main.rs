@@ -1,12 +1,15 @@
 #![windows_subsystem = "windows"]
 mod cadence;
 mod commands;
+#[cfg(windows)]
+mod desktop_win;
 mod drop_files;
 mod essentials;
 mod extensions;
 mod github;
 mod glass;
 mod hooks;
+mod library_tasks;
 mod library_ui;
 mod listen;
 mod market;
@@ -19,13 +22,15 @@ mod source_ui;
 mod ui;
 #[cfg(feature = "view-tests")]
 mod validation;
+
+use library_tasks::{FileRequest, accept, load_lyric_cache, rescan, watch};
 use side_b::{deck::*, media};
 use side_b::{
     platform::{self, Playback},
     plugins, scripts,
 };
 use slint::{ComponentHandle, Model, ModelRc, SharedPixelBuffer, Timer, TimerMode, VecModel};
-use std::{cell::RefCell, sync::atomic::Ordering, time::Duration};
+use std::{cell::RefCell, time::Duration};
 use ui::*;
 struct App {
     d: Deck,
@@ -36,6 +41,7 @@ struct App {
     rescan_pending: bool,
     pending: Option<Playback>,
     watch: Option<notify::RecommendedWatcher>,
+    scan_delay: Timer,
     settings_from: i32,
     mini_from: i32,
     previous: slint::LogicalSize,
@@ -45,11 +51,37 @@ struct App {
     #[cfg(windows)]
     reclaim: Timer,
 }
-thread_local! {static APP:RefCell<App>=RefCell::new(App{d:Deck::new(),shelf:Default::default(),files:Default::default(),playlist_paths:Vec::new(),pending:None,scanning:false,rescan_pending:false,watch:None,mini_from:12,settings_from:12,return_zoomed:false,listening:false,retire:Timer::default(),#[cfg(windows)] reclaim:Timer::default(),previous:slint::LogicalSize::new(1180.,758.)});}
+impl App {
+    fn new() -> Self {
+        Self {
+            d: Deck::new(),
+            shelf: Default::default(),
+            files: Default::default(),
+            playlist_paths: Vec::new(),
+            pending: None,
+            scanning: false,
+            rescan_pending: false,
+            watch: None,
+            scan_delay: Timer::default(),
+            mini_from: 12,
+            settings_from: 12,
+            return_zoomed: false,
+            listening: false,
+            retire: Timer::default(),
+            #[cfg(windows)]
+            reclaim: Timer::default(),
+            previous: slint::LogicalSize::new(1180., 758.),
+        }
+    }
+}
+
+thread_local! {
+    static APP: RefCell<App> = RefCell::new(App::new());
+}
+
 fn progress(u: &Studio, d: &Deck) {
     let end = d
-        .current()
-        .or(d.preview())
+        .current_or_preview()
         .map(|i| d.tracks[i].seconds)
         .unwrap_or(0.);
     listen::time_labels(u, d, d.playback_time(), end);
@@ -137,7 +169,7 @@ fn sync(u: &Studio, a: &mut App) {
     u.set_mode(["列表循环", "单曲循环", "随机播放", "顺序播放"][d.s.mode.min(3)].into());
     u.set_volume(d.s.volume);
     let view = d.preview().map(|i| &d.tracks[i]);
-    let actual = d.current().or(d.preview()).map(|i| &d.tracks[i]);
+    let actual = d.current_or_preview().map(|i| &d.tracks[i]);
     u.set_actual(
         actual
             .map(|t| t.title.as_str())
@@ -189,215 +221,6 @@ fn sync(u: &Studio, a: &mut App) {
         );
     }
     hooks::notify(u, &a.d, None);
-}
-fn watch(u: &Studio, a: &mut App) {
-    use notify::{RecursiveMode, Watcher};
-    let weak = u.as_weak();
-    let timer = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
-    if let Ok(mut watcher) =
-        notify::recommended_watcher(move |ev: notify::Result<notify::Event>| {
-            let Ok(event) = ev else { return };
-            if event.kind.is_access() {
-                return;
-            }
-            if event
-                .paths
-                .iter()
-                .any(|p| p.file_name().is_some_and(|n| n == "activate"))
-            {
-                let _ = weak.upgrade_in_event_loop(|u| dispatch(&u, "open", 0));
-                return;
-            }
-            if !event.paths.iter().any(|p| {
-                media::supported(p)
-                    || p.is_dir()
-                    || plugins::current().iter().any(|plugin| {
-                        plugin.active()
-                            && plugin.info.suffixes.iter().any(|s| {
-                                p.to_string_lossy()
-                                    .to_lowercase()
-                                    .ends_with(&format!(".{s}"))
-                            })
-                    })
-            }) {
-                return;
-            }
-            let latest = timer.clone();
-            let id = timer.fetch_add(1, Ordering::Relaxed) + 1;
-            let _ = weak.upgrade_in_event_loop(move |u| {
-                Timer::single_shot(Duration::from_millis(900), move || {
-                    if latest.load(Ordering::Relaxed) == id {
-                        APP.with_borrow_mut(|a| rescan(&u, a))
-                    }
-                });
-            });
-        })
-    {
-        let _ = watcher.watch(&home(), RecursiveMode::NonRecursive);
-        for p in &a.d.s.roots {
-            let _ = watcher.watch(p.as_ref(), RecursiveMode::Recursive);
-        }
-        if !a.d.s.lyric_directory.is_empty() {
-            let _ = watcher.watch(a.d.s.lyric_directory.as_ref(), RecursiveMode::Recursive);
-        }
-        a.watch = Some(watcher)
-    }
-}
-fn rescan(u: &Studio, a: &mut App) {
-    if a.files.copying.is_some() {
-        return;
-    }
-    if a.scanning {
-        a.rescan_pending = true;
-        return;
-    }
-    a.scanning = true;
-    let w = u.as_weak();
-    let roots = a.d.s.roots.clone();
-    let old = a.d.tracks.clone();
-    std::thread::spawn(move || {
-        let data = scan(roots, old);
-        let _ = w.upgrade_in_event_loop(move |u| {
-            APP.with_borrow_mut(|a| {
-                a.scanning = false;
-                if std::mem::take(&mut a.rescan_pending) {
-                    rescan(&u, a);
-                    return;
-                }
-                if a.d.tracks != data {
-                    a.shelf.reset_art();
-                }
-                a.d.install(data);
-                a.files.prune(&a.d);
-                hooks::notify(&u, &a.d, Some("library.changed"));
-                if let Some(p) = a.pending.take()
-                    && !accept(&mut a.d, &p)
-                {
-                    a.pending = Some(p);
-                }
-                let id = a.d.current().or(a.d.preview());
-                if u.get_page() == 2 {
-                    listen::read_sheet(&u, &mut a.d, id)
-                } else {
-                    a.d.lyric_id = None;
-                    side_b::lyrics::invalidate();
-                    u.set_matching(false);
-                }
-                if u.get_page() == 11 || (u.get_page() == 2 && a.shelf.listening_from == 11) {
-                    a.shelf
-                        .detail_ids
-                        .retain(|id| a.d.tracks.get(*id).is_some_and(|t| !t.offline));
-                    a.d.view = a.shelf.detail_ids.clone();
-                }
-                sync(&u, a);
-            })
-        });
-    });
-}
-fn folder(u: &Studio, mode: String, for_track: Option<String>) {
-    let w = u.as_weak();
-    std::thread::spawn(move || {
-        let dialog = rfd::FileDialog::new();
-        let selected = match mode.as_str() {
-            "lyric-dir" => dialog.set_title("选择歌词导出目录").pick_folder(),
-            "attach" => dialog
-                .set_title("选择本地歌词")
-                .add_filter("歌词", &["lrc", "ttml", "yrc", "txt", "json"])
-                .pick_file(),
-            "import" => dialog
-                .add_filter("歌单", &["m3u", "m3u8", "pls"])
-                .pick_file(),
-            "export" => dialog
-                .add_filter("M3U8", &["m3u8"])
-                .set_file_name("Side B.m3u8")
-                .save_file(),
-            _ => return,
-        };
-        let Some(file) = selected.and_then(|p| p.into_os_string().into_string().ok()) else {
-            return;
-        };
-        let valid = mode != "attach" || side_b::lyrics::file(file.as_ref()).is_some();
-        let _ = w.upgrade_in_event_loop(move |u| {
-            APP.with_borrow_mut(|a| {
-                match mode.as_str() {
-                    "lyric-dir" => {
-                        a.d.s.lyric_directory = file;
-                        a.d.save();
-                        watch(&u, a);
-                        a.d.lyric_id = None;
-                        rescan(&u, a);
-                    }
-                    "attach" => {
-                        if valid && let Some(track) = for_track {
-                            let current = a.d.current().or(a.d.preview());
-                            let shown = current.is_some_and(|i| a.d.tracks[i].path == track);
-                            a.d.s.lyric_files.insert(track, file);
-                            a.d.save();
-                            a.d.refresh_lyric_filter();
-                            if shown {
-                                listen::read_sheet(&u, &mut a.d, current);
-                                u.set_show_words(true);
-                            }
-                        } else {
-                            a.d.error = "无法读取歌词，请检查文件编码和时间标签".into()
-                        }
-                    }
-                    "import" | "export" => {
-                        let result = if mode == "import" {
-                            a.d.import(file.as_ref())
-                        } else {
-                            a.d.export(file.as_ref())
-                        };
-                        a.d.error = match result {
-                            Ok(()) => "歌单操作完成".into(),
-                            Err(e) => e.to_string(),
-                        };
-                    }
-                    _ => return,
-                }
-                sync(&u, a)
-            })
-        });
-    });
-}
-fn load_lyric_cache(u: &Studio, a: &App) {
-    if u.get_cache_loading() {
-        return;
-    }
-    u.set_cache_loading(true);
-    u.set_cache_path(
-        side_b::lyrics::cache_directory()
-            .to_string_lossy()
-            .as_ref()
-            .into(),
-    );
-    let rows =
-        a.d.tracks
-            .iter()
-            .filter_map(side_b::lyrics::cache_metadata)
-            .collect();
-    let weak = u.as_weak();
-    std::thread::spawn(move || {
-        let result = side_b::lyrics::cache_files(rows);
-        let _ = weak.upgrade_in_event_loop(move |u| {
-            u.set_cache_loading(false);
-            match result {
-                Ok(names) => {
-                    u.set_cache_note("暂无缓存歌词".into());
-                    u.set_cache_names(ModelRc::new(VecModel::from(
-                        names
-                            .into_iter()
-                            .map(slint::SharedString::from)
-                            .collect::<Vec<_>>(),
-                    )));
-                }
-                Err(err) => {
-                    u.set_cache_names(ModelRc::default());
-                    u.set_cache_note(format!("无法读取歌词缓存 · {err}").into());
-                }
-            }
-        });
-    });
 }
 fn dispatch(u: &Studio, k: &str, n: i32) {
     if k == "minimize" {
@@ -459,7 +282,7 @@ fn dispatch(u: &Studio, k: &str, n: i32) {
             "group-actions" | "track-actions" => commands::show(u, a, k == "track-actions", n),
             "save-now" | "save-tile" | "save-queue" | "save-slot" => {
                 let ids = match k {
-                    "save-now" => a.d.current().or(a.d.preview()).into_iter().collect(),
+                    "save-now" => a.d.current_or_preview().into_iter().collect(),
                     "save-tile" => a.shelf.source.get(n as usize).cloned().unwrap_or_default(),
                     "save-queue" => a.d.s.queue.clone(),
                     _ => a.d.s.queue.get(n as usize).copied().into_iter().collect(),
@@ -478,11 +301,11 @@ fn dispatch(u: &Studio, k: &str, n: i32) {
                 a.d.error = "请在设置 → 插件中安装歌词来源".into();
             }
             "attach" | "reload" => {
-                let id = a.d.current().or(a.d.preview());
+                let id = a.d.current_or_preview();
                 if let Some(i) = id {
                     let path = a.d.tracks[i].path.clone();
                     if k == "attach" {
-                        folder(u, k.into(), Some(path));
+                        FileRequest::AttachLyrics(path).open(u);
                         return;
                     }
                     a.d.s.lyric_files.remove(&path);
@@ -620,7 +443,7 @@ fn dispatch(u: &Studio, k: &str, n: i32) {
                 }
             }
             "folder" => source_ui::choose_folders(u),
-            "lyric-dir" => folder(u, k.into(), None),
+            "lyric-dir" => FileRequest::LyricDirectory.open(u),
             _ if source_ui::action(u, a, k, n as usize) => {}
             "clear-lyrics-dir" => {
                 a.d.s.lyric_directory.clear();
@@ -689,96 +512,14 @@ fn dispatch(u: &Studio, k: &str, n: i32) {
         }
     })
 }
-#[cfg(windows)]
-fn tray(u: &Studio) -> Option<tray_icon::TrayIcon> {
-    use tray_icon::{menu::*, *};
-    let menu = Menu::new();
-    for (k, v) in [
-        ("open", "打开 Side B"),
-        ("toggle", "播放 / 暂停"),
-        ("prev", "上一首"),
-        ("next", "下一首"),
-        ("quit", "退出"),
-    ] {
-        menu.append(&MenuItem::with_id(k, v, true, None)).ok()?;
-    }
-    let pixels = include_bytes!(concat!(env!("OUT_DIR"), "/tray.rgba"));
-    let icon = tray_icon::Icon::from_rgba(pixels.to_vec(), 32, 32).ok()?;
-    let tr = TrayIconBuilder::new()
-        .with_tooltip("Side B")
-        .with_menu(Box::new(menu))
-        .with_icon(icon)
-        .build()
-        .ok()?;
-    let w = u.as_weak();
-    MenuEvent::set_event_handler(Some(move |e: MenuEvent| {
-        let _ = w.upgrade_in_event_loop(move |u| {
-            if e.id.0 == "prev" {
-                dispatch(&u, "next", -1)
-            } else {
-                dispatch(&u, &e.id.0, 1)
-            }
-        });
-    }));
-    Some(tr)
-}
-#[cfg(windows)]
-fn shortcuts(u: &Studio) -> Option<global_hotkey::GlobalHotKeyManager> {
-    use global_hotkey::{hotkey::*, *};
-    let manager = GlobalHotKeyManager::new().ok()?;
-    let mut ids = vec![];
-    for (code, step) in [(Code::KeyJ, -1), (Code::KeyK, 0), (Code::KeyL, 1)] {
-        let key = HotKey::new(Some(Modifiers::CONTROL | Modifiers::ALT), code);
-        if manager.register(key).is_ok() {
-            ids.push((key.id(), step));
-        }
-    }
-    let w = u.as_weak();
-    GlobalHotKeyEvent::set_event_handler(Some(move |e: GlobalHotKeyEvent| {
-        if e.state == HotKeyState::Pressed {
-            if let Some(&(_, step)) = ids.iter().find(|v| v.0 == e.id) {
-                let _ = w.upgrade_in_event_loop(move |u| {
-                    dispatch(&u, if step == 0 { "toggle" } else { "next" }, step)
-                });
-            }
-        }
-    }));
-    Some(manager)
-}
-fn accept(d: &mut Deck, p: &Playback) -> bool {
-    if p.track.is_empty() {
-        return true;
-    }
-    let key = platform::key(&p.track);
-    let Some(index) = d
-        .tracks
-        .iter()
-        .position(|t| !t.offline && platform::key(&t.path) == key)
-    else {
-        return false;
-    };
-    if let Some(cursor) = d.s.queue.iter().position(|&n| n == index) {
-        d.s.cursor = cursor;
-    } else {
-        d.s.queue = d.view.clone();
-        d.s.cursor = d.s.queue.iter().position(|&n| n == index).unwrap_or(0);
-    }
-    d.focus = d.view.iter().position(|&n| n == index).unwrap_or(0);
-    d.s.pos = p.seconds;
-    if p.playing
-        && let Err(e) = d.toggle()
-    {
-        d.error = e.to_string();
-    }
-    true
-}
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    std::fs::create_dir_all(home())?;
+    let profile = home();
+    std::fs::create_dir_all(&profile)?;
     // Migrate a 0.5 folder-only profile once. Never start audio on launch.
-    let incoming = (!home().join("library.sqlite").is_file()
-        && home().join("player.json").is_file())
+    let incoming = (!profile.join("library.sqlite").is_file()
+        && profile.join("player.json").is_file())
     .then(|| {
-        let mut p = Playback::read(&home().join("player.json"));
+        let mut p = Playback::read(&profile.join("player.json"));
         p.playing = false;
         p
     });
@@ -787,11 +528,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .truncate(false)
         .read(true)
         .write(true)
-        .open(home().join("instance.lock"))?;
+        .open(profile.join("instance.lock"))?;
     match lock.try_lock() {
         Ok(()) => (),
         Err(std::fs::TryLockError::WouldBlock) => {
-            std::fs::write(home().join("activate"), "show")?;
+            std::fs::write(profile.join("activate"), "show")?;
             return Ok(());
         }
         Err(std::fs::TryLockError::Error(e)) => return Err(e.into()),
@@ -982,9 +723,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         });
     }
     #[cfg(windows)]
-    let _hot = if test { None } else { shortcuts(&u) };
+    let _hot = if test {
+        None
+    } else {
+        desktop_win::shortcuts(&u)
+    };
     #[cfg(windows)]
-    let tr = if test { None } else { tray(&u) };
+    let tr = if test { None } else { desktop_win::tray(&u) };
     #[cfg(not(windows))]
     let tr: Option<()> = None;
     if tr.is_some() {
@@ -1101,7 +846,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         a.d.edit(&name, false)
                     }
                 }
-                "import" | "export" => folder(&u, k.into(), None),
+                "import" => FileRequest::ImportPlaylist.open(&u),
+                "export" => FileRequest::ExportPlaylist.open(&u),
                 _ => {
                     if let Err(e) = a.d.arrange(&k, &name) {
                         a.d.error = e.to_string()

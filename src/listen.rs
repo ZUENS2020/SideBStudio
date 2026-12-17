@@ -198,10 +198,10 @@ fn artwork(u: &Studio, path: Option<&str>) {
                 });
                 let weak = u.as_weak();
                 Timer::single_shot(Duration::from_millis(490), move || {
-                    if let Some(u) = weak.upgrade() {
-                        if u.get_dissolve() >= 0.99 {
-                            u.set_outgoing(Image::default())
-                        }
+                    if let Some(u) = weak.upgrade()
+                        && u.get_dissolve() >= 0.99
+                    {
+                        u.set_outgoing(Image::default())
                     }
                 });
             }
@@ -243,7 +243,7 @@ pub fn read_sheet(u: &Studio, d: &mut Deck, id: Option<usize>) {
         let _ = w.upgrade_in_event_loop(move |u| {
             APP.with_borrow_mut(|a| {
                 let d = &mut a.d;
-                if d.revision != rev || d.lyric_id != id || d.current().or(d.preview()) != id {
+                if d.revision != rev || d.lyric_id != id || d.current_or_preview() != id {
                     return;
                 }
                 d.lyric_note = note;
@@ -343,7 +343,7 @@ pub fn mini_clock(u: &Studio, d: &Deck) {
     }
 }
 pub fn sync(u: &Studio, d: &mut Deck) {
-    let id = d.current().or(d.preview());
+    let id = d.current_or_preview();
     if u.get_can_read()
         && (matches!(u.get_page(), 2 | 4) || d.playing())
         && (d.lyric_id != id
@@ -668,8 +668,7 @@ pub fn frame(u: &Studio, d: &Deck) -> bool {
             v.reader.redraw = true;
         }
         let duration = d
-            .current()
-            .or(d.preview())
+            .current_or_preview()
             .map(|i| d.tracks[i].seconds)
             .unwrap_or_default();
         if (p - v.last_time).abs() > 2.0 && !first {

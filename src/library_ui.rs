@@ -69,11 +69,11 @@ fn publish(u: &Studio, a: &mut App, id: usize, pic: slint::Image) {
     }
     let items = u.get_albums();
     for i in 0..items.row_count() {
-        if let Some(mut tile) = items.row_data(i) {
-            if tile.index == id as i32 {
-                tile.art = pic.clone();
-                items.set_row_data(i, tile)
-            }
+        if let Some(mut tile) = items.row_data(i)
+            && tile.index == id as i32
+        {
+            tile.art = pic.clone();
+            items.set_row_data(i, tile)
         }
     }
     if u.get_panel() {
@@ -100,7 +100,7 @@ fn publish(u: &Studio, a: &mut App, id: usize, pic: slint::Image) {
             }
         }
     }
-    if a.d.current().or(a.d.preview()) == Some(id) {
+    if a.d.current_or_preview() == Some(id) {
         u.set_cover_pending(false);
         u.set_cover(pic.clone());
         crate::glass::tint(u);
@@ -321,7 +321,7 @@ pub fn rebuild(u: &Studio, a: &mut App) {
     let d = &a.d;
     let shelf = &mut a.shelf;
     let img = |i: &usize| shelf.cache.get(i).cloned().unwrap_or_default();
-    let actual = d.current().or(d.preview());
+    let actual = d.current_or_preview();
     let mut pending: Vec<_> = actual.into_iter().collect();
     let pic = actual.as_ref().map(img).unwrap_or_default();
     u.set_cover_pending(actual.is_some_and(|i| !shelf.cache.contains_key(&i)));
@@ -361,27 +361,27 @@ pub fn rebuild(u: &Studio, a: &mut App) {
         }
     };
     u.set_heading(title.into());
-    if pg == 11 {
-        if let Some(i) = d.view.first() {
-            u.set_hero(img(i));
-            u.set_detail_by(
-                if shelf.back == 10 {
-                    "艺人"
-                } else if d.view.len() > 1 {
-                    lead(&d.tracks[*i])
-                } else {
-                    artist(&d.tracks[*i])
-                }
-                .into(),
-            )
-        }
+    if pg == 11
+        && let Some(i) = d.view.first()
+    {
+        u.set_hero(img(i));
+        u.set_detail_by(
+            if shelf.back == 10 {
+                "艺人"
+            } else if d.view.len() > 1 {
+                lead(&d.tracks[*i])
+            } else {
+                artist(&d.tracks[*i])
+            }
+            .into(),
+        )
     }
     if matches!(pg, 0 | 9 | 10 | 12 | 13) {
         let groups = groups(d, pg);
         length = groups.len();
         if pg == 12 {
             let mut picks = (0..length.min(LIMIT)).collect::<Vec<_>>();
-            picks.sort_by_key(|&i| {
+            picks.sort_by_cached_key(|&i| {
                 (
                     std::cmp::Reverse(
                         groups[i]
@@ -435,6 +435,9 @@ pub fn rebuild(u: &Studio, a: &mut App) {
         }
     } else if matches!(pg, 1 | 11) {
         shelf.chunk = shelf.chunk.min(length.saturating_sub(1) / LIMIT);
+        let enabled = cfg!(test) || side_b::lyrics::enabled();
+        let current = d.current();
+        let favorites = d.s.lists.get(FAV);
         for (i, &id) in d
             .view
             .iter()
@@ -447,7 +450,7 @@ pub fn rebuild(u: &Studio, a: &mut App) {
             rows.push(Row {
                 num: (i + 1).to_string().into(),
                 id: id as i32,
-                words: d.listed_lyrics(t),
+                words: enabled && d.has_lyrics(t),
                 art: img(&id),
                 title: t.title.as_str().into(),
                 artist: artist(t).into(),
@@ -455,12 +458,13 @@ pub fn rebuild(u: &Studio, a: &mut App) {
                 idx: i as i32,
                 selected: a.files.marked.contains(&id),
                 focused: shelf.keyboard_focus && i == d.focus && a.files.marked.is_empty(),
-                active: d.current() == Some(id),
-                fav: d.s.lists.get(FAV).is_some_and(|l| l.contains(&id)),
+                active: current == Some(id),
+                fav: favorites.is_some_and(|l| l.contains(&id)),
                 sub: clock(t.seconds).into(),
             })
         }
     }
+    let minutes = || (d.view.iter().map(|i| d.tracks[*i].seconds).sum::<f32>() / 60.).round();
     u.set_subtitle(
         match pg {
             0 | 9 => format!("{} 张专辑  ·  {} 首歌曲", length, d.view.len()),
@@ -471,12 +475,9 @@ pub fn rebuild(u: &Studio, a: &mut App) {
             1 if d.kind == ALL && d.query.is_empty() => format!(
                 "{length} 首歌曲  ·  {} 个文件夹  ·  {} 分钟",
                 d.s.roots.len(),
-                (d.view.iter().map(|i| d.tracks[*i].seconds).sum::<f32>() / 60.).round()
+                minutes()
             ),
-            _ => format!(
-                "{length} 首歌曲  ·  {} 分钟",
-                (d.view.iter().map(|i| d.tracks[*i].seconds).sum::<f32>() / 60.).round()
-            ),
+            _ => format!("{length} 首歌曲  ·  {} 分钟", minutes()),
         }
         .into(),
     );
@@ -562,7 +563,7 @@ pub fn click(u: &Studio, a: &mut App, k: &str, n: i32) -> media::Result<()> {
             let selected = if k == "like" {
                 d.view.get(i).copied()
             } else {
-                d.current().or(d.preview())
+                d.current_or_preview()
             };
             if let Some(id) = selected {
                 let fav = d.s.lists.entry(FAV.into()).or_default();

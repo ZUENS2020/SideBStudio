@@ -121,7 +121,7 @@ fn editable(t: &Track, meta: &Value, mut bundle: Bundle) -> Bundle {
     let _ = export(&file, &bundle.sheet);
     let tr = file.with_extension("t.lrc");
     if tr.is_file()
-        && plugins::by_kind("translation").is_some()
+        && plugins::has_any(&["translation"])
         && let Some(p) = tr.to_str()
         && let Some(result) = super::source(&t.path, Some(p), &lyric_api::Lookup::default())
         && !result.sheet.plain

@@ -364,10 +364,11 @@ impl Canvas<'_> {
             let hw = w / 2. - r + (r * r - dy * dy).max(0.).sqrt();
             let alpha = opacity * self.fade(y);
             let row = &mut self.pixels[y * self.width..(y + 1) * self.width];
-            for x in ((cx - hw).floor() as usize)..((cx + hw).ceil() as usize).min(self.width) {
+            let left = (cx - hw).floor() as usize;
+            let right = ((cx + hw).ceil() as usize).min(self.width);
+            for (x, pixel) in row[..right].iter_mut().enumerate().skip(left) {
                 let coverage = (hw - (x as f32 + 0.5 - cx).abs() + 0.5).clamp(0., 1.);
-                let val = (255. * alpha * coverage) as u8;
-                row[x] = val;
+                *pixel = (255. * alpha * coverage) as u8;
             }
         }
     }
@@ -479,13 +480,13 @@ impl Ink {
             // plate was painted first. Avoid reading and blending empty pixels.
             if !s.over_hover {
                 for ((px, &a), &b) in dst[left..right].iter_mut().zip(a).zip(b) {
-                    let ink = (a as u32 * (256 - weight) + b as u32 * weight) * gain >> 16;
+                    let ink = ((a as u32 * (256 - weight) + b as u32 * weight) * gain) >> 16;
                     *px = ink as u8;
                 }
                 continue;
             }
             for ((px, &a), &b) in dst[left..right].iter_mut().zip(a).zip(b) {
-                let ink = (a as u32 * (256 - weight) + b as u32 * weight) * gain >> 16;
+                let ink = ((a as u32 * (256 - weight) + b as u32 * weight) * gain) >> 16;
                 if ink > 0 {
                     *px = (ink + *px as u32 * (255 - ink) / 255) as u8
                 }
@@ -616,7 +617,7 @@ mod tests {
         }
         let render = |time, light| draw(time, light, false, 0.);
         let sharp = render(0., 0.);
-        assert!(sharp.iter().any(|p| *p == 255));
+        assert!(sharp.contains(&255));
         for time in [0., 0.25, 0.5, 1.5, 2.6, 3.5, 4.1] {
             for light in [0.15, 0.5, 1.] {
                 let live = render(time, light);
@@ -670,7 +671,9 @@ mod tests {
                 },
             );
             pixels
-                .chunks_exact(500)
+                .as_chunks::<500>()
+                .0
+                .iter()
                 .map(|line| line[tail.x0..].iter().map(|p| *p as u32).sum::<u32>())
                 .sum::<u32>()
         };

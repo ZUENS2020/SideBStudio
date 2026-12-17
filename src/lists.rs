@@ -1,35 +1,6 @@
 use crate::{deck::*, media::*};
 use std::{collections::HashMap, path::Path};
-pub fn matches(t: &Track, q: &str, plays: u32, has_lyrics: bool) -> bool {
-    q.split('|').any(|group| {
-        group.split('&').all(|part| {
-            let term = part.trim();
-            let (neg, term) = term
-                .strip_prefix('!')
-                .map_or((false, term), |s| (true, s.trim()));
-            let test = if term == "has:lyrics" || term == "有歌词" {
-                has_lyrics
-            } else if let Some(x) = term.strip_prefix("artist:") {
-                t.artist.to_lowercase().contains(x)
-            } else if let Some(x) = term.strip_prefix("album:") {
-                t.album.to_lowercase().contains(x)
-            } else if let Some(x) = term.strip_prefix("ext:") {
-                t.path.to_lowercase().ends_with(&format!(".{x}"))
-            } else if let Some(x) = term.strip_prefix("plays>=") {
-                x.parse::<u32>().is_ok_and(|n| plays >= n)
-            } else if let Some(x) = term.strip_prefix("sec>=") {
-                x.parse::<f32>().is_ok_and(|n| t.seconds >= n)
-            } else if let Some(x) = term.strip_prefix("sec<") {
-                x.parse::<f32>().is_ok_and(|n| t.seconds < n)
-            } else {
-                [&t.title, &t.artist, &t.album]
-                    .iter()
-                    .any(|s| s.to_lowercase().contains(term))
-            };
-            test != neg
-        })
-    })
-}
+
 impl Deck {
     pub fn arrange(&mut self, k: &str, name: &str) -> Result<()> {
         let name = name.trim();
@@ -174,24 +145,6 @@ impl Deck {
         self.save();
         Ok(())
     }
-}
-#[test]
-fn smart() {
-    let t = Track {
-        title: "夜行".into(),
-        artist: "Radio".into(),
-        seconds: 200.,
-        ..Default::default()
-    };
-    assert!(matches(
-        &t,
-        "夜 & artist:radio & sec>=180 | plays>=5",
-        0,
-        false
-    ));
-    assert!(!matches(&t, "!夜 | plays>=2", 1, false));
-    assert!(matches(&t, "夜 & has:lyrics", 0, true));
-    assert!(!matches(&t, "!有歌词", 0, true));
 }
 #[test]
 fn playlists() {

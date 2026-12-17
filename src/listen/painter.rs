@@ -644,8 +644,14 @@ mod idle_tests {
             panic!()
         };
         assert_eq!(expanded.as_bytes().len(), mask.as_bytes().len() * 4);
-        for (px, &v) in expanded.as_bytes().chunks_exact(4).zip(mask.as_bytes()) {
-            assert_eq!(px, [v; 4]);
+        for (px, &v) in expanded
+            .as_bytes()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(mask.as_bytes())
+        {
+            assert_eq!(*px, [v; 4]);
         }
     }
     #[test]

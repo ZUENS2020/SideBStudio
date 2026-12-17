@@ -1,5 +1,6 @@
 //! UI-independent settings operations. Nothing is enumerated at startup.
 use super::*;
+use std::sync::atomic::Ordering;
 
 pub(super) fn is_pane(id: i32) -> bool {
     matches!(id, 3 | 5..=8 | 14..=16)

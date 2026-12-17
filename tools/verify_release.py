@@ -178,6 +178,7 @@ def verify(folder):
                 if name == prefix + "Source.zip":
                     assert {
                         "SideB/src/controls.slint",
+                        "SideB/src/player-controls.slint",
                         "SideB/src/preferences.slint",
                         "SideB/vendor/i-slint-renderer-skia/Cargo.toml",
                         "SideB/vendor/i-slint-renderer-skia/liquid.rs",

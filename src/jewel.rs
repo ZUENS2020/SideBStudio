@@ -70,10 +70,10 @@ pub fn render(art: Option<&RgbImage>, dx: f32, dy: f32) -> RgbaImage {
             let f = i as f32 / steps.max(1) as f32;
             let x = (a.0 + (b.0 - a.0) * f) as u32;
             let y = (a.1 + (b.1 - a.1) * f) as u32;
-            if let Some(p) = out.get_pixel_mut_checked(x, y) {
-                if !back || p[3] < 200 {
-                    *p = col
-                }
+            if let Some(p) = out.get_pixel_mut_checked(x, y)
+                && (!back || p[3] < 200)
+            {
+                *p = col
             }
         }
     };
