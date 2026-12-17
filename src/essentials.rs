@@ -4,44 +4,24 @@ use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::{fs, io::Write, path::Path};
 
-const IDS: [&str; 4] = ["lyrics", "translation", "javascript", "lrclib"];
 const URL: &str =
     "https://raw.githubusercontent.com/ZUENS2020/SideB-Essentials/main/essentials.json";
-const LOCK: &[u8] = include_bytes!("../tools/essentials.lock.json");
-
-// Record intent before Deck creates the library. Only unfinished downloads retry.
-fn pending(dir: &Path) -> Vec<&'static str> {
+// Only remember unfinished installation work. The package list and pins
+// always come from the current remote manifest.
+fn pending(dir: &Path) -> bool {
     let queue = dir.join("essentials-pending");
+    if queue.is_dir() {
+        return true;
+    }
     let plugins = dir.join("Plugins");
-    if !queue.exists()
-        && !dir.join("library.sqlite").exists()
+    !dir.join("library.sqlite").exists()
         && !dir.join("player.json").exists()
-        && (!plugins.exists() || fs::read_dir(&plugins).is_ok_and(|mut r| r.next().is_none()))
+        && (!plugins.exists() || fs::read_dir(plugins).is_ok_and(|mut r| r.next().is_none()))
         && fs::create_dir(&queue).is_ok()
-    {
-        for id in IDS {
-            let _ = fs::File::create_new(queue.join(id));
-        }
-    }
-    IDS.into_iter()
-        .filter(|id| {
-            let marker = queue.join(id);
-            if !marker.is_file() {
-                return false;
-            }
-            if plugins.join(id).exists() {
-                let _ = fs::remove_file(marker);
-                return false;
-            }
-            true
-        })
-        .collect()
+        && fs::File::create_new(queue.join(".fresh")).is_ok()
 }
-pub fn prepare() -> Vec<&'static str> {
-    if std::env::var_os("SIDEB_CATALOG").is_some() {
-        return vec![];
-    }
-    pending(&home())
+pub fn prepare() -> bool {
+    std::env::var_os("SIDEB_CATALOG").is_none() && pending(&home())
 }
 
 fn pins(data: &[u8]) -> media::Result<BTreeMap<String, market::Pin>> {
@@ -50,8 +30,14 @@ fn pins(data: &[u8]) -> media::Result<BTreeMap<String, market::Pin>> {
         return Err("无效基础插件清单".into());
     }
     let mut result = BTreeMap::new();
-    for id in IDS {
-        let mut item = value["targets"]["windows-x86_64"][id].clone();
+    let target = value["targets"]["windows-x86_64"]
+        .as_object()
+        .ok_or("缺少 Windows 清单")?;
+    for (id, entry) in target {
+        if !matches!(id.as_str(), "lyrics" | "translation" | "javascript") {
+            continue;
+        }
+        let mut item = entry.clone();
         let obj = item.as_object_mut().ok_or("基础插件缺失")?;
         obj.remove("revision");
         obj.remove("version");
@@ -73,12 +59,7 @@ fn download(store: &Store, id: &str, pin: &market::Pin) -> media::Result<()> {
     let mut file = tempfile::NamedTempFile::new()?;
     file.write_all(&raw)?;
     let m = store.inspect(file.path())?;
-    let valid = if id == "lrclib" {
-        m.kind == "js-provider" && m.domains == ["lrclib.net"] && m.requires == ["javascript"]
-    } else {
-        m.kind == id && m.signature.is_some()
-    };
-    if m.id != id || !valid {
+    if m.id != id || m.kind != id || m.signature.is_none() {
         return Err("基础插件校验失败".into());
     }
     // Install privately, then publish the complete directory in a single rename.
@@ -95,41 +76,63 @@ fn download(store: &Store, id: &str, pin: &market::Pin) -> media::Result<()> {
     Ok(())
 }
 
-fn run(store: &Store, ids: Vec<&str>) -> bool {
+fn run(store: &Store) -> bool {
     let Some(dir) = store.root().parent() else {
         return false;
     };
     let queue = dir.join("essentials-pending");
-    let Ok(locked) = pins(LOCK) else { return false };
-    let live = github::fetch(URL, 65536, "12")
-        .and_then(|data| pins(&data))
-        .ok();
+    let Ok(live) = github::fetch(URL, 65536, "12").and_then(|data| pins(&data)) else {
+        return false;
+    };
+    apply(store, &queue, live)
+}
+fn apply(store: &Store, queue: &Path, live: BTreeMap<String, market::Pin>) -> bool {
+    let fresh = queue.join(".fresh");
+    if fresh.exists() {
+        for id in live.keys() {
+            if fs::File::create(queue.join(id)).is_err() {
+                return false;
+            }
+        }
+        if fs::remove_file(fresh).is_err() {
+            return false;
+        }
+    }
     let mut changed = false;
-    for id in ids {
-        let fallback = &locked[id];
-        let pin = live.as_ref().map(|x| &x[id]).unwrap_or(fallback);
-        if !store.root().join(id).exists() {
-            if download(store, id, pin).is_err()
-                && (pin.sha256 == fallback.sha256 || download(store, id, fallback).is_err())
-            {
+    let Ok(entries) = fs::read_dir(queue) else {
+        return false;
+    };
+    for entry in entries.flatten() {
+        let Ok(id) = entry.file_name().into_string() else {
+            continue;
+        };
+        let Some(pin) = live.get(&id) else {
+            // Discard obsolete retry markers from previous releases.
+            if entry.metadata().is_ok_and(|m| m.is_file() && m.len() == 0) {
+                let _ = fs::remove_file(entry.path());
+            }
+            continue;
+        };
+        if !store.root().join(&id).exists() {
+            if download(store, &id, pin).is_err() {
                 continue;
             }
             changed = true;
         }
-        let _ = fs::remove_file(queue.join(id));
+        let _ = fs::remove_file(entry.path());
     }
     let _ = fs::remove_dir(queue);
     changed
 }
 
-pub fn start(u: &Studio, ids: Vec<&'static str>) {
-    if ids.is_empty() {
+pub fn start(u: &Studio, pending: bool) {
+    if !pending {
         return;
     }
     let weak = u.as_weak();
     Timer::single_shot(Duration::from_millis(1700), move || {
         std::thread::spawn(move || {
-            if run(&Store::local(), ids) {
+            if run(&Store::local()) {
                 let _ = weak.upgrade_in_event_loop(|u| {
                     extensions::manage(&u, "reload".into(), String::new(), String::new(), None)
                 });
@@ -145,30 +148,36 @@ mod tests {
     fn fresh_only_and_partial_retry() {
         let d = tempfile::tempdir().unwrap();
         let p = d.path();
-        assert_eq!(pending(p), IDS);
+        assert!(pending(p));
         fs::write(p.join("library.sqlite"), []).unwrap();
-        fs::create_dir_all(p.join("Plugins/lyrics")).unwrap();
-        assert_eq!(pending(p), IDS[1..]);
-        fs::remove_dir(p.join("Plugins/lyrics")).unwrap();
-        assert_eq!(pending(p), IDS[1..]);
+        assert!(pending(p));
         let d = tempfile::tempdir().unwrap();
         fs::write(d.path().join("library.sqlite"), []).unwrap();
-        assert!(pending(d.path()).is_empty());
+        assert!(!pending(d.path()));
         let d = tempfile::tempdir().unwrap();
         fs::create_dir_all(d.path().join("Plugins/ncm")).unwrap();
-        assert!(pending(d.path()).is_empty());
+        assert!(!pending(d.path()));
+    }
+    #[test]
+    fn obsolete_markers_never_trigger_a_local_install() {
+        let d = tempfile::tempdir().unwrap();
+        let store = Store::at(d.path().join("Plugins"), d.path().join("catalog"));
+        let queue = d.path().join("essentials-pending");
+        fs::create_dir(&queue).unwrap();
+        fs::write(queue.join("lrclib"), []).unwrap();
+        assert!(!apply(&store, &queue, BTreeMap::new()));
+        assert!(!queue.exists());
+        assert!(store.list().is_empty());
     }
     #[test]
     fn restrict_essentials_source() {
-        assert_eq!(pins(LOCK).unwrap().len(), 4);
+        let lock = include_str!("../tools/essentials.lock.json");
+        assert_eq!(pins(lock.as_bytes()).unwrap().len(), 3);
+        assert!(pins(&lock.replace("SideB-Official-Plugins", "Other").into_bytes()).is_err());
         assert!(
-            pins(
-                std::str::from_utf8(LOCK)
-                    .unwrap()
-                    .replace("SideB-Official-Plugins", "Other")
-                    .as_bytes()
-            )
-            .is_err()
+            pins(br#"{"schema":1,"targets":{"windows-x86_64":{"lrclib":{}}}}"#)
+                .unwrap()
+                .is_empty()
         );
     }
     #[test]
@@ -177,12 +186,13 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let p = d.path();
         let store = Store::at(p.join("Plugins"), p.join("catalog"));
-        assert!(run(&store, pending(p)));
-        assert_eq!(store.list().len(), 4);
+        assert!(pending(p));
+        assert!(run(&store));
+        assert_eq!(store.list().len(), 3);
         assert!(store.list().iter().all(|p| p.active()));
-        assert!(!store.root().join("lrclib/grants.json").exists());
+        assert!(!store.root().join("lrclib").exists());
         fs::write(p.join("library.sqlite"), []).unwrap();
-        store.uninstall("lrclib").unwrap();
-        assert!(pending(p).is_empty());
+        store.uninstall("translation").unwrap();
+        assert!(!pending(p));
     }
 }

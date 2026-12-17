@@ -12,6 +12,8 @@ use std::{
     sync::{Arc, OnceLock, RwLock, mpsc},
     time::Duration,
 };
+#[path = "capabilities.rs"]
+pub mod capabilities;
 const MANIFEST_MAX: u64 = 128 * 1024;
 const PACKAGE_MAX: u64 = 160 * 1024 * 1024;
 
@@ -90,6 +92,8 @@ pub struct Manifest {
     pub hooks: Vec<String>,
     #[serde(default)]
     pub placements: Vec<Placement>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sources: Vec<capabilities::Source>,
 }
 pub fn target() -> String {
     format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH)
@@ -167,7 +171,7 @@ pub fn domain_name(s: &str) -> bool {
                     .all(|v| v.is_ascii_lowercase() || v.is_ascii_digit() || v == b'-')
         })
 }
-// SBP v1: Ed25519 over a domain separator and the exact unsigned manifest
+// SBP v2: Ed25519 over a domain separator and the exact unsigned manifest
 // bytes. The signature is the last JSON field; do not reserialize untrusted
 // JSON. Every worker hash, capability, platform and source SHA is covered.
 fn verify_signature(raw: &[u8], sig: &str, key: &[u8]) -> Result<()> {
@@ -178,7 +182,7 @@ fn verify_signature(raw: &[u8], sig: &str, key: &[u8]) -> Result<()> {
     let body = raw
         .strip_suffix(tail.as_bytes())
         .ok_or("签名清单格式错误")?;
-    let mut msg = b"SideB-SBP-1\0".to_vec();
+    let mut msg = b"SideB-SBP-2\0".to_vec();
     msg.extend_from_slice(body);
     msg.push(b'}');
     let mut signature = [0u8; 64];
@@ -214,10 +218,22 @@ impl Manifest {
             }
             _ => return Err("插件来源或签名不完整".into()),
         };
-        if m.kind == "scripts" {
-            return Err("旧版 Python / Node 运行时已停用，请使用 JavaScript 插件".into());
+        if m.api != 2 {
+            return Err("需要 API 2 插件，请从市场重新安装".into());
         }
-        if m.api != 1
+        if !matches!(
+            m.kind.as_str(),
+            "decoder"
+                | "lyrics"
+                | "translation"
+                | "effects"
+                | "javascript"
+                | "js-provider"
+                | "js-command"
+                | "js-ui"
+                | "js-lyrics"
+                | "sidecar"
+        ) || !capabilities::validate(&m)
             || (m.probe_batch && m.kind != "decoder")
             || !valid_id(&m.id)
             || m.name.trim().is_empty()
@@ -239,9 +255,6 @@ impl Manifest {
             || m.requires.iter().any(|r| !valid_id(r))
         {
             return Err("插件标识、版本或能力描述无效".into());
-        }
-        if m.kind == "frontend" || m.id == "studio" {
-            return Err("完整界面已经内置，无需安装旧版 Studio".into());
         }
         if let Some(a) = &m.appearance
             && (m.kind != "js-ui"
@@ -265,7 +278,15 @@ impl Manifest {
                 || m.placements.iter().any(|p| {
                     !matches!(
                         p.target.as_str(),
-                        "sidebar" | "track" | "player" | "settings" | "home"
+                        "sidebar"
+                            | "track"
+                            | "player"
+                            | "settings"
+                            | "home"
+                            | "selection"
+                            | "album"
+                            | "playlist"
+                            | "cache"
                     ) || !valid_id(&p.id)
                         || !ids.insert(&p.id)
                         || p.title.trim().is_empty()
@@ -334,12 +355,7 @@ impl Manifest {
                 return Err(format!("此插件不支持 {}", target()).into());
             }
             let digest = sha(raw);
-            if !signed
-                && !pins.contains(&digest)
-                && !include_str!("legacy-windows.txt")
-                    .lines()
-                    .any(|pin| pin == digest)
-            {
+            if !signed && !pins.contains(&digest) {
                 return Err("原生插件未受信任，需有效官方签名或随包指纹".into());
             }
             if !m.files.contains_key(worker_name())

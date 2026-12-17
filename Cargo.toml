@@ -14,8 +14,8 @@ edition = "2024"
 
 [workspace.dependencies]
 sideb-engine = { path = "engine" }
-lyric-api = { git = "https://github.com/ZUENS2020/SideB-SDK.git", rev = "c0624bfd66b98b6e9418f935419362b42363af1d" }
-lyric-format = { git = "https://github.com/ZUENS2020/SideB-SDK.git", rev = "c0624bfd66b98b6e9418f935419362b42363af1d" }
+lyric-api = { git = "https://github.com/ZUENS2020/SideB-SDK.git", rev = "a3d28aaaf699f623d74a0a507d013109cad266c6" }
+lyric-format = { git = "https://github.com/ZUENS2020/SideB-SDK.git", rev = "a3d28aaaf699f623d74a0a507d013109cad266c6" }
 slint = { version="=1.19.1", default-features=false, features=["std","backend-winit","renderer-software","image-pixel-format-gray8","unstable-winit-030","compat-1-2"] }
 rfd = { version = "0.15.4", default-features = false, features = ["xdg-portal", "async-std"] }
 rodio = { version = "=0.22.2", default-features = false, features=["playback"] }

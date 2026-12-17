@@ -438,9 +438,21 @@ fn dispatch(u: &Studio, k: &str, n: i32) {
                 load_lyric_cache(u, a);
             }
             "refresh-lyric-cache" => load_lyric_cache(u, a),
+            "retry-lyric-cache" | "delete-lyric-cache" | "choose-lyric-cache" => {
+                if let Some(row) = u.get_cache_names().row_data(n as usize) {
+                    use side_b::lyrics::CacheAction;
+                    let action = match k {
+                        "retry-lyric-cache" => CacheAction::Refresh,
+                        "choose-lyric-cache" => {
+                            CacheAction::Choose(u.get_cache_choice().to_string())
+                        }
+                        _ => CacheAction::Delete,
+                    };
+                    library_tasks::manage_cache(u, a, row, action);
+                }
+            }
             "open-lyric-cache" => {
-                let file = u.get_cache_names().row_data(n as usize);
-                if let Err(err) = side_b::lyrics::open_cache(file.as_deref()) {
+                if let Err(err) = side_b::lyrics::open_cache() {
                     a.d.error = format!("无法打开歌词缓存 · {err}");
                 }
             }
@@ -557,6 +569,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         use winit::platform::windows::{IconExtWindows, WindowAttributesExtWindows};
         slint::BackendSelector::new()
             .with_winit_window_attributes_hook(|attributes| {
+                let attributes = if std::env::var_os("SIDEB_HOME").is_some()
+                    && std::env::args().any(|a| a == "--bench")
+                {
+                    attributes
+                        .with_active(false)
+                        .with_position(winit::dpi::PhysicalPosition::new(-20000, -20000))
+                } else {
+                    attributes
+                };
                 attributes.with_taskbar_icon(winit::window::Icon::from_resource(1, None).ok())
             })
             .select()?;
@@ -948,6 +969,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     listen::connect(&u, validating);
     #[cfg(windows)]
     taskbar::init(&u);
+    if std::env::var_os("SIDEB_HOME").is_some() && std::env::args().any(|a| a == "--bench") {
+        u.window().set_size(slint::PhysicalSize::new(2560, 1440));
+    }
     u.show()?;
     #[cfg(windows)]
     resize_win::attach(&u);
@@ -994,8 +1018,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     if std::env::args().any(|x| x == "--bench") {
-        Timer::single_shot(Duration::from_millis(1), || {
-            let _ = std::fs::write(home().join("ready"), "ok");
+        let bench = u.as_weak();
+        Timer::single_shot(Duration::from_millis(1), move || {
+            let ui = bench.unwrap();
+            let _ = std::fs::write(
+                home().join("ready"),
+                format!(
+                    "{:?} fps={} flat={}",
+                    ui.window().size(),
+                    ui.get_fps_limit(),
+                    ui.get_flat_bar()
+                ),
+            );
         });
         Timer::single_shot(Duration::from_millis(2250), || {
             let _ = slint::quit_event_loop();

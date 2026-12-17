@@ -152,3 +152,10 @@ cargo run --release --locked --example upgrade_portable -- dist/0.6.0/Windows di
 ```
 
 工具只读旧库，复制歌曲、会话、偏好、队列和歌单。在新目录内按原状态重新安装可识别的本地包，跳过旧界面、未知扩展、变化的第三方脚本、在线来源和授权。已有目标资料库时拒绝覆盖。
+
+
+## 插件启动开销
+
+安装 psutil 后，在仓库根目录运行 `python tools/bench.py out/before.exe out/after.exe`。两个可执行文件需使用不同文件名，旁边放置图形运行库。基准使用临时用户目录、演示数据、屏幕外窗口，默认空插件。传入 `--profiles <目录>` 时，每个可执行文件对应一个同名子目录，例如 `before/Plugins` 和 `after/Plugins`。如有本地测试目录清单，请将 sideb.catalog.json 放在各自的 Plugins 旁边。只使用受信任的测试插件。
+
+每种配置交替启动，第一轮暖机，后五轮取中位数。输出见 `out/bench/bench.csv`。启动时间截止到事件循环首次回调，900 毫秒后采集私有工作集、总工作集和子进程数。display 列记录窗口大小和帧率设置。实际呈现帧率仍需用前台渲染探针测量。

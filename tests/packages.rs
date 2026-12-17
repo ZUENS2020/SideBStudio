@@ -29,20 +29,6 @@ fn installed_packages() -> Result<()> {
             .iter()
             .any(|p| p.ends_with(".opus") || p.ends_with(".ncm"))
     );
-    // Signed workers must install even when this player predates their build.
-    let detached = Store::at(dir.join("future"), dir.join("absent-catalog"));
-    let worker = detached.install(&packages.join("ncm.sbp"))?;
-    assert!(worker.signature.is_some() && worker.source_commit.is_some());
-    let manifest = detached.root().join("ncm/plugin.json");
-    let mut raw = fs::read_to_string(&manifest)?;
-    let pos = raw.find("\"signature\":\"").unwrap() + "\"signature\":\"".len();
-    let changed = if raw.as_bytes()[pos] == b'0' {
-        "1"
-    } else {
-        "0"
-    };
-    raw.replace_range(pos..pos + 1, changed);
-    assert!(detached.market_manifest(raw.as_bytes()).is_err());
     let mut ids = vec![];
     for e in fs::read_dir(&packages)? {
         let p = e?.path();
@@ -127,6 +113,25 @@ fn installed_packages() -> Result<()> {
             "{note}"
         );
         assert_eq!(sheet.cues[0].text, "Daybreak");
+        let page =
+            || lyrics::cache_files(vec![(0, lyrics::cache_metadata(&lookup).unwrap())]).unwrap();
+        let row = page().rows.remove(0);
+        assert!(row.retry && row.origin.contains("QA timed"));
+        let action = |action| lyrics::manage_cache(&row.name, Some(&lookup), action);
+        action(lyrics::CacheAction::Refresh).unwrap();
+        store.permit("qa-timed", "other.example.org", true)?;
+        let alternate = page()
+            .sources
+            .into_iter()
+            .find(|s| s.label.contains("Alternative"))
+            .unwrap();
+        action(lyrics::CacheAction::Choose(alternate.key)).unwrap();
+        assert_eq!(fetch(lyrics::invalidate()).0.cues[0].text, "Alternate");
+        store.permit("qa-timed", "other.example.org", false)?;
+        assert!(!page().rows[0].retry);
+        assert!(action(lyrics::CacheAction::Refresh).is_err());
+        assert_eq!(fetch(lyrics::invalidate()).0.cues[0].text, "Alternate");
+        action(lyrics::CacheAction::Choose(page().sources.remove(0).key)).unwrap();
         store.permit("qa-timed", "example.org", false)?;
         let (reuse, source) = fetch(lyrics::invalidate());
         assert_eq!(reuse.cues.len(), 2);
@@ -145,6 +150,10 @@ fn installed_packages() -> Result<()> {
         );
         assert_eq!(got.0.cues[0].text, "本地时间轴");
         assert_eq!(got.1, "本地 · 逐行");
+        action(lyrics::CacheAction::Delete).unwrap();
+        assert!(page().rows.is_empty());
+        store.permit("qa-timed", "example.org", true)?;
+        assert!(fetch(lyrics::invalidate()).0.cues.is_empty());
         set("qa-timed", false)?;
         assert!(fetch(lyrics::invalidate()).0.cues.is_empty());
     }
@@ -152,7 +161,7 @@ fn installed_packages() -> Result<()> {
         .into_iter()
         .find(|n| n.ends_with("find-artist"))
         .unwrap();
-    let request = r#"{"track":{"artist":"夜風"},"api":1}"#;
+    let request = r#"{"track":{"artist":"夜風"},"api":2}"#;
     let reply = scripts::run(&cmd, request)?;
     assert_eq!(reply.search.as_deref(), Some("artist:夜風"));
     set("javascript", false)?;
@@ -274,5 +283,29 @@ fn installed_packages() -> Result<()> {
         assert_eq!(d.view, [id]);
     }
     println!("Enabled packages: {}", ids.len());
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires officially signed packages"]
+fn publisher_signature() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let dir = dir.path();
+    let store = Store::local();
+    let packages = store.catalog.parent().unwrap().join("Plugins");
+    // Signed workers must install even when this player predates their build.
+    let detached = Store::at(dir.join("future"), dir.join("absent-catalog"));
+    let worker = detached.install(&packages.join("ncm.sbp"))?;
+    assert!(worker.signature.is_some() && worker.source_commit.is_some());
+    let manifest = detached.root().join("ncm/plugin.json");
+    let mut raw = fs::read_to_string(&manifest)?;
+    let pos = raw.find("\"signature\":\"").unwrap() + "\"signature\":\"".len();
+    let changed = if raw.as_bytes()[pos] == b'0' {
+        "1"
+    } else {
+        "0"
+    };
+    raw.replace_range(pos..pos + 1, changed);
+    assert!(detached.market_manifest(raw.as_bytes()).is_err());
     Ok(())
 }

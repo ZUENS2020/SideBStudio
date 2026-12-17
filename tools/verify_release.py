@@ -143,7 +143,7 @@ def verify(folder):
                     raw = package.read("plugin.json")
                     m = json.loads(raw)
                     assert (
-                        m["api"] == 1
+                        m["api"] == 2
                         and name == "Plugins/" + m["id"] + ".sbp"
                         and m["id"] not in ids
                     )
@@ -162,7 +162,7 @@ def verify(folder):
                         assert m["platforms"] == [platform]
                         found.add(digest(raw))
         basics = json.loads(Path(__file__).with_name("essential-manifests.json").read_bytes())
-        assert set(basics) == set(BASIC) - {"lrclib"}
+        assert set(basics) == set(BASIC)
         assert pins == found | set(basics.values())
         assert ids.isdisjoint(BASIC)
         assert {"cloudmusic", "ncm", "converter"} <= ids <= {"cloudmusic", "ncm", "converter", "effects"}

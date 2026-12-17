@@ -113,19 +113,25 @@ def run(args, data):
     (fixture_provider / "plugin.json").write_text(
         json.dumps(
             {
-                "api": 1,
+                "api": 2,
                 "id": "qa-timed",
                 "name": "QA timed",
                 "description": "Fixture",
-                "version": "1",
+                "version": "2.0.0",
                 "kind": "js-provider",
                 "requires": ["javascript"],
-                "domains": ["example.org"],
+                "domains": ["example.org", "other.example.org"],
+                "sources": [
+                    {"id": key, "name": title, "domains": [domain], "capabilities": ["lyrics.fetch", "lyrics.refresh"], "outputs": ["line"]}
+                    for key, title, domain in [("first","QA timed","example.org"),("second","Alternative","other.example.org")]
+                ],
             }
         ),
         encoding="utf-8",
     )
     (fixture_provider / "main.js").write_text(
+        'if (input.protocol!==2 || input.grants.length!==1) return {};'
+        'if (input.sourceId==="second") return {lyric:"[00:00.10]Alternate"};'
         'if (Object.keys(input.track).length!==4 || input.track.title!=="Morning") return {};\n'
         'return {lyric:"[00:00.10]Daybreak\\n[00:02]Sunrise"};',
         encoding="utf-8",

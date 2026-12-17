@@ -48,7 +48,7 @@ pub fn available() -> Vec<String> {
     names
 }
 pub fn context(d: &Deck) -> String {
-    serde_json::json!({"api":1,"track":d.preview().map(|i|{let t=&d.tracks[i];serde_json::json!({"title":t.title,"artist":t.artist,"album":t.album,"seconds":t.seconds})}),"eq":d.s.eq}).to_string()
+    serde_json::json!({"api":2,"track":d.preview().map(|i|{let t=&d.tracks[i];serde_json::json!({"title":t.title,"artist":t.artist,"album":t.album,"seconds":t.seconds})}),"eq":d.s.eq}).to_string()
 }
 pub fn run(name: &str, context: &str) -> std::result::Result<Reply, String> {
     inner(name, context).map_err(|e| e.to_string())

@@ -47,7 +47,10 @@ def main():
     for key, pin in basics["targets"][target].items():
         item, = [row for row in registry["packages"] if row["id"] == key
                  and all(row[k] == v for k, v in pin.items())]
-        if "worker.exe" in json.loads(item["manifest"])["files"]:
+        manifest = json.loads(item["manifest"])
+        if manifest["api"] != 2 or not manifest.get("signature") or manifest["kind"] != key:
+            raise ValueError(f"Expected a signed API 2 package for {key}")
+        if "worker.exe" in manifest["files"]:
             manifests[key] = sha(item["manifest"].encode())
     (HERE / "tools/essential-manifests.json").write_bytes(
         (json.dumps(manifests, indent=2, sort_keys=True) + "\n").encode()

@@ -25,6 +25,9 @@ pub(super) fn show(u: &Studio, a: &mut App, track: bool, index: i32) {
         add("save", "添加到播放列表…", "list", true);
         add("copy-song", "复制到音乐文件夹…", "folder", false);
         add("pick", "选择多首歌曲", "check", false);
+        if !a.files.marked.is_empty() && u.get_widgets_selection() {
+            add("selection", "所选歌曲扩展…", "plugin", true);
+        }
         if u.get_widgets_track() {
             add("widget", "歌曲扩展…", "plugin", true);
         }
@@ -43,6 +46,12 @@ pub(super) fn show(u: &Studio, a: &mut App, track: bool, index: i32) {
             add("unqueue", "从队列移除", "minus", true);
         }
     } else {
+        if u.get_widgets_album() && u.get_page() == 11 {
+            add("album-tools", "专辑扩展…", "plugin", true);
+        }
+        if u.get_widgets_playlist() && ordinary {
+            add("playlist-tools", "列表扩展…", "plugin", true);
+        }
         if matches!(u.get_page(), 1 | 11) && !d.view.is_empty() {
             add("pick", "选择多首歌曲", "check", false);
             add("mark-all", "全选", "grid", false);

@@ -144,7 +144,7 @@ fn context(u: &Studio, d: &Deck, event: &str, selected: bool) -> Value {
             })
         })
     });
-    json!({"api":1,"event":event,"page":u.get_page(),"track":track,
+    json!({"api":2,"event":event,"page":u.get_page(),"track":track,
        "playback":{"playing":d.playing(),"position":d.playback_time(),"volume":d.s.volume,"speed":d.speed()},
        "queue":{"count":d.s.queue.len(),"index":d.s.cursor},
        "library":{"tracks":d.tracks.len(),"playlists":d.s.lists.len()+d.s.rules.len()},
@@ -188,9 +188,21 @@ fn entries(h: &Hub, target: &str) -> Vec<Widget> {
 fn publish(u: &Studio, h: &Hub) {
     u.set_home_tools(ModelRc::new(VecModel::from(entries(h, "home"))));
     u.set_widgets_side(ModelRc::new(VecModel::from(entries(h, "sidebar"))));
-    u.set_widgets_player(!entries(h, "player").is_empty());
-    u.set_widgets_track(!entries(h, "track").is_empty());
-    u.set_widgets_settings(!entries(h, "settings").is_empty());
+}
+
+fn set_placements(u: &Studio, extensions: &[Plugin]) {
+    let has = |target: &str| {
+        extensions
+            .iter()
+            .any(|p| p.info.placements.iter().any(|entry| entry.target == target))
+    };
+    u.set_widgets_player(has("player"));
+    u.set_widgets_track(has("track"));
+    u.set_widgets_selection(has("selection"));
+    u.set_widgets_playlist(has("playlist"));
+    u.set_widgets_album(has("album"));
+    u.set_widgets_cache(has("cache"));
+    u.set_widgets_settings(has("settings"));
 }
 pub fn configure(u: &Studio) {
     let extensions: Vec<_> = plugins::current()
@@ -230,9 +242,7 @@ pub fn configure(u: &Studio) {
     u.set_skin_radius(skin.radius.unwrap_or(14).into());
     u.set_skin_heading(skin.heading.unwrap_or_else(|| "为你精选".into()).into());
     u.set_widgets_side(ModelRc::default());
-    u.set_widgets_track(false);
-    u.set_widgets_player(false);
-    u.set_widgets_settings(false);
+    set_placements(u, &extensions);
     if extensions.is_empty() {
         return;
     }
@@ -410,7 +420,28 @@ fn select(u: &Studio, target: &str, key: &str) {
         let Some(p) = h.extensions.iter().find(|p| p.info.id == id) else {
             return;
         };
-        let mut input = APP.with_borrow(|a| context(u, &a.d, "ui.open", target == "track"));
+        let mut input = APP.with_borrow(|a| {
+            let mut input = context(u, &a.d, "ui.open", target == "track");
+            match target {
+                "selection" => {
+                    let tracks =
+                        a.d.view
+                            .iter()
+                            .filter(|i| a.files.marked.contains(*i))
+                            .take(100)
+                            .filter_map(|i| a.d.tracks.get(*i))
+                            .map(|t| json!({"artist":t.artist,"title":t.title,"album":t.album}))
+                            .collect::<Vec<_>>();
+                    input["selection"] = json!({"count":a.files.marked.len(),"tracks":tracks});
+                }
+                "playlist" | "album" => {
+                    input["group"] = json!({"name":a.d.kind,"count":a.d.view.len()})
+                }
+                "cache" => input["cache"] = json!({"count":u.get_cache_names().row_count()}),
+                _ => {}
+            }
+            input
+        });
         input["id"] = json!(command);
         input["target"] = json!(target);
         u.set_widget_target(target.into());

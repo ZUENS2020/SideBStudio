@@ -16,7 +16,7 @@ def provision(home, stage=None, ids=("lyrics", "translation", "ncm")):
             raw = z.read("plugin.json")
             assert hashlib.sha256(raw).hexdigest() in pins
             meta = json.loads(raw)
-            assert meta["id"] == name and meta["api"] == 1
+            assert meta["id"] == name and meta["api"] == 2
             folder = Path(home) / "Plugins" / name
             folder.mkdir(parents=True, exist_ok=True)
             (folder / "plugin.json").write_bytes(raw)

@@ -195,7 +195,7 @@ mod tests {
             serde_json::json!({
                 "id":"local-test","version":version,"revision":revision,"repository":"author/repo",
                 "commit":"1".repeat(40),"path":format!("v{version}/{revision}.sbp"),"sha256":"c".repeat(64),
-                "manifest":serde_json::json!({"api":1,"id":"local-test","name":"fixture","version":version,"description":"","kind":"sidecar","suffixes":["test.lrc"],"requires":["lyrics"]}).to_string()
+                "manifest":serde_json::json!({"api":2,"id":"local-test","name":"fixture","version":version,"description":"","kind":"sidecar","suffixes":["test.lrc"],"requires":["lyrics"]}).to_string()
             })
         };
         let read = |a, b| {

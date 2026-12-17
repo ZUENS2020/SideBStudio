@@ -8,6 +8,8 @@ import { EdgeScroll } from "edge-scroll.slint";
 import { ScrollView } from "std-widgets.slint";
 import { Tick, Disclosure, Nav, Field, Bar, Art, Transport, GlassControl, TrackLabel, Rail } from "player-controls.slint";
 
+export struct CacheOption {label:string,key:string}
+export struct CachedLyric {name:string,retry:bool,index:int,origin:string}
 export struct VerseImage {pic:image,left:float,top:float,span:float,extent:float}
 export struct Widget {key:string,title:string,badge:string}
 export struct UiBlock {col:int,line:int,span:int,kind:string,label:string,value:string}
@@ -305,7 +307,15 @@ export component Studio inherits Window {
  property<float> modal:root.drawer || root.create || root.source-dialog!=0 ? 1 : 0;
  animate modal{duration:root.still ? 0ms : 180ms;easing:ease-out;}
  changed page=>{root.controls=true;root.panel=false;root.song-menu=false;root.volume-menu=root.page==2;}
- in property<[string]> cache-names;
+ in property<[CachedLyric]> cache-names;
+ in property<[CacheOption]> cache-sources;
+ in-out property<string> cache-choice;
+ in-out property<int> cache-picker:-1;
+ in property<bool> widgets-selection;
+ in property<bool> widgets-album;
+ in property<bool> widgets-playlist;
+ in property<bool> widgets-cache;
+ in-out property<string> deleting-cache;
  in property<string> cache-path;
  in property<string> cache-note;
  in property<bool> cache-loading;
@@ -334,6 +344,7 @@ export component Studio inherits Window {
     keys.focus();
     if k=="folders"{root.show-sources();}
     else if k=="widget"{root.widget("track","");}
+    else if k=="selection" || k=="album-tools" || k=="playlist-tools"{root.widget(k=="selection" ? "selection" : k=="album-tools" ? "album" : "playlist","");}
     else if k=="smart" || k=="save" || k=="delete" || k=="rename" || k=="batch"{root.named("editor",k);}
     else if k=="pick" || k=="copy-song" || k=="scan" || k=="mark-all" || k=="add"{root.action(k,0);}
     else {root.named(k,k=="remove" ? root.group : "");}
@@ -404,6 +415,7 @@ export component Studio inherits Window {
  }
  if root.inspector!=""{if e.text==Key.Escape{root.inspector="";}return accept;}
  if root.source-dialog!=0{if e.text==Key.Escape{root.action("cancel-source",0);}return accept;}
+ if root.cache-picker>=0 && e.text==Key.Escape {root.cache-picker=-1;return accept;}
  if root.widget-key!=""{if e.text==Key.Escape{root.widget-key="";}return accept;}
  if root.page==2{
    if e.text==Key.Escape{if root.song-menu{root.song-menu=false;}else if root.panel{root.panel=false;}else{root.action("listen",0);}return accept;}
@@ -501,15 +513,31 @@ export component Studio inherits Window {
  T{x:1px;y:46px;height:21px;width:parent.width - 2px;color:#737378;font-size:13px;text:root.cache-path;}
  if root.cache-names.length==0:T{width:100%;horizontal-alignment:center;color:#808086;text:root.cache-loading ? "正在读取…" : root.cache-note;}
  cache-list:=EdgeScroll{edge:31px;y:88px;x:0;width:100%;height:parent.height - 88px;content-height:root.cache-names.length*44px;
- for name[i] in root.cache-names:Rectangle{x:0;y:i*44px;height:44px;width:root.width - root.side - 62px;
+ for entry[i] in root.cache-names:Rectangle{x:0;y:i*44px;height:44px;width:root.width - root.side - 62px;
  if self.y + cache-list.content-y > -132px && self.y + cache-list.content-y < cache-list.height + 88px:Rectangle{
  background:mod(i,2)==0 ? #f6f6f8 : transparent;border-radius:7px;
  Icon{x:12px;width:17px;height:17px;ink:#737378;name:"lyrics";}
- T{x:40px;width:parent.width - 126px;font-size:13px;text:name;}
- Btn{x:parent.width - 76px;width:72px;plain:true;text:"定位";fire=>{root.action("open-lyric-cache",i);}}
+ property<bool> confirming:root.deleting-cache==entry.name;
+ T{x:40px;y:entry.origin=="" ? 0px : 2px;height:entry.origin=="" ? 44px : 22px;width:parent.width - 282px;font-size:13px;text:entry.name;}
+ if entry.origin!="":T{x:40px;y:23px;height:17px;width:parent.width - 282px;color:#737378;font-size:11px;text:entry.origin;}
+ if !root.cache-loading && entry.index>=0 && root.cache-sources.length>0 && root.deleting-cache!=entry.name:Btn{x:parent.width - 236px;width:74px;plain:true;text:"选来源…";fire=>{root.cache-picker=i;}}
+ if !root.cache-loading && (entry.retry || root.deleting-cache==entry.name):Btn{x:parent.width - 160px;width:80px;plain:true;text:parent.confirming ? "取消" : "重新拉取";fire=>{if parent.confirming {root.deleting-cache="";} else {root.action("retry-lyric-cache",i);}}}
+ if !root.cache-loading:Btn{x:parent.width - 80px;width:78px;plain:true;text:parent.confirming ? "确认删除" : "删除";fire=>{if parent.confirming {root.action("delete-lyric-cache",i);} else {root.deleting-cache=entry.name;}}}
  }
  }
  }
+ }
+ if root.browser==17 && root.widgets-cache:Btn{x:parent.width - 262px;y:9px;width:74px;text:"扩展";fire=>{root.widget("cache","");}}
+ if root.browser==17 && root.cache-picker>=0 && root.cache-picker<root.cache-names.length:Rectangle{
+   background:#10101832;TouchArea{clicked=>{root.cache-picker=-1;}}
+   Rectangle{width:min(parent.width - 40px,380px);height:min(parent.height - 44px,74px + root.cache-sources.length*42px);background:white;border-radius:18px;
+     TouchArea{}
+     T{x:20px;y:13px;width:parent.width - 75px;height:30px;font-weight:700;text:"选择歌词来源";}
+     Btn{x:parent.width - 48px;y:10px;width:36px;plain:true;icon:"close";fire=>{root.cache-picker=-1;}}
+     EdgeScroll{x:12px;y:54px;width:parent.width - 24px;height:parent.height - 64px;content-height:root.cache-sources.length*42px;
+       for option[j] in root.cache-sources:Btn{x:0;y:j*42px;width:parent.width;height:38px;text:option.label;fire=>{root.cache-choice=option.key;root.action("choose-lyric-cache",root.cache-picker);root.cache-picker=-1;}}
+     }
+   }
  }
  if root.browser==13:Rectangle{
  T{x:0;y:0;height:46px;text:"搜索";font-size:30px;font-weight:800;}
@@ -756,7 +784,7 @@ export component Studio inherits Window {
   for line in root.verses:Image{opacity:parent.reveal;x:parent.width * line.left;y:parent.height * line.top;width:parent.width * line.span;height:parent.height * line.extent;source:line.pic;colorize:root.flat-bar ? transparent : white;image-fit:fill;}
   TouchArea{enabled:root.lyrics-visible;mouse-cursor:pointer;
     changed has-hover=>{if !self.has-hover{root.reader("leave",0);}}
-    moved=>{root.reader("move",self.mouse-y/1px);}
+    pointer-event(e)=>{if e.kind==PointerEventKind.move && self.has-hover {root.reader("move",self.mouse-y/1px);}}
     clicked=>{root.reader("click",self.mouse-y/1px);}
     scroll-event(e)=>{root.reader("scroll",e.delta-y/1px);return accept;}
   }

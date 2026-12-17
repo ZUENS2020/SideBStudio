@@ -400,7 +400,6 @@ impl Reader {
         };
         let mut animating = focusing || self.drawer != goal;
         let mut visible = vec![];
-        let mut hits = vec![];
         for (i, (&m, row)) in self.layout.iter().zip(&mut self.motion).enumerate() {
             let dist = i as i32 - active as i32;
             let target = m.center - at + anchor + dist.signum() as f32 * open_gap;
@@ -437,9 +436,6 @@ impl Reader {
             animating |= changing || row.y != target;
             if row.y + reach >= 0. && row.y - reach <= height as f32 {
                 visible.push(i);
-                if row.hover > 0. && !bright {
-                    hits.push(i);
-                }
             }
         }
         let dynamic = job.playing
@@ -472,7 +468,7 @@ impl Reader {
             if c.dots && i != active && row.light < 0.01 {
                 continue;
             }
-            let hover = if hits.contains(&i) { row.hover } else { 0. };
+            let hover = row.hover;
             let top = (row.y - m.height / 2.).round() as i32;
             let low = (top - pad as i32).max(0) as usize;
             let full = self.full_rows[i];
@@ -708,6 +704,24 @@ mod idle_tests {
         job.still = true;
         reader.paint(&sheet, &job, &mut frame);
         assert_eq!(reader.drawer, 0.);
+        reader.event("move", reader.motion[0].y);
+        reader.paint(&sheet, &job, &mut frame);
+        let key = &reader.plates[&0].0;
+        assert!(key.light > 0. && key.hover > 0.);
+        reader.event("leave", 0.);
+        reader.paint(&sheet, &job, &mut frame);
+        assert_eq!(reader.motion[0].hover, 0.);
+        sheet.cues.push(Default::default());
+        sheet.cues[1].text = "Next".into();
+        sheet.cues[1].start = 10.;
+        sheet.cues[1].end = 15.;
+        job.rev += 1;
+        reader.paint(&sheet, &job, &mut frame);
+        reader.event("move", reader.motion[1].y);
+        reader.paint(&sheet, &job, &mut frame);
+        let key = &reader.plates[&1].0;
+        assert_eq!(key.light, 0.);
+        assert!(key.hover > 0.);
     }
     #[test]
     fn mask_and_software_plate_preserve_every_coverage_value() {

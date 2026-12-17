@@ -1,7 +1,7 @@
 use side_b::{fx, scripts};
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     for name in scripts::available() {
-        let answer = scripts::run(&name, r#"{"track":{"artist":"夜行"},"api":1}"#)?;
+        let answer = scripts::run(&name, r#"{"track":{"artist":"夜行"},"api":2}"#)?;
         println!("{} {}", name, answer.message);
     }
     assert!(!scripts::available().is_empty());

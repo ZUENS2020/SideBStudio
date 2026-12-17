@@ -5,7 +5,8 @@ mod online;
 use lyric_api::Bundle;
 pub use lyric_api::{Cue, Sheet, Word};
 pub use online::{
-    cache_directory, cache_files, invalidate, metadata as cache_metadata, open_cache,
+    Action as CacheAction, cache_directory, cache_files, invalidate, manage_cache,
+    metadata as cache_metadata, open_cache,
 };
 use std::{path::Path, time::Duration};
 
@@ -78,7 +79,7 @@ fn source(path: &str, manual: Option<&str>, lookup: &lyric_api::Lookup) -> Optio
             let Ok(source) = p.script_text() else {
                 continue;
             };
-            let data = serde_json::json!({"source":source,"input":{"api":1,"text":text}});
+            let data = serde_json::json!({"source":source,"input":{"api":2,"text":text}});
             if let Ok(raw) = worker.request(
                 &["lyrics"],
                 serde_json::to_vec(&data).ok()?,

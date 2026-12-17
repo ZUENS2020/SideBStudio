@@ -24,7 +24,7 @@ impl Fixture {
     }
     fn manifest(&self) -> Manifest {
         Manifest {
-            api: 1,
+            api: 2,
             id: "example".into(),
             name: "Example".into(),
             version: "1".into(),
@@ -113,7 +113,7 @@ fn bad_update_cannot_break_working_package_or_write_outside_it() {
 fn portable_associations_are_data_only() {
     let mut f = Fixture::new();
     let mut m = Manifest {
-        api: 1,
+        api: 2,
         id: "alt".into(),
         name: "Lyric".into(),
         version: "1".into(),
@@ -163,7 +163,7 @@ fn script_packages_do_not_smuggle_native_code_or_inherit_grants() {
     f.store.enable(&host.id, true).unwrap();
     let code = b"function run() { return {}; }";
     let mut m = Manifest {
-        api: 1,
+        api: 2,
         id: "test-command".into(),
         name: "Command".into(),
         version: "1".into(),
@@ -253,8 +253,8 @@ fn repair_trusted_worker_preserves_existing_data() {
 fn detached_publisher_trust_binds_every_manifest_byte() {
     use ring::signature::{Ed25519KeyPair, KeyPair};
     let signer = Ed25519KeyPair::from_seed_unchecked(&[7; 32]).unwrap();
-    let body = br#"{"api":1,"id":"sample"}"#;
-    let mut msg = b"SideB-SBP-1\0".to_vec();
+    let body = br#"{"api":2,"id":"sample"}"#;
+    let mut msg = b"SideB-SBP-2\0".to_vec();
     msg.extend_from_slice(body);
     let sig = signer
         .sign(&msg)
@@ -262,10 +262,39 @@ fn detached_publisher_trust_binds_every_manifest_byte() {
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect::<String>();
-    let raw = format!(r#"{{"api":1,"id":"sample","signature":"{sig}"}}"#);
+    let raw = format!(r#"{{"api":2,"id":"sample","signature":"{sig}"}}"#);
     let key = signer.public_key().as_ref();
     assert!(verify_signature(raw.as_bytes(), &sig, key).is_ok());
     assert!(verify_signature(raw.replace("sample", "edited").as_bytes(), &sig, key).is_err());
     assert!(verify_signature(raw.as_bytes(), &sig, include_bytes!("official.ed25519")).is_err());
     assert!(verify_signature(body, &sig, key).is_err());
+}
+
+#[test]
+fn provider_scope_and_api_are_strict() {
+    let mut f = Fixture::new();
+    let code = b"return {}";
+    let mut m:Manifest=serde_json::from_value(serde_json::json!({
+        "id":"fixture","kind":"js-provider","api":2,"version":"2.0.0","name":"fixture","description":"test","requires":["javascript"],
+        "files":{"main.js":sha(code)},"domains":["example.org"],
+        "sources":[{"id":"a","name":"A","domains":["example.org"],"capabilities":["lyrics.fetch"],"outputs":["line"]}]
+    })).unwrap();
+    let mut valid = |m: &Manifest| {
+        let path = f.pack(m, false, &[("main.js", code)]);
+        f.store.inspect(&path).is_ok()
+    };
+    assert!(valid(&m));
+    m.api = 1;
+    assert!(!valid(&m));
+    m.api = 2;
+    m.sources.push(m.sources[0].clone());
+    assert!(!valid(&m));
+    m.sources.pop();
+    m.sources[0].domains = vec!["other.example.org".into()];
+    assert!(!valid(&m));
+    m.sources[0].domains = m.domains.clone();
+    m.sources[0].capabilities = vec!["lyrics.refresh".into()];
+    assert!(!valid(&m));
+    m.sources.clear();
+    assert!(!valid(&m));
 }

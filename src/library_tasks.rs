@@ -205,11 +205,48 @@ impl FileRequest {
     }
 }
 
+pub(super) fn manage_cache(
+    u: &Studio,
+    a: &App,
+    row: super::CachedLyric,
+    action: side_b::lyrics::CacheAction,
+) {
+    if u.get_cache_loading() {
+        return;
+    }
+    u.set_deleting_cache("".into());
+    u.set_cache_loading(true);
+    let name = row.name.to_string();
+    let track = a.d.tracks.get(row.index as usize).cloned();
+    if row.index >= 0 && track.is_none() {
+        u.set_cache_loading(false);
+        load_lyric_cache(u, a);
+        return;
+    }
+    let weak = u.as_weak();
+    std::thread::spawn(move || {
+        let result = side_b::lyrics::manage_cache(&name, track.as_ref(), action);
+        let _ = weak.upgrade_in_event_loop(move |u| {
+            u.set_cache_loading(false);
+            APP.with_borrow_mut(|a| {
+                if let Err(err) = result {
+                    a.d.error = err;
+                    sync(&u, a);
+                } else {
+                    load_lyric_cache(&u, a);
+                }
+            });
+        });
+    });
+}
+
 pub(super) fn load_lyric_cache(u: &Studio, a: &App) {
     if u.get_cache_loading() {
         return;
     }
     u.set_cache_loading(true);
+    u.set_deleting_cache("".into());
+    u.set_cache_picker(-1);
     u.set_cache_path(
         side_b::lyrics::cache_directory()
             .to_string_lossy()
@@ -219,7 +256,8 @@ pub(super) fn load_lyric_cache(u: &Studio, a: &App) {
     let rows =
         a.d.tracks
             .iter()
-            .filter_map(side_b::lyrics::cache_metadata)
+            .enumerate()
+            .filter_map(|(i, t)| Some((i, side_b::lyrics::cache_metadata(t)?)))
             .collect();
     let weak = u.as_weak();
     std::thread::spawn(move || {
@@ -227,12 +265,27 @@ pub(super) fn load_lyric_cache(u: &Studio, a: &App) {
         let _ = weak.upgrade_in_event_loop(move |u| {
             u.set_cache_loading(false);
             match result {
-                Ok(names) => {
+                Ok(page) => {
+                    u.set_cache_sources(ModelRc::new(VecModel::from(
+                        page.sources
+                            .into_iter()
+                            .map(|s| super::CacheOption {
+                                label: s.label.into(),
+                                key: s.key.into(),
+                            })
+                            .collect::<Vec<_>>(),
+                    )));
+                    let names = page.rows;
                     u.set_cache_note("暂无缓存歌词".into());
                     u.set_cache_names(ModelRc::new(VecModel::from(
                         names
                             .into_iter()
-                            .map(slint::SharedString::from)
+                            .map(|entry| super::CachedLyric {
+                                name: entry.name.into(),
+                                index: entry.index.map_or(-1, |i| i as i32),
+                                retry: entry.retry,
+                                origin: entry.origin.into(),
+                            })
                             .collect::<Vec<_>>(),
                     )));
                 }
