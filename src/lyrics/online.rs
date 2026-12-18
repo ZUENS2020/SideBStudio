@@ -22,6 +22,9 @@ static REMOTE: Mutex<()> = Mutex::new(());
 pub fn invalidate() -> u64 {
     GENERATION.fetch_add(1, Ordering::AcqRel).wrapping_add(1)
 }
+pub fn is_current_request(token: u64) -> bool {
+    GENERATION.load(Ordering::Acquire) == token
+}
 fn now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -320,7 +323,7 @@ fn lookup(
     let valid = || {
         std::sync::Arc::ptr_eq(&current, &plugins::current())
             && match intent {
-                Intent::Auto(id) => GENERATION.load(Ordering::Acquire) == id,
+                Intent::Auto(id) => is_current_request(id),
                 _ => true,
             }
     };

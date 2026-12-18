@@ -210,24 +210,45 @@ fn artwork(u: &Studio, path: Option<&str>) {
         });
     });
 }
-/// The deck revision is a request token. Completion for a previous selection
-/// cannot replace a freshly matched sheet, even after A → B → A.
+// The SDK sheet has no PartialEq. Compare only on reload, never per frame.
+fn same_sheet(a: &lyric_api::Sheet, b: &lyric_api::Sheet) -> bool {
+    a.plain == b.plain
+        && a.cues.len() == b.cues.len()
+        && a.cues.iter().zip(&b.cues).all(|(x, y)| {
+            x.start == y.start
+                && x.end == y.end
+                && x.text == y.text
+                && x.secondary == y.secondary
+                && x.right == y.right
+                && x.backing == y.backing
+                && x.dots == y.dots
+                && x.words.len() == y.words.len()
+                && x.words
+                    .iter()
+                    .zip(&y.words)
+                    .all(|(a, b)| a.bytes == b.bytes && a.start == b.start && a.end == b.end)
+        })
+}
+
+/// Request tokens cancel stale reads. Only a change to the displayed sheet
+/// should invalidate the painter, including during a library rescan.
 pub fn read_sheet(u: &Studio, d: &mut Deck, id: Option<usize>) {
     let token = side_b::lyrics::invalidate();
-    d.revision = d.revision.wrapping_add(1);
-    d.sheet = Default::default();
+    let track = id
+        .and_then(|i| d.tracks.get(i))
+        .filter(|_| u.get_can_read());
+    let refreshing = track.is_some() && d.lyric_id == id && !d.sheet.cues.is_empty();
+    if !refreshing {
+        d.revision = d.revision.wrapping_add(1);
+        d.sheet = Default::default();
+        u.set_verses(slint::ModelRc::default());
+    }
     d.lyric_note.clear();
     d.lyric_online = false;
     u.set_matching(false);
     u.set_sheet_note("".into());
     d.lyric_id = id;
-    let Some(t) = id.and_then(|i| d.tracks.get(i)) else {
-        return;
-    };
-    if !u.get_can_read() {
-        return;
-    }
-    u.set_verses(slint::ModelRc::default());
+    let Some(t) = track else { return };
     let rev = d.revision;
     let track = t.clone();
     let manual = d.s.lyric_files.get(&t.path).cloned();
@@ -244,7 +265,11 @@ pub fn read_sheet(u: &Studio, d: &mut Deck, id: Option<usize>) {
         let _ = w.upgrade_in_event_loop(move |u| {
             APP.with_borrow_mut(|a| {
                 let d = &mut a.d;
-                if d.revision != rev || d.lyric_id != id || d.current_or_preview() != id {
+                if !side_b::lyrics::is_current_request(token)
+                    || d.revision != rev
+                    || d.lyric_id != id
+                    || d.current_or_preview() != id
+                {
                     return;
                 }
                 d.lyric_note = note;
@@ -256,14 +281,18 @@ pub fn read_sheet(u: &Studio, d: &mut Deck, id: Option<usize>) {
                     d.tracks[i].sidecar = true;
                     d.refresh_lyric_filter();
                 }
-                d.sheet = sheet;
-                d.revision = d.revision.wrapping_add(1);
+                if !refreshing || !same_sheet(&d.sheet, &sheet) {
+                    if sheet.cues.is_empty() {
+                        u.set_verses(slint::ModelRc::default());
+                    }
+                    d.sheet = sheet;
+                    d.revision = d.revision.wrapping_add(1);
+                }
                 crate::hooks::notify(&u, d, None);
                 if u.get_page() == 4 {
                     mini_clock(&u, d);
                 } else if u.get_page() == 2 {
                     sync(&u, d);
-                    reset(&u);
                 }
             })
         });
@@ -749,6 +778,30 @@ pub fn bind(u: &Studio) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn reload_keeps_identical_lyrics_but_detects_translation_and_word_edits() {
+        let a = lyric_api::Sheet {
+            plain: false,
+            cues: vec![lyric_api::Cue {
+                text: "test".into(),
+                secondary: "测试".into(),
+                words: vec![lyric_api::Word {
+                    bytes: 0..4,
+                    start: 1.,
+                    end: 2.,
+                }],
+                ..Default::default()
+            }],
+        };
+        let mut b = a.clone();
+        assert!(same_sheet(&a, &b));
+        b.cues[0].secondary.clear();
+        assert!(!same_sheet(&a, &b));
+        b = a.clone();
+        b.cues[0].words[0].end += 0.1;
+        assert!(!same_sheet(&a, &b));
+        assert!(!same_sheet(&a, &Default::default()));
+    }
     #[test]
     fn springs_preserve_order_and_converge_after_a_stall() {
         let mut front = RowMotion {

@@ -6,8 +6,8 @@ mod online;
 use lyric_api::Bundle;
 pub use lyric_api::{Cue, Sheet, Word};
 pub use online::{
-    Action as CacheAction, cache_directory, cache_files, invalidate, manage_cache,
-    metadata as cache_metadata, open_cache,
+    Action as CacheAction, cache_directory, cache_files, invalidate, is_current_request,
+    manage_cache, metadata as cache_metadata, open_cache,
 };
 use std::{path::Path, time::Duration};
 

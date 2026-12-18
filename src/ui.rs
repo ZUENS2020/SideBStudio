@@ -791,13 +791,13 @@ export component Studio inherits Window {
  if root.field.width>0:Image{source:root.field;image-fit:fill;width:100%;height:100%;opacity:root.blend;}
  if root.field.width==0:Rectangle{background:#333336;opacity:root.blend;}
  if root.panel:TouchArea{clicked=>{root.panel=false;}}
- if root.has-lyrics:Rectangle{
+ Rectangle{
   // Each cue already has a tight coverage mask. Share the easing clock
   // and fade the masks directly instead of flattening the whole column.
-  property<float> reveal:root.lyrics-visible ? root.expansion : 0;
+  property<float> reveal:root.lyrics-visible && root.verses.length>0 ? root.expansion : 0;
   x:parent.width*0.50 + 2px + 18px*(1 - self.reveal);y:0;width:root.text-w;height:100%;
   visible:self.reveal>0.001;
-  animate reveal{duration:root.still ? 0ms : 215ms;easing:ease-out;}
+  animate reveal{duration:root.still || root.verses.length==0 ? 0ms : 215ms;easing:ease-out;}
   for line in root.verses:Image{opacity:parent.reveal;x:parent.width * line.left;y:parent.height * line.top;width:parent.width * line.span;height:parent.height * line.extent;source:line.pic;colorize:root.flat-bar ? transparent : white;image-fit:fill;}
   TouchArea{enabled:root.lyrics-visible;mouse-cursor:pointer;
     changed has-hover=>{if !self.has-hover{root.reader("leave",0);}}
@@ -867,7 +867,7 @@ export component Studio inherits Window {
  }
  if !root.full-screen && !root.can-read:Btn{opacity:root.expansion;x:root.center-x - self.width/2;y:parent.height*0.844;width:154px;text:"获取歌词插件";icon:"plugin";white:true;plain:true;fire=>{root.action("page",15);}}
  if !root.full-screen && root.can-read && !root.has-lyrics && !root.matching:Btn{opacity:root.expansion;x:root.center-x - self.width/2;y:parent.height*0.844;width:158px;text:"选择本地歌词";icon:"plus";white:true;plain:true;fire=>{root.action("attach",0);}}
- if !root.full-screen && root.can-read && !root.has-lyrics:T{x:root.center-x - self.width/2;y:parent.height*0.897;height:25px;width:root.deck-w;text:root.sheet-note;horizontal-alignment:center;font-size:13px;color:#ffffffb8;opacity:root.expansion;}
+ if !root.full-screen && root.can-read && !root.has-lyrics && !root.matching && root.sheet-note!="":T{x:root.center-x - self.width/2;y:parent.height*0.897;height:25px;width:root.deck-w;text:root.sheet-note;horizontal-alignment:center;font-size:13px;color:#ffffffb8;opacity:root.expansion;}
  if root.song-menu:TouchArea{clicked=>{root.song-menu=false;}}
  if root.show-sheet>0:Rectangle{
    width:root.menu-width*(0.62 + root.show-sheet*0.38);height:root.menu-height*(0.31 + root.show-sheet*0.69);
