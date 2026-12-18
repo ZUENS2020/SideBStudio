@@ -220,7 +220,7 @@ export component Studio inherits Window {
  animate deck-progress {duration:root.still || root.page==4 ? 0ms : root.page==2 ? 420ms : 380ms;easing:cubic-bezier(0.21,0.78,0.22,1);}
  out property<float> dissolve:root.changing ? 0 : 1;
  animate dissolve {duration:root.changing || root.still ? 0ms : 360ms;easing:ease-out;}
- in property<int> hover-zone;
+ in-out property<int> hover-zone;
  property<bool> controls:true;
  property<bool> darken:root.page==2 && !root.controls;
  Timer{running:root.page==2 && root.controls;interval:2800ms;triggered=>{root.controls=false;}}
@@ -308,7 +308,7 @@ export component Studio inherits Window {
  changed panel=>{if root.panel{root.song-menu=false;}else{root.queue-window();}}
  property<float> modal:root.drawer || root.create || root.source-dialog!=0 ? 1 : 0;
  animate modal{duration:root.still ? 0ms : 180ms;easing:ease-out;}
- changed page=>{root.controls=true;root.panel=false;root.song-menu=false;root.volume-menu=root.page==2;}
+ changed page=>{root.hover-zone=0;root.controls=true;root.panel=false;root.song-menu=false;root.volume-menu=root.page==2;}
  in property<[CachedLyric]> cache-names;
  in property<[CacheOption]> cache-sources;
  in-out property<string> cache-choice;
@@ -834,7 +834,7 @@ export component Studio inherits Window {
  // The trailing button stays anchored while the rail expands toward the
  // centre. Keep the 42px target stable even as the thumb changes size.
  volume-pill:=GlassControl{flat:root.flat-bar;x:parent.width - self.width - 14px;y:root.chrome ? 9px : 15px;
- opacity:(!root.full-screen || root.hover-zone==2) ? root.expansion : 0;
+ opacity:root.hover-zone==2 ? root.expansion : 0;
  animate opacity{duration:root.still ? 0ms : 190ms;easing:ease-out;}
  width:root.volume-menu ? 196px : 46px;height:42px;
  animate width{duration:root.still ? 0ms : 220ms;easing:cubic-bezier(0.21,0.78,0.22,1);}
@@ -842,7 +842,7 @@ export component Studio inherits Window {
  if root.volume-menu && volume-pill.width>66px:Rail{x:18px;width:max(1px,parent.width - 64px);ratio:root.volume;size:6px;mini:true;seek(v)=>{root.action("volume",round(v*100));}}
  Transport{x:parent.width - 44px;icon:root.volume==0 ? "mute" : "vol";inset:3px;size:18px;accessible-label:root.volume-menu ? "收起音量" : "展开音量";fire=>{root.volume-menu=!root.volume-menu;}}
  }
- GlassControl{flat:root.flat-bar;opacity:(!root.full-screen || root.hover-zone==3) ? root.expansion : 0;
+ GlassControl{flat:root.flat-bar;opacity:root.hover-zone==3 ? root.expansion : 0;
  animate opacity{duration:root.still ? 0ms : 190ms;easing:ease-out;}
  x:parent.width - self.width - 14px;y:parent.height - 56px;width:!root.can-read ? 48px : root.has-translation && !root.panel && root.show-words ? 132px : 90px;
  animate width{duration:root.still ? 0ms : 195ms;easing:ease-out;}height:44px;

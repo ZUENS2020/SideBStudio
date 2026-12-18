@@ -469,7 +469,7 @@ pub fn connect(u: &Studio, validating: bool) {
             if matches!(event, WindowEvent::Resized(_) | WindowEvent::Focused(false)) {
                 u.set_hover_zone(0);
             } else if update && !pressed {
-                let zone = if u.get_page() == 2 && window.is_fullscreen() {
+                let zone = if u.get_page() == 2 {
                     let scale = window.scale_factor();
                     let size = window.size().to_logical(scale);
                     match pointer.map(|(x, y)| (x / scale, y / scale)) {

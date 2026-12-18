@@ -494,9 +494,12 @@ impl Reader {
             let bottom = (m.height.ceil() as i32 + bottom_pad).max(body);
             let ink_high = (top + bottom).clamp(0, height as i32) as usize;
             // The drawer clips the text, but the hover plate extends below it.
-            let plate_height = m.height + fs * 0.55;
+            // The first line already includes its leading. Add padding only
+            // below the last line, keeping the drawer's lower edge stationary.
+            let plate_top = row.y - m.height / 2.;
+            let plate_height = m.height + fs * 0.275;
             let high = if hover > 0. {
-                let edge = (row.y + plate_height / 2.).ceil() as usize;
+                let edge = (plate_top + plate_height).ceil() as usize;
                 ink_high.max(edge.min(height))
             } else {
                 ink_high
@@ -579,7 +582,7 @@ impl Reader {
                 if hover > 0. {
                     canvas.round(
                         width as f32 / 2.,
-                        row.y - low as f32,
+                        plate_top + plate_height / 2. - low as f32,
                         width as f32,
                         plate_height,
                         fs * 0.32,
@@ -723,7 +726,13 @@ mod idle_tests {
             panic!("expected a hover mask");
         };
         let edge = (reader.motion[0].y + (body + job.fs * 0.55) / 2.).ceil() as usize;
-        let last = mask.as_bytes().chunks_exact(job.width).last().unwrap();
+        let rows = mask.as_bytes().chunks_exact(job.width);
+        let first = rows
+            .clone()
+            .position(|line| line[job.width / 2] > 0)
+            .unwrap();
+        assert!((first as i32 - key.top).abs() <= 1);
+        let last = rows.last().unwrap();
         assert_eq!(key.height, edge - top.round() as usize + key.top as usize);
         assert_eq!(last[0], 0);
         assert!(last[job.width / 2] > 0);
