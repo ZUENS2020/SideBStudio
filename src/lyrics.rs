@@ -52,13 +52,14 @@ fn source(path: &str, manual: Option<&str>, lookup: &lyric_api::Lookup) -> Optio
             fallback.get_or_insert(bundle);
         }
     }
-    let Some(worker) = plugins::by_kind(Kind::Javascript) else {
-        return fallback;
-    };
-    for p in plugins::current()
+    let current = plugins::current();
+    for p in current
         .iter()
         .filter(|p| p.active() && p.info.kind == Kind::JsLyrics)
     {
+        let Some(worker) = p.info.javascript(&current) else {
+            continue;
+        };
         for suffix in &p.info.suffixes {
             let file = if let Some(name) = manual {
                 if !name.ends_with(&format!(".{suffix}")) {

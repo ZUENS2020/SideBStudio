@@ -41,21 +41,16 @@ fn fixtures(store: &Store) -> Offers {
         .collect()
 }
 fn upgrade(current: &Manifest, candidate: &Manifest) -> bool {
-    fn number(v: &str) -> Option<[u64; 3]> {
-        v.split('.')
-            .map(str::parse)
-            .collect::<Result<Vec<_>, _>>()
-            .ok()?
-            .try_into()
-            .ok()
-    }
     if current == candidate || current.id != candidate.id || current.kind != candidate.kind {
         return false;
     }
     if current.signature.is_some() && candidate.signature.is_none() {
         return false;
     }
-    match (number(&current.version), number(&candidate.version)) {
+    match (
+        plugins::version(&current.version),
+        plugins::version(&candidate.version),
+    ) {
         (Some(a), Some(b)) => b >= a,
         _ => false,
     }
@@ -72,10 +67,32 @@ fn group(kind: Kind) -> (u8, &'static str, &'static str) {
         Kind::Invalid => (7, "插件", "plugin"),
     }
 }
+// Only upgrade an unambiguous, previously enabled provider on explicit click.
+// Never select a new author, install a missing plugin or grant a permission here.
+fn dependency_update<'a>(
+    known: &'a [Plugin],
+    offers: &Offers,
+    req: &plugins::Requirement,
+    available: &Available,
+) -> Option<&'a Plugin> {
+    let mut choices = known.iter().filter(|p| {
+        p.enabled
+            && p.info.kind.provides(req.kind())
+            && offers.get(&p.info.id).is_some_and(|(m, _)| {
+                m.incompatible().is_none()
+                    && req.matches(m)
+                    && upgrade(&p.info, m)
+                    && available.missing(m).is_none()
+            })
+    });
+    let only = choices.next()?;
+    choices.next().is_none().then_some(only)
+}
 fn rows(known: &[Plugin], offers: &Offers, online: bool) -> Vec<Addon> {
+    let available = Available::resolve(known);
     let mut ids = offers
         .keys()
-        .chain(known.iter().map(|p| &p.info.id))
+        .chain(known.iter().filter(|_| !online).map(|p| &p.info.id))
         .collect::<Vec<_>>();
     ids.sort();
     ids.dedup();
@@ -96,6 +113,21 @@ fn rows(known: &[Plugin], offers: &Offers, online: bool) -> Vec<Addon> {
             let active = local.is_some_and(Plugin::active);
             let problem = local.map(|p| p.problem.as_str()).unwrap_or("");
             let update = online && local.zip(offer).is_some_and(|(p, m)| upgrade(&p.info, m));
+            let incompatible = m.incompatible();
+            let missing = available.missing(m);
+            let dependency =
+                missing.and_then(|req| dependency_update(known, offers, req, &available));
+            let hint = incompatible.clone().or_else(|| {
+                missing.map(|r| {
+                    format!(
+                        "需要{}{}",
+                        r.label(),
+                        dependency
+                            .map(|p| format!(" · 更新{}", p.info.name))
+                            .unwrap_or_else(|| " · 请先安装或启用".into())
+                    )
+                })
+            });
             let info = if broken && offer.is_some() {
                 "已安装的版本与播放器不匹配，可重新安装。".to_owned()
             } else if !problem.is_empty() {
@@ -115,21 +147,30 @@ fn rows(known: &[Plugin], offers: &Offers, online: bool) -> Vec<Addon> {
             (
                 rank,
                 Addon {
+                    blocked: incompatible.is_some(),
+                    dependency: dependency.map(|p| p.info.id.as_str()).unwrap_or("").into(),
                     id: id.as_str().into(),
                     category: kind.into(),
                     source: Default::default(),
                     permissions: m.domains.join("、").into(),
                     needs: m
-                        .requires
+                        .compatibility
                         .iter()
-                        .map(|s| s.label())
+                        .map(|c| format!("Side B {}", c.host))
+                        .chain(m.requires.iter().map(|s| s.label()))
                         .collect::<Vec<_>>()
                         .join("、")
                         .into(),
-                    description: m.description.as_str().into(),
+                    description: hint
+                        .as_ref()
+                        .map(|h| format!("{h}。{}", m.description))
+                        .unwrap_or_else(|| m.description.clone())
+                        .into(),
                     signed: m.signature.is_some(),
                     name: m.name.as_str().into(),
-                    summary: if online {
+                    summary: if let Some(message) = hint.filter(|_| online) {
+                        message.into()
+                    } else if online {
                         m.description
                             .split(['。', '；', '，'])
                             .next()
@@ -205,6 +246,9 @@ fn change(
             } else {
                 &catalog.get(id).ok_or("未找到插件包，请从文件安装")?.0
             };
+            if let Some(reason) = meta.incompatible() {
+                return Err(reason.into());
+            }
             let current = store.list();
             let local = current.iter().find(|p| p.info.id == id);
             let repairing = local
@@ -218,7 +262,7 @@ fn change(
             // Only allow explicit activation of the item shown. Dependencies
             // are separate user choices. No network permission is implied.
             if let Some(dep) = Available::resolve(&current).missing(meta) {
-                return Err(format!("请先启用{}", dep.label()).into());
+                return Err(format!("请先安装或启用{}", dep.label()).into());
             }
             let installed = if let Some((m, pin)) = selected {
                 market::install(store, &m, &pin)?
@@ -358,11 +402,7 @@ pub fn manage(u: &Studio, op: String, id: String, host: String, paths: Option<Ve
         } else {
             Offers::new()
         };
-        let visible = all
-            .iter()
-            .filter(|p| !online || catalog.contains_key(&p.info.id))
-            .cloned()
-            .collect::<Vec<_>>();
+
         let audio = changed(&before, &all, |k| k == Kind::Decoder);
         let lyrics = changed(&before, &all, Kind::affects_lyrics)
             || matches!(op.as_str(), "grant" | "revoke" | "install");
@@ -377,7 +417,7 @@ pub fn manage(u: &Studio, op: String, id: String, host: String, paths: Option<Ve
                     "插件默认离线 · 联网权限可按域名授权".into()
                 });
             }
-            let mut entries = rows(&visible, &catalog, online);
+            let mut entries = rows(&all, &catalog, online);
             for row in &mut entries {
                 if let Some(source) = sources.get(row.id.as_str()) {
                     row.source = source.as_str().into();
@@ -550,6 +590,51 @@ mod tests {
         assert_eq!(source_names(&m, "a.example"), "甲");
         assert_eq!(source_names(&m, "common.example"), "甲、乙");
         assert_eq!(source_names(&m, "unknown.example"), "");
+    }
+    #[test]
+    fn dependency_action_only_targets_a_unique_enabled_upgrade() {
+        let engine = Plugin {
+            info: Manifest {
+                id: "engine".into(),
+                name: "Engine".into(),
+                kind: Kind::Javascript,
+                version: "1.0.0".into(),
+                ..Default::default()
+            },
+            dir: Default::default(),
+            enabled: true,
+            problem: String::new(),
+        };
+        let mut updated = engine.info.clone();
+        updated.version = "2.0.0".into();
+        let app = Manifest {
+            id: "app".into(),
+            kind: Kind::JsCommand,
+            version: "1.0.0".into(),
+            requires: serde_json::from_str(r#"[{"capability":"javascript","version":">=2.0.0"}]"#)
+                .unwrap(),
+            ..Default::default()
+        };
+        let offers = Offers::from([
+            ("app".into(), (app, PathBuf::new())),
+            ("engine".into(), (updated, PathBuf::new())),
+        ]);
+        let action = |known: &[Plugin]| {
+            rows(known, &offers, true)
+                .into_iter()
+                .find(|r| r.id == "app")
+                .unwrap()
+                .dependency
+        };
+        assert_eq!(action(std::slice::from_ref(&engine)), "engine");
+        assert!(action(&[]).is_empty());
+        assert!(
+            action(&[Plugin {
+                enabled: false,
+                ..engine
+            }])
+            .is_empty()
+        );
     }
     #[test]
     fn offline_packages_do_not_offer_rollback() {

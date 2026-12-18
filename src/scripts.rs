@@ -55,11 +55,15 @@ pub fn run(name: &str, context: &str) -> std::result::Result<Reply, String> {
     inner(name, context).map_err(|e| e.to_string())
 }
 fn inner(name: &str, context: &str) -> Result<Reply> {
-    if let Some(addon) = crate::plugins::current()
+    let current = crate::plugins::current();
+    if let Some(addon) = current
         .iter()
         .find(|p| p.active() && p.info.kind == Kind::JsCommand && title(p) == name)
     {
-        let worker = crate::plugins::by_kind(Kind::Javascript).ok_or("请先启用 JavaScript 引擎")?;
+        let worker = addon
+            .info
+            .javascript(&current)
+            .ok_or("请先启用 JavaScript 引擎")?;
         let input: serde_json::Value = serde_json::from_str(context)?;
         let request = serde_json::json!({"source":addon.script_text()?,"input":input,"grants":addon.grants()});
         let raw = worker.request(

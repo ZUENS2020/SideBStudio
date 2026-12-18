@@ -27,7 +27,7 @@ impl Fixture {
             api: 2,
             id: "example".into(),
             name: "Example".into(),
-            version: "1".into(),
+            version: "1.0.0".into(),
             kind: Kind::Decoder,
             platforms: vec![target()],
             files: BTreeMap::from([(worker_name().into(), sha(b"data"))]),
@@ -116,7 +116,7 @@ fn portable_associations_are_data_only() {
         api: 2,
         id: "alt".into(),
         name: "Lyric".into(),
-        version: "1".into(),
+        version: "1.0.0".into(),
         kind: Kind::Sidecar,
         suffixes: vec!["custom.lrc".into()],
         ..Default::default()
@@ -138,7 +138,8 @@ fn capabilities_follow_declarations_without_vendor_ids() {
         Plugin {
             info: Manifest {
                 kind,
-                requires,
+                version: "1.0.0".into(),
+                requires: requires.into_iter().map(Into::into).collect(),
                 id: format!("third-party-{kind:?}"),
                 ..Default::default()
             },
@@ -159,11 +160,13 @@ fn capabilities_follow_declarations_without_vendor_ids() {
     );
     plugins[2].enabled = false;
     assert_eq!(
-        Available::resolve(&plugins).missing(&plugins[0].info),
+        Available::resolve(&plugins)
+            .missing(&plugins[0].info)
+            .map(Requirement::kind),
         Some(Kind::Lyrics)
     );
     plugins[2].enabled = true;
-    plugins[2].info.requires.push(Kind::Translation);
+    plugins[2].info.requires.push(Kind::Translation.into());
     let cycle = Available::resolve(&plugins);
     assert!(plugins.iter().all(|p| cycle.missing(&p.info).is_some()));
 }
@@ -172,7 +175,7 @@ fn capabilities_follow_declarations_without_vendor_ids() {
 fn disabled_or_missing_dependencies_are_not_active() {
     let mut f = Fixture::new();
     let mut m = f.manifest();
-    m.requires.push(Kind::Lyrics);
+    m.requires.push(Kind::Lyrics.into());
     let p = f.pack(&m, true, &[(worker_name(), b"data")]);
     f.store.install(&p).unwrap();
     f.store.enable(&m.id, true).unwrap();
@@ -202,10 +205,10 @@ fn script_packages_do_not_smuggle_native_code_or_inherit_grants() {
         api: 2,
         id: "test-command".into(),
         name: "Command".into(),
-        version: "1".into(),
+        version: "1.0.0".into(),
         kind: Kind::JsCommand,
         files: BTreeMap::from([("main.js".to_string(), sha(code))]),
-        requires: vec![Kind::Javascript],
+        requires: vec![Kind::Javascript.into()],
         domains: vec!["example.org".into()],
         ..Default::default()
     };
@@ -242,7 +245,7 @@ fn script_packages_do_not_smuggle_native_code_or_inherit_grants() {
     let p = f.pack(&other, true, &[(worker_name(), b"data")]);
     assert!(f.store.install(&p).is_err());
     assert!(current(&f.store).active());
-    m.version = "2".into();
+    m.version = "2.0.0".into();
     let p = f.pack(&m, false, &[("main.js", code)]);
     f.store.install(&p).unwrap();
     assert!(!current(&f.store).enabled);
@@ -333,4 +336,73 @@ fn provider_scope_and_api_are_strict() {
     assert!(!valid(&m));
     m.sources.clear();
     assert!(!valid(&m));
+}
+
+#[test]
+fn host_guard_precedes_replacement_and_quarantines_in_place() {
+    let mut f = Fixture::new();
+    let mut m = f.manifest();
+    m.compatibility = Some(Compatibility {
+        host: format!(">={}", env!("CARGO_PKG_VERSION")).parse().unwrap(),
+    });
+    let package = f.pack(&m, true, &[(worker_name(), b"data")]);
+    f.store.install(&package).unwrap();
+    f.store.enable(&m.id, true).unwrap();
+    let dir = f.store.root.join(&m.id);
+    let config = dir.join("user.json");
+    fs::write(&config, b"keep").unwrap();
+    m.compatibility = Some(Compatibility {
+        host: ">=99.0.0".parse().unwrap(),
+    });
+    let future = f.pack(&m, true, &[(worker_name(), b"data")]);
+    assert!(
+        f.store
+            .install(&future)
+            .unwrap_err()
+            .to_string()
+            .contains("99.0.0")
+    );
+    assert!(f.store.list()[0].active());
+    fs::write(dir.join("plugin.json"), serde_json::to_vec(&m).unwrap()).unwrap();
+    let p = &f.store.list()[0];
+    assert!(p.enabled && !p.active() && p.problem.contains("99.0.0"));
+    assert!(f.store.enable(&m.id, true).is_err());
+    assert_eq!(fs::read(&config).unwrap(), b"keep");
+}
+
+#[test]
+fn host_floor_and_versioned_worker_selection() {
+    let mut f = Fixture::new();
+    let mut m = f.manifest();
+    m.kind = Kind::Javascript;
+    m.id = "javascript".into();
+    let old = f.pack(&m, true, &[(worker_name(), b"data")]);
+    assert!(
+        f.store
+            .inspect(&old)
+            .unwrap_err()
+            .to_string()
+            .contains("2.0.0")
+    );
+    for (id, v) in [("alpha", "1.9.0"), ("beta", "2.10.0"), ("gamma", "3.0.0")] {
+        m.id = id.into();
+        m.version = v.into();
+        let file = f.pack(&m, true, &[(worker_name(), b"data")]);
+        f.store.install(&file).unwrap();
+        f.store.enable(id, true).unwrap();
+    }
+    let mut consumer = f.manifest();
+    consumer.requires =
+        serde_json::from_str(r#"[{"capability":"javascript","version":">=2.9.0, <3.0.0"}]"#)
+            .unwrap();
+    let all = f.store.list();
+    assert!(Available::resolve(&all).missing(&consumer).is_none());
+    assert_eq!(consumer.javascript(&all).unwrap().info.id, "beta");
+    f.store.enable("beta", false).unwrap();
+    let all = f.store.list();
+    assert!(Available::resolve(&all).missing(&consumer).is_some());
+    assert!(consumer.javascript(&all).is_none());
+    consumer.requires.push(Kind::Javascript.into());
+    let invalid = f.pack(&consumer, true, &[(worker_name(), b"data")]);
+    assert!(f.store.inspect(&invalid).is_err());
 }

@@ -47,31 +47,38 @@ impl Kind {
     }
 }
 
-/// Start with no capabilities. Only fully resolved providers enter the set,
-/// so a dependency cycle cannot enable itself. No cloning of IDs or manifests.
+/// Admit only providers whose dependencies are already satisfied. A cycle
+/// cannot bootstrap itself. Store versions, never cloned manifests.
 #[derive(Default)]
-pub struct Available(u16);
+pub struct Available(Vec<(Kind, semver::Version)>);
 impl Available {
-    fn contains(&self, kind: Kind) -> bool {
-        self.0 & (1 << kind as u8) != 0
+    pub fn missing<'a>(&self, m: &'a Manifest) -> Option<&'a Requirement> {
+        m.requires
+            .iter()
+            .find(|req| !self.0.iter().any(|(k, v)| req.accepts(*k, v)))
     }
-    pub fn missing(&self, m: &Manifest) -> Option<Kind> {
-        m.requires.iter().copied().find(|k| !self.contains(*k))
+    pub fn add(&mut self, m: &Manifest) -> bool {
+        if self.missing(m).is_some() || m.incompatible().is_some() {
+            return false;
+        }
+        let Some(v) = version(&m.version) else {
+            return false;
+        };
+        let entry = (m.kind, v);
+        if self.0.contains(&entry) {
+            return false;
+        }
+        self.0.push(entry);
+        true
     }
     pub fn resolve(plugins: &[Plugin]) -> Self {
         let mut result = Self::default();
         loop {
-            let before = result.0;
-            for plugin in plugins {
-                let m = &plugin.info;
-                if plugin.active() && result.missing(m).is_none() {
-                    result.0 |= 1 << m.kind as u8;
-                    if m.kind.provides(Kind::Lyrics) {
-                        result.0 |= 1 << Kind::Lyrics as u8;
-                    }
-                }
+            let before = result.0.len();
+            for p in plugins.iter().filter(|p| p.active()) {
+                result.add(&p.info);
             }
-            if result.0 == before {
+            if result.0.len() == before {
                 return result;
             }
         }

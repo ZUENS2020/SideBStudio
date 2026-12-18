@@ -5,7 +5,7 @@ import { AboutSlint } from "std-widgets.slint";
 import { T, Icon, Btn } from "controls.slint";
 
 export struct OutputChoice { key:string, label:string, legacy:string }
-export struct Addon {category:string,permissions:string,needs:string,source:string,description:string,signed:bool,id:string,name:string,summary:string,detail:string,icon:string,installed:bool,active:bool,enabled:bool,repair:bool,network:bool,bad:bool}
+export struct Addon {blocked:bool,dependency:string,category:string,permissions:string,needs:string,source:string,description:string,signed:bool,id:string,name:string,summary:string,detail:string,icon:string,installed:bool,active:bool,enabled:bool,repair:bool,network:bool,bad:bool}
 
 component Badge inherits Rectangle {
     in property<string> icon;
@@ -189,7 +189,7 @@ component Choice inherits Rectangle {
 
 component StoreAction inherits Rectangle {
     in property<Addon> item;
-    callback choose(string);
+    callback choose(string,string);
     width:74px;height:29px;border-radius:15px;
     property<bool> done:root.item.installed && !root.item.repair && root.item.enabled;
     background:tap.pressed ? #e1244529 : tap.has-hover ? #e1244518 : root.done ? #17172f08 : #e124450e;
@@ -198,10 +198,15 @@ component StoreAction inherits Rectangle {
     accessible-label:label.text + root.item.name;
     accessible-action-default=>{root.activate();}
     function activate(){
-        root.choose(root.item.repair || !root.item.installed ? "download" : !root.item.enabled ? "on" : "details");
+        if !root.item.blocked && root.item.dependency!="" {
+            root.choose("download",root.item.dependency);
+        } else {
+            root.choose(root.item.blocked ? "details" : root.item.repair || !root.item.installed ? "download" :
+                !root.item.enabled ? "on" : "details",root.item.id);
+        }
     }
     label:=T{font-size:13px;font-weight:650;horizontal-alignment:center;color:root.done ? #71717c : #db2047;
-        text:root.item.repair ? (root.item.bad ? "修复" : "更新") : !root.item.installed ? "获取" : !root.item.enabled ? "启用" : root.item.bad ? "待处理" : "已启用";}
+        text:root.item.blocked ? "版本要求" : root.item.dependency!="" ? "更新依赖" : root.item.repair ? (root.item.bad ? "修复" : "更新") : !root.item.installed ? "获取" : !root.item.enabled ? "启用" : root.item.bad ? "待处理" : "已启用";}
     tap:=TouchArea{mouse-cursor:pointer;clicked=>{root.activate();}}
 }
 
@@ -267,7 +272,7 @@ component StoreFront inherits Rectangle {
                 T{x:76px;y:15px;width:parent.width - 184px;height:23px;font-size:15px;font-weight:650;text:ext.name;}
                 T{x:76px;y:40px;width:parent.width - 184px;height:20px;color:#73737b;font-size:13px;text:ext.summary;}
                 hit:=TouchArea{mouse-cursor:pointer;clicked=>{root.selection=ext.id;}}
-                StoreAction{x:parent.width - 91px;item:ext;choose(op)=>{root.perform(op,ext.id);}}
+                StoreAction{x:parent.width - 91px;item:ext;choose(op,target)=>{root.perform(op,target);}}
             }
         }
     }
@@ -280,7 +285,7 @@ component StoreFront inherits Rectangle {
                 Badge{x:22px;y:23px;width:65px;height:65px;icon:ext.icon;tint:root.tint(ext);}
                 T{x:104px;y:25px;height:31px;width:parent.width - 228px;font-size:21px;font-weight:680;text:ext.name;}
                 T{x:104px;y:58px;height:22px;width:parent.width - 224px;color:#676772;font-size:13px;text:ext.detail;}
-                StoreAction{x:parent.width - 111px;y:39px;width:90px;item:ext;choose(op)=>{root.perform(op,ext.id);}}
+                StoreAction{x:parent.width - 111px;y:39px;width:90px;item:ext;choose(op,target)=>{root.perform(op,target);}}
                 T{x:23px;y:104px;height:65px;width:parent.width - 46px;wrap:word-wrap;text:ext.description;vertical-alignment:TextVerticalAlignment.top;color:#464650;}
                 for label[i] in ["来源","安装验证","依赖","联网权限"]:Rectangle{
                     x:23px;y:168px + i*49px;width:parent.width - 46px;height:49px;

@@ -83,7 +83,7 @@ fn parse(store: &Store, bytes: &[u8]) -> media::Result<Listings> {
     let mut result = Listings::new();
     let mut owners = BTreeMap::new();
     let mut seen = std::collections::BTreeSet::new();
-    let mut best = BTreeMap::new();
+    let mut candidates = Vec::new();
     for item in index.packages {
         item.pin.url()?;
         let parts = item
@@ -114,10 +114,37 @@ fn parse(store: &Store, bytes: &[u8]) -> media::Result<Listings> {
             if meta.id != item.id || meta.version != item.version {
                 return Err("索引与插件身份不符".into());
             }
-            if best.get(&item.id).is_none_or(|prev| prev < &rank) {
-                best.insert(item.id.clone(), rank);
-                result.insert(item.id, (meta, item.pin));
+            candidates.push((rank, meta, item.pin));
+        }
+    }
+    // Each dependency must be active or obtainable. Keep blocked packages
+    // visible for diagnosis only if there is no compatible release.
+    let installed = store.list();
+    let mut available = plugins::Available::resolve(&installed);
+    candidates.sort_by(|a, b| b.0.cmp(&a.0));
+    let mut chosen = BTreeMap::new();
+    loop {
+        let mut changed = false;
+        for (rank, m, pin) in &candidates {
+            if chosen.get(&m.id).is_none_or(|prev| prev < rank)
+                && m.incompatible().is_none()
+                && available.missing(m).is_none()
+            {
+                changed |= available.add(m);
+                chosen.insert(m.id.clone(), rank.clone());
+                result.insert(m.id.clone(), (m.clone(), pin.clone()));
             }
+        }
+        if !changed {
+            break;
+        }
+    }
+    for (_, m, pin) in candidates {
+        if result
+            .get(&m.id)
+            .is_none_or(|(old, _)| old.incompatible().is_some() && m.incompatible().is_none())
+        {
+            result.insert(m.id.clone(), (m, pin));
         }
     }
     if result.is_empty() {
@@ -129,9 +156,12 @@ pub fn refresh(store: &Store) -> media::Result<String> {
     let items = parse(store, &github::fetch(INDEX, 2 * 1024 * 1024, 45)?)?;
     let count = items.len();
     *listings().lock().unwrap() = items;
-    Ok(format!("Side B 插件市场 · {count} 个兼容插件 · GitHub"))
+    Ok(format!("Side B 插件市场 · {count} 个插件 · GitHub"))
 }
 pub fn install(store: &Store, meta: &Manifest, pin: &Pin) -> media::Result<Manifest> {
+    if let Some(reason) = meta.incompatible() {
+        return Err(reason.into());
+    }
     let raw = github::fetch(&pin.url()?, 32 * 1024 * 1024, 45)?;
     if format!("{:x}", Sha256::digest(&raw)) != pin.sha256 {
         return Err("下载校验失败，已取消安装".into());
@@ -205,6 +235,28 @@ mod tests {
             )
         };
         let latest = item("1.10.0", 1);
+        let mut stable = item("1.0.0", 1);
+        let mut plain: serde_json::Value =
+            serde_json::from_str(stable["manifest"].as_str().unwrap()).unwrap();
+        plain.as_object_mut().unwrap().remove("requires");
+        stable["manifest"] = plain.to_string().into();
+        assert_eq!(
+            read(latest.clone(), stable).unwrap()["local-test"]
+                .0
+                .version,
+            "1.0.0"
+        );
+        let mut future = item("2.0.0", 1);
+        let mut meta: serde_json::Value =
+            serde_json::from_str(future["manifest"].as_str().unwrap()).unwrap();
+        meta["compatibility"] = serde_json::json!({"host":">=99.0.0"});
+        future["manifest"] = meta.to_string().into();
+        assert_eq!(
+            read(future, latest.clone()).unwrap()["local-test"]
+                .0
+                .version,
+            "1.10.0"
+        );
         assert_eq!(
             read(latest.clone(), item("1.9.0", 2)).unwrap()["local-test"]
                 .0

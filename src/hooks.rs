@@ -247,23 +247,22 @@ pub fn configure(u: &Studio) {
     if extensions.is_empty() {
         return;
     }
-    let Some(worker) = plugins::by_kind(Kind::Javascript) else {
-        return;
-    };
     let weak = u.as_weak();
     let start: Box<dyn FnOnce() -> SyncSender<Job>> = Box::new(move || {
         let (send, rx) = mpsc::sync_channel::<Job>(24);
         std::thread::spawn(move || {
             while let Ok(job) = rx.recv() {
-                if !plugins::current().iter().any(|p| {
-                    p.active()
-                        && p.info.id == job.plugin.info.id
-                        && p.info.files == job.plugin.info.files
+                let current = plugins::current();
+                if !current.iter().any(|p| {
+                    p.active() && p.info.id == job.plugin.info.id && p.info == job.plugin.info
                 }) {
                     continue;
                 }
+                let Some(worker) = job.plugin.info.javascript(&current) else {
+                    continue;
+                };
                 let value =
-                    invoke(&worker, &job.plugin, &job.input).unwrap_or_else(|e| Presentation {
+                    invoke(worker, &job.plugin, &job.input).unwrap_or_else(|e| Presentation {
                         title: job.plugin.info.name.clone(),
                         summary: format!("无法显示此扩展 · {e}"),
                         ..Default::default()

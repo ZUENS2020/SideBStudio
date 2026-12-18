@@ -4914,7 +4914,7 @@ dependencies = [
 [[package]]
 name = "lyric-api"
 version = "1.0.0"
-source = "git+https://github.com/ZUENS2020/SideB-SDK.git?rev=a57a6d50ba47f8a7c68ef2ce2dc512d4627fe1d5#a57a6d50ba47f8a7c68ef2ce2dc512d4627fe1d5"
+source = "git+https://github.com/ZUENS2020/SideB-SDK.git?rev=fc3aea3c933ea6e3847f026e75d4b9288361dd00#fc3aea3c933ea6e3847f026e75d4b9288361dd00"
 dependencies = [
  "serde",
 ]
@@ -4922,7 +4922,7 @@ dependencies = [
 [[package]]
 name = "lyric-format"
 version = "1.0.0"
-source = "git+https://github.com/ZUENS2020/SideB-SDK.git?rev=a57a6d50ba47f8a7c68ef2ce2dc512d4627fe1d5#a57a6d50ba47f8a7c68ef2ce2dc512d4627fe1d5"
+source = "git+https://github.com/ZUENS2020/SideB-SDK.git?rev=fc3aea3c933ea6e3847f026e75d4b9288361dd00#fc3aea3c933ea6e3847f026e75d4b9288361dd00"
 dependencies = [
  "encoding_rs",
  "lyric-api",
@@ -7429,6 +7429,10 @@ name = "semver"
 version = "1.0.28"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8a7852d02fc848982e0c167ef163aaff9cd91dc640ba85e263cb1ce46fae51cd"
+dependencies = [
+ "serde",
+ "serde_core",
+]
 
 [[package]]
 name = "serde"
@@ -7591,7 +7595,7 @@ checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
 
 [[package]]
 name = "side-b"
-version = "2.0.7"
+version = "2.0.8"
 dependencies = [
  "embed-resource",
  "global-hotkey",
@@ -7623,13 +7627,14 @@ dependencies = [
 
 [[package]]
 name = "sideb-engine"
-version = "2.0.7"
+version = "2.0.8"
 dependencies = [
  "dirs 6.0.0",
  "image",
  "lofty",
  "ring",
  "rodio",
+ "semver",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -7642,7 +7647,7 @@ dependencies = [
 [[package]]
 name = "sideb-media-api"
 version = "1.0.0"
-source = "git+https://github.com/ZUENS2020/SideB-SDK.git?rev=a57a6d50ba47f8a7c68ef2ce2dc512d4627fe1d5#a57a6d50ba47f8a7c68ef2ce2dc512d4627fe1d5"
+source = "git+https://github.com/ZUENS2020/SideB-SDK.git?rev=fc3aea3c933ea6e3847f026e75d4b9288361dd00#fc3aea3c933ea6e3847f026e75d4b9288361dd00"
 dependencies = [
  "serde",
 ]

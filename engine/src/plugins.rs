@@ -15,6 +15,9 @@ use std::{
 #[path = "capabilities.rs"]
 pub mod capabilities;
 pub use capabilities::{Available, Kind};
+#[path = "compatibility.rs"]
+mod compatibility;
+pub use compatibility::{Compatibility, Requirement, version};
 const MANIFEST_MAX: u64 = 128 * 1024;
 const PACKAGE_MAX: u64 = 160 * 1024 * 1024;
 
@@ -88,7 +91,9 @@ pub struct Manifest {
     #[serde(default)]
     pub skip_with_marker: BTreeMap<String, String>,
     #[serde(default)]
-    pub requires: Vec<Kind>,
+    pub requires: Vec<Requirement>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compatibility: Option<Compatibility>,
     #[serde(default)]
     pub hooks: Vec<String>,
     #[serde(default)]
@@ -222,7 +227,8 @@ impl Manifest {
         if m.api != 2 {
             return Err("需要 API 2 插件，请从市场重新安装".into());
         }
-        if !capabilities::validate(&m)
+        if !m.valid_versions()
+            || !capabilities::validate(&m)
             || (m.probe_batch && m.kind != Kind::Decoder)
             || !valid_id(&m.id)
             || m.name.trim().is_empty()
@@ -244,7 +250,7 @@ impl Manifest {
             || m.requires
                 .iter()
                 .enumerate()
-                .any(|(i, r)| m.requires[..i].contains(r))
+                .any(|(i, r)| m.requires[..i].iter().any(|prev| prev.kind() == r.kind()))
         {
             return Err("插件标识、版本或能力描述无效".into());
         }
@@ -313,7 +319,8 @@ impl Manifest {
                 || !m.extensions.is_empty()
                 || !m.skip_with_marker.is_empty()
                 || m.priority != 0
-                || m.requires != [Kind::Javascript]
+                || m.requires.len() != 1
+                || m.requires[0].kind() != Kind::Javascript
                 || !m.platforms.is_empty()
                 || m.fallback
             {
@@ -580,7 +587,9 @@ impl Store {
                 read_small(&dir.join("plugin.json")).and_then(|b| Manifest::parse(&b, &self.pins));
             match parsed {
                 Ok(m) if m.id == id => {
-                    if p.enabled
+                    if let Some(reason) = m.incompatible() {
+                        p.problem = reason;
+                    } else if p.enabled
                         && check
                         && let Err(e) = verify(&dir, &m)
                     {
@@ -611,7 +620,7 @@ impl Store {
             if p.active()
                 && let Some(missing) = available.missing(&p.info)
             {
-                p.problem = format!("需要先启用{}", missing.label());
+                p.problem = format!("需要安装或启用{}", missing.label());
             }
         }
         out
@@ -630,6 +639,9 @@ impl Store {
             .take(MANIFEST_MAX + 1)
             .read_to_end(&mut raw)?;
         let info = Manifest::parse(&raw, &self.pins)?;
+        if let Some(reason) = info.incompatible() {
+            return Err(reason.into());
+        }
         if zip.len() != info.files.len() + 1 {
             return Err("插件包文件数量不符".into());
         }
@@ -659,6 +671,16 @@ impl Store {
         }
         if dest.exists() && !repair {
             let old: Manifest = serde_json::from_slice(&read_small(&dest.join("plugin.json"))?)?;
+            if !dest.join("disabled").exists() && !info.requires.is_empty() {
+                let providers = self
+                    .list()
+                    .into_iter()
+                    .filter(|p| p.info.id != info.id)
+                    .collect::<Vec<_>>();
+                if let Some(dep) = Available::resolve(&providers).missing(&info) {
+                    return Err(format!("请先安装或启用{}，保留原插件", dep.label()).into());
+                }
+            }
             if old.kind != info.kind {
                 return Err("已有同名的其他类型插件，请先移除它".into());
             }
@@ -742,6 +764,9 @@ impl Store {
             let m = Manifest::parse(&read_small(&dir.join("plugin.json"))?, &self.pins)?;
             if id != m.id {
                 return Err("插件标识不一致".into());
+            }
+            if let Some(reason) = m.incompatible() {
+                return Err(reason.into());
             }
             verify(&dir, &m)?;
             if flag.exists() {

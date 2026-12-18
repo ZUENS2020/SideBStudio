@@ -317,9 +317,6 @@ fn lookup(
         _ => None,
     };
     let routes = providers(&current);
-    let worker = current
-        .iter()
-        .find(|p| p.active() && p.info.kind == Kind::Javascript)?;
     let valid = || {
         std::sync::Arc::ptr_eq(&current, &plugins::current())
             && match intent {
@@ -330,6 +327,9 @@ fn lookup(
     let mut seen = std::collections::BTreeSet::new();
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
     for route in routes {
+        let Some(worker) = route.plugin.info.javascript(&current) else {
+            continue;
+        };
         let key = route.key();
         let operation = match intent {
             Intent::Auto(_) => {
