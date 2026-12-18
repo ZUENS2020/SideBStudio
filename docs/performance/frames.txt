@@ -1,18 +1,23 @@
 Slint: Build config: release; Backend: Skia renderer (skia backend opengl; surface: 32 bpp)
-average frames per second: 16
-average frames per second: 30
+Taskbar controls: 尚未实现 (0x80004001)
+Taskbar controls: 尚未实现 (0x80004001)
+average frames per second: 15
+Taskbar controls: 尚未实现 (0x80004001)
+average frames per second: 23
 home
-average frames per second: 35
+average frames per second: 39
+Taskbar controls: 尚未实现 (0x80004001)
 average frames per second: 3
 average frames per second: 3
 average frames per second: 4
 average frames per second: 3
+Taskbar controls: 尚未实现 (0x80004001)
 average frames per second: 3
 average frames per second: 4
+average frames per second: 3
 average frames per second: 3
 playing
-average frames per second: 10
-average frames per second: 117
+average frames per second: 99
 average frames per second: 120
 average frames per second: 120
 average frames per second: 120
@@ -63,7 +68,7 @@ average frames per second: 120
 average frames per second: 120
 average frames per second: 120
 average frames per second: 120
-average frames per second: 120
+average frames per second: 121
 average frames per second: 120
 average frames per second: 120
 average frames per second: 120
@@ -73,8 +78,8 @@ average frames per second: 120
 average frames per second: 120
 average frames per second: 120
 return
-average frames per second: 78
-average frames per second: 3
+average frames per second: 107
+average frames per second: 4
 average frames per second: 3
 average frames per second: 4
 average frames per second: 3
