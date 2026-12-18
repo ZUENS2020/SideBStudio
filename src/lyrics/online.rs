@@ -353,9 +353,8 @@ fn lookup(
             .parent()?
             .join("limits")
             .join(format!("{:x}", Sha256::digest(key.domains.join("/"))));
-        let miss = site.join(name).with_extension("retry");
         let wait = site.join("cooldown.json");
-        if (auto && cooldown(&miss)) || cooldown(&wait) {
+        if cooldown(&wait) {
             *notice = "歌词来源暂时限流，请稍后再试".into();
             continue;
         }
@@ -384,7 +383,6 @@ fn lookup(
             let _ = platform::save_json(&wait, &(now() + retry.clamp(60, 3600)));
             *notice = "歌词服务繁忙，请稍后再试".into();
         } else if reply["missing"] == true {
-            let _ = platform::save_json(&miss, &(now() + 6 * 3600));
             *notice = "没有找到可信的时间轴".into();
         } else if let Ok(bundle) = serde_json::from_value::<Bundle>(reply)
             && cacheable(&bundle)
@@ -411,7 +409,6 @@ fn lookup(
             }
             return Some((editable(t, &track, saved.bundle), saved.label));
         } else {
-            let _ = platform::save_json(&wait, &(now() + 60));
             *notice = "在线歌词暂不可用，保留原歌词".into();
         }
     }

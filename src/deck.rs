@@ -463,6 +463,9 @@ impl Deck {
     fn start(&mut self, i: usize, pos: f32) -> Result<()> {
         let t = self.tracks.get(i).ok_or("missing track")?;
         self.ticket = self.ticket.wrapping_add(1);
+        // A replay (including repeat-one) gets a fresh attempt. Audio
+        // completion and regular UI refreshes must not schedule another.
+        self.lyric_online = false;
         let mut req = Open {
             ticket: self.ticket,
             id: i,
@@ -586,6 +589,9 @@ impl Deck {
         self.start(i, self.s.pos)
     }
     pub fn toggle(&mut self) -> Result<()> {
+        if !self.playing() {
+            self.lyric_online = false;
+        }
         if let Some((_, play)) = &mut self.pending {
             *play = !*play;
             return Ok(());
@@ -756,6 +762,24 @@ fn restore_library_from_sqlite_rows() {
     assert_eq!(deck.s.lists["朝"], [0]);
     assert_eq!(deck.current(), Some(0));
     assert_eq!(deck.s.pos, 27.25);
+}
+
+#[test]
+fn retry_missing_lyrics_on_replay_and_resume_but_not_pause() {
+    let mut d = Deck::load(Connection::open_in_memory().unwrap());
+    d.install(vec![Track::default()]);
+    d.s.queue = vec![0];
+    let (tx, _rx) = std::sync::mpsc::channel();
+    d.loader = Some(tx);
+    d.lyric_id = Some(0);
+    d.lyric_online = true;
+    d.start(0, 0.).unwrap();
+    assert!(!d.lyric_online);
+    d.lyric_online = true;
+    d.toggle().unwrap();
+    assert!(d.lyric_online);
+    d.toggle().unwrap();
+    assert!(!d.lyric_online);
 }
 
 #[test]

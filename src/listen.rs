@@ -378,8 +378,8 @@ pub fn sync(u: &Studio, d: &mut Deck) {
         && (matches!(u.get_page(), 2 | 4) || d.playing())
         && (d.lyric_id != id
             || !d.lyric_online
-                && d.current().is_some()
-                && d.sheet.cues.is_empty()
+                && d.current().is_some_and(|i| !d.tracks[i].offline)
+                && (d.sheet.cues.is_empty() || d.sheet.plain)
                 && !u.get_matching())
     {
         read_sheet(u, d, id);
