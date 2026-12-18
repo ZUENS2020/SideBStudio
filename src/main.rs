@@ -18,6 +18,7 @@ mod preferences;
 mod resize_win;
 #[cfg(windows)]
 mod shader_cache;
+mod shortcuts;
 #[cfg(windows)]
 mod taskbar;
 mod updates;
@@ -227,6 +228,18 @@ fn sync(u: &Studio, a: &mut App) {
     hooks::notify(u, &a.d, None);
 }
 fn dispatch(u: &Studio, k: &str, n: i32) {
+    if k == "repository" {
+        #[cfg(windows)]
+        let open = "explorer.exe";
+        #[cfg(target_os = "macos")]
+        let open = "open";
+        #[cfg(not(any(windows, target_os = "macos")))]
+        let open = "xdg-open";
+        let _ = platform::command(open)
+            .arg("https://github.com/ZUENS2020/SideBStudio")
+            .spawn();
+        return;
+    }
     if k == "minimize" {
         // Apply window properties immediately rather than waiting for a UI update.
         u.window().set_minimized(true);
@@ -768,12 +781,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             });
         });
     }
-    #[cfg(windows)]
-    let _hot = if test {
-        None
-    } else {
-        desktop_win::shortcuts(&u)
-    };
+    shortcuts::connect(&u, test);
     #[cfg(windows)]
     let tr = if test { None } else { desktop_win::tray(&u) };
     #[cfg(not(windows))]

@@ -3,7 +3,7 @@ use super::*;
 use std::sync::atomic::Ordering;
 
 pub(super) fn is_pane(id: i32) -> bool {
-    matches!(id, 3 | 5..=8 | 14..=16)
+    matches!(id, 3 | 5..=8 | 14..=16 | 18)
 }
 
 // Keep the audio backend out of the UI thread. A slow enumeration must not

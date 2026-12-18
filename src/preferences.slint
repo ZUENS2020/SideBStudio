@@ -51,14 +51,14 @@ export component SettingsSidebar inherits Rectangle {
     T{x:22px;y:55px;height:34px;text:"设置";font-size:23px;font-weight:700;}
     EdgeScroll{edge:8px;x:8px;y:101px;width:parent.width - 16px;height:parent.height - 111px;
 
-        content-height:270px + (root.can-script ? 43px : 0px) + (root.can-effect ? 43px : 0px) + (root.widgets-settings ? 43px : 0px);
-        for name[i] in ["通用","播放","均衡器","显示与歌词","插件","脚本","VST3 音效","界面扩展","关于"]:SettingLink{
-            property<int> item:[16,8,3,14,15,6,7,-1,5][i];
+        content-height:313px + (root.can-script ? 43px : 0px) + (root.can-effect ? 43px : 0px) + (root.widgets-settings ? 43px : 0px);
+        for name[i] in ["通用","播放","均衡器","显示与歌词","插件","脚本","VST3 音效","界面扩展","快捷键","关于"]:SettingLink{
+            property<int> item:[16,8,3,14,15,6,7,-1,18,5][i];
             visible:(i!=5 || root.can-script) && (i!=6 || root.can-effect) && (i!=7 || root.widgets-settings);
             x:3px;y:(i - (i>5 && !root.can-script ? 1 : 0) - (i>6 && !root.can-effect ? 1 : 0) - (i>7 && !root.widgets-settings ? 1 : 0))*43px + (i>=4 ? 9px : 0px);
             width:root.width - 27px;title:name;selected:self.item==root.pane;
-            icon:["settings","vol","eq","lyrics","plugin","code","music","grid","info"][i];
-            tint:[#777984,#ed2549,#8554dc,#ed8627,#167bfa,#42444d,#8058ca,#339ea9,#86868e][i];
+            icon:["settings","vol","eq","lyrics","plugin","code","music","grid","keyboard","info"][i];
+            tint:[#777984,#ed2549,#8554dc,#ed8627,#167bfa,#42444d,#8058ca,#339ea9,#5856d6,#86868e][i];
             fire=>{if i==7 {root.widgets();}else{root.go(self.item);}}
         }
     }
@@ -296,6 +296,12 @@ component StoreFront inherits Rectangle {
 }
 
 export component Preferences inherits Rectangle {
+    in property<[string]> key-labels;
+    in property<string> key-note;
+    in property<bool> global-keys;
+    in property<bool> media-keys;
+    in property<int> recording;
+    callback configure-key(int);
     in property<int> pane;
     in property<int> hz;
     in property<int> fps-limit;
@@ -344,7 +350,7 @@ export component Preferences inherits Rectangle {
     property<bool> shopping:root.pane==15 && root.market-open;
     property<length> span:min(root.width - 20px,804px);
     property<length> start:floor((root.width - root.span)/2px)*1px;
-    property<string> title:root.pane==16 ? "通用" : root.pane==8 ? "播放" : root.pane==3 ? "均衡器" : root.pane==14 ? "显示与歌词" : root.pane==15 ? "插件" : root.pane==6 ? "脚本" : root.pane==7 ? "VST3 音效" : "关于";
+    property<string> title:root.pane==16 ? "通用" : root.pane==8 ? "播放" : root.pane==3 ? "均衡器" : root.pane==14 ? "显示与歌词" : root.pane==15 ? "插件" : root.pane==6 ? "脚本" : root.pane==7 ? "VST3 音效" : root.pane==18 ? "快捷键" : "关于";
     T{x:root.start;y:0px;width:root.span - 202px;height:48px;text:root.market-open && root.pane==15 ? "插件市场" : root.title;font-size:26px;font-weight:700;}
     if root.pane==15:Rectangle{x:root.start + root.span - 318px;y:8px;width:318px;height:32px;
         Btn{x:root.shopping ? 169px : 0px;icon:"repeat";muted:true;accessible-label:"刷新插件";fire=>{if !root.installing {root.manage(root.market-open ? "market" : "browse","","");}}}
@@ -359,7 +365,7 @@ export component Preferences inherits Rectangle {
         root.pane==14 ? (root.can-read ? 569px : 318px) :
         root.pane==3 ? root.eq-height + 172px :
         root.pane==15 ? max(305px,94px + root.addons.length*93px) :
-        root.pane==6 || root.pane==7 ? 144px + (root.pane==6 ? root.scripts.length : root.effects.length+1)*48px : 632px;
+        root.pane==6 || root.pane==7 ? 144px + (root.pane==6 ? root.scripts.length : root.effects.length+1)*48px : root.pane==18 ? 650px : 335px;
     property<length> eq-height:clamp(root.height - 236px,220px,345px);
     if root.shopping:StoreFront{
         x:root.start;y:56px;width:root.span;height:parent.height - 56px;
@@ -572,17 +578,43 @@ export component Preferences inherits Rectangle {
                     fire=>{if !root.checking-update {root.check-update();}}}
                 Btn{x:parent.width - 118px;width:100px;height:29px;text:"退出应用";fire=>{root.action("quit",0);}}
             }
-            Section{y:141px;text:"键盘快捷键";}
-            Group{y:172px;height:196px;
-                for title[i] in ["播放或暂停","上一首或下一首","浏览歌曲","返回或收起"]:Row{
-                    y:i*49px;label:title;divider:i>0;value:["空格键","←    →","↑    ↓","Esc"][i];}
+            Group{y:128px;height:49px;
+                Row{label:"GitHub 仓库";value:"ZUENS2020 / SideBStudio";trailing:235px;link:true;fire=>{root.action("repository",0);}}
             }
-            Section{y:396px;text:"搜索资料库";}
-            Group{y:427px;height:62px;
-                Row{y:0px;label:"按艺人、专辑、格式、播放次数或时长筛选";trailing:8px;
-                    detail:"artist:、album:、ext:、plays>=、sec>=，可用 & 和 | 组合条件。";}
+            AboutSlint{y:192px;width:330px;height:100px;}
+            T{y:294px;height:20px;width:100%;text:"GNU AGPL v3.0  ·  Rust  ·  Slint  ·  Skia";font-size:12px;color:#75757d;horizontal-alignment:center;}
+        }
+        if root.pane==18:Rectangle{x:root.start;y:0px;width:root.span;height:root.height-needed;
+            Group{y:0px;height:98px;
+                Row{y:0px;label:"全局快捷键";Switch{x:parent.width - 60px;label:parent.label;checked:root.global-keys;reduced:root.still;toggle=>{root.configure-key(-1);}}}
+                Row{y:49px;divider:true;label:"系统媒体键";Switch{x:parent.width - 60px;label:parent.label;checked:root.media-keys;reduced:root.still;toggle=>{root.configure-key(-2);}}}
             }
-            AboutSlint{y:510px;width:330px;height:100px;}
+            T{x:4px;y:107px;height:27px;width:100%;font-size:12px;color:root.key-note=="" ? #75757d : #d92648;
+                text:root.key-note!="" ? root.key-note : root.recording>=0 ? "按下组合键，退格清除，Esc 取消" : "点击键位即可修改。全局快捷键在后台也能使用。";}
+            Group{y:146px;height:440px;
+                T{x:18px;y:0px;height:42px;text:"操作";color:#75757d;font-size:12px;}
+                for label[j] in ["应用内","全局"]:T{x:parent.width*(0.32+j*0.33);width:parent.width*0.33;y:0px;height:42px;text:label;font-size:12px;color:#75757d;horizontal-alignment:center;}
+                for name[i] in ["播放 / 暂停","上一首","下一首","增大音量","减小音量","切换小窗","喜欢歌曲","显示 / 隐藏歌词","切换译文"]:Rectangle{
+                    y:42px + i*44px;height:44px;width:parent.width;
+                    Line{x:18px;y:0px;width:parent.width - 36px;}
+                    T{x:18px;width:parent.width*0.32 - 20px;text:name;font-weight:500;}
+                    for col in [0,1]:Rectangle{
+                        property<int> slot:i*2+col;
+                        property<bool> editing:root.recording==self.slot;
+                        x:parent.width*(0.32+col*0.33)+(parent.width*0.33 - self.width)/2;
+                        width:min(180px,parent.width*0.33 - 12px);height:29px;border-radius:8px;
+                        background:self.editing ? #fff1f3 : hit.has-hover ? #e9e9ee : #f4f4f6;
+                        border-width:self.editing ? 1px : 0px;border-color:#ed3150;
+                        accessible-role:button;accessible-label:name + (col==0 ? "应用内" : "全局");
+                        accessible-action-default=>{root.configure-key(self.slot);}
+                        T{width:100%;horizontal-alignment:center;font-size:12px;
+                            color:parent.editing ? #dc2946 : col==1 && !root.global-keys ? #909097 : #36363b;
+                            text:parent.editing ? "请按键…" : root.key-labels[parent.slot];}
+                        hit:=TouchArea{mouse-cursor:pointer;clicked=>{root.configure-key(parent.slot);}}
+                    }
+                }
+            }
+            Btn{y:600px;x:parent.width - 100px;width:100px;text:"恢复默认";fire=>{root.configure-key(-3);}}
         }
     }
 }

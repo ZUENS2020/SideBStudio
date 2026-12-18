@@ -1,4 +1,4 @@
-//! Windows tray and global shortcuts dispatch the same commands as the UI.
+//! Windows tray actions dispatch the same commands as the UI.
 use super::{Studio, dispatch};
 use slint::ComponentHandle;
 
@@ -33,26 +33,4 @@ pub(super) fn tray(u: &Studio) -> Option<tray_icon::TrayIcon> {
         });
     }));
     Some(tr)
-}
-pub(super) fn shortcuts(u: &Studio) -> Option<global_hotkey::GlobalHotKeyManager> {
-    use global_hotkey::{hotkey::*, *};
-    let manager = GlobalHotKeyManager::new().ok()?;
-    let mut ids = vec![];
-    for (code, step) in [(Code::KeyJ, -1), (Code::KeyK, 0), (Code::KeyL, 1)] {
-        let key = HotKey::new(Some(Modifiers::CONTROL | Modifiers::ALT), code);
-        if manager.register(key).is_ok() {
-            ids.push((key.id(), step));
-        }
-    }
-    let w = u.as_weak();
-    GlobalHotKeyEvent::set_event_handler(Some(move |e: GlobalHotKeyEvent| {
-        if e.state == HotKeyState::Pressed
-            && let Some(&(_, step)) = ids.iter().find(|v| v.0 == e.id)
-        {
-            let _ = w.upgrade_in_event_loop(move |u| {
-                dispatch(&u, if step == 0 { "toggle" } else { "next" }, step)
-            });
-        }
-    }));
-    Some(manager)
 }

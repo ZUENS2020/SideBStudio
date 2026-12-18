@@ -158,7 +158,7 @@ export component Studio inherits Window {
  in property<bool> output-missing;
  in property<int> tracks;
  in property<int> preset;
- property<bool> preferences:browser==3 || (browser>=5 && browser<=8) || (browser>=14 && browser<=16);
+ property<bool> preferences:browser==3 || (browser>=5 && browser<=8) || (browser>=14 && browser<=16) || browser==18;
  in property<string> device;
  in property<string> speed;
  in property<string> delay;
@@ -308,7 +308,7 @@ export component Studio inherits Window {
  changed panel=>{if root.panel{root.song-menu=false;}else{root.queue-window();}}
  property<float> modal:root.drawer || root.create || root.source-dialog!=0 ? 1 : 0;
  animate modal{duration:root.still ? 0ms : 180ms;easing:ease-out;}
- changed page=>{root.hover-zone=0;root.controls=true;root.panel=false;root.song-menu=false;root.volume-menu=root.page==2;}
+ changed page=>{root.recording=-1;root.hover-zone=0;root.controls=true;root.panel=false;root.song-menu=false;root.volume-menu=root.page==2;}
  in property<[CachedLyric]> cache-names;
  in property<[CacheOption]> cache-sources;
  in-out property<string> cache-choice;
@@ -399,7 +399,21 @@ export component Studio inherits Window {
  callback action(string,int);
  callback named(string,string);
  forward-focus:keys;
+ in property<[string]> key-labels;
+ in property<string> key-note;
+ in property<bool> global-keys;
+ in property<bool> media-keys;
+ in-out property<int> recording:-1;
+ callback configure-key(int);
+ callback system-key(int);
+ callback shortcut(string,bool,bool,bool,bool)->bool;
  keys:=FocusScope {key-pressed(e)=>{
+ if root.recording>=0 {
+    if e.text==Key.Escape {root.recording=-1;}
+    else if e.text==Key.Backspace || e.text==Key.Delete {root.configure-key(-4);}
+    else {root.shortcut(e.text,e.modifiers.control,e.modifiers.alt,e.modifiers.shift,e.repeat);}
+    return accept;
+ }
  if e.text==Key.Escape && root.grabbed>=0 {root.end-track-drag();return accept;}
  if root.drawer {
     if e.text==Key.Escape{root.drawer=false;}
@@ -419,6 +433,7 @@ export component Studio inherits Window {
  if root.source-dialog!=0{if e.text==Key.Escape{root.action("cancel-source",0);}return accept;}
  if root.cache-picker>=0 && e.text==Key.Escape {root.cache-picker=-1;return accept;}
  if root.widget-key!=""{if e.text==Key.Escape{root.widget-key="";}return accept;}
+ if root.shortcut(e.text,e.modifiers.control,e.modifiers.alt,e.modifiers.shift,e.repeat){return accept;}
  if root.page==2{
    if e.text==Key.Escape{if root.song-menu{root.song-menu=false;}else if root.panel{root.panel=false;}else{root.action("listen",0);}return accept;}
    if e.text==Key.DownArrow || e.text==Key.UpArrow{root.reader("scroll",e.text==Key.DownArrow ? -100 : 100);return accept;}
@@ -434,13 +449,10 @@ export component Studio inherits Window {
   if e.modifiers.control && (e.text=="a" || e.text=="A"){root.action("mark-all",0);return accept;}
   if e.text==Key.Escape && root.marks>0{root.action("unmark",0);return accept;}
  }
- if e.text==" "{root.action("toggle",0);return accept;}
  if e.text==Key.DownArrow{root.action("step",1);return accept;}
  if e.text==Key.UpArrow{root.action("step",-1);return accept;}
  if e.text==Key.Return{root.action("enter",0);return accept;}
  if e.text==Key.Escape{if root.inspector!=""{root.inspector="";}else if root.panel{root.panel=false;}else if root.create{root.create=false;}else if root.drawer{root.drawer=false;}else{root.action("back",0);}return accept;}
- if e.text==Key.RightArrow{root.action("next",1);return accept;}
- if e.text==Key.LeftArrow{root.action("next",-1);return accept;}
  return reject;}}
  if root.preferences && root.underlay:Rectangle{background:#f7f7f9;}
  Rectangle{visible:root.underlay;x:0;y:0;width:root.side;height:100%;background:root.skin-side;
@@ -729,6 +741,9 @@ export component Studio inherits Window {
  }
  }
  if root.preferences:Preferences{
+  key-labels:root.key-labels;key-note:root.key-note;recording:root.recording;
+  global-keys:root.global-keys;media-keys:root.media-keys;
+  configure-key(i)=>{keys.focus();root.configure-key(i);}
   width:100%;height:100%;
   pane:root.browser;hz:root.display-hz;fps-limit:root.fps-limit;folder-count:root.sources.length;tracks:root.tracks;
   folders-collapsed:root.folders-collapsed;playlists-collapsed:root.playlists-collapsed;
