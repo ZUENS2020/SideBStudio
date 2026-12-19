@@ -276,11 +276,11 @@ fn installed_packages() -> Result<()> {
         d.focus = id;
         d.edit("保留", false);
         set("ncm", false)?;
-        d.install(deck::scan(vec![real.clone()], d.tracks.clone()));
+        d.install(deck::scan(vec![real.clone()], d.tracks.local.clone()));
         d.select("保留");
         assert!(d.view.is_empty());
         set("ncm", true)?;
-        d.install(deck::scan(vec![real], d.tracks.clone()));
+        d.install(deck::scan(vec![real], d.tracks.local.clone()));
         assert_eq!(d.view, [id]);
     }
     println!("Enabled packages: {}", ids.len());
