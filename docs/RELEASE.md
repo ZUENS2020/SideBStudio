@@ -28,7 +28,7 @@
 
 [SideB-Plugins](https://github.com/ZUENS2020/SideB-Plugins) 只维护索引。作者在自己的 GitHub 仓库提交 .sbp，使用完整提交号在索引项目执行 `python catalog.py --add OWNER/REPO COMMIT path/plugin.sbp`，审核后合并。官方包由 [SideB-Official-Plugins](https://github.com/ZUENS2020/SideB-Official-Plugins) 托管。新原生包由宿主验证 Ed25519 签名，清单绑定源码提交与载荷哈希。旧版保留已知清单指纹。官方发行清单写入 tools/official.lock.json，commit 指向发行文件所在的提交。
 
-[SideB-Essentials](https://github.com/ZUENS2020/SideB-Essentials) 锁定 Windows x64 的三个基础包。更新合集时先确认其Windows CI 作业通过，再同步 `tools/essentials.lock.json`，更新 `tools/essentials.py` 中的 COMMIT 和 LOCK_SHA。修改集合成员还需同步客户端首次安装列表。运行 `python tools/essentials.py --all` 核对远端锁文件和所有目标。构建只下载数据，不执行远端脚本。
+[SideB-Essentials](https://github.com/ZUENS2020/SideB-Essentials) 锁定 Windows x64 的三个基础包。2.1 使用独立的远端清单 `essentials-2.1.json`，保留原 `essentials.json` 供 2.0 系列使用。更新合集时先确认其 Windows CI 作业通过，再同步 `tools/essentials.lock.json`，更新 `tools/essentials.py` 中的 COMMIT 和 LOCK_SHA。若改变清单文件名，需同步 `src/essentials.rs` 的远端地址与 `tools/essentials.py` 的 `MANIFEST`。运行 `python tools/essentials.py --all` 核对远端锁文件和所有目标。构建只下载数据，不执行远端脚本。
 
 Desktop 工作流按目标预取并验证基础包。发行打包直接读取固定提交上的插件，重新计算实际分发的原生清单指纹。安装程序、便携包和可选插件压缩包均排除三个基础插件。首次启动按 Essentials 主分支清单下载，如清单不可用则保留待安装状态，下次启动重试。构建锁文件仅供 CI 验证。验证程序拒绝缺包、多包、摘要不符或未受信任的构建。
 
@@ -51,9 +51,9 @@ if ($process.ExitCode -ne 0) { throw "安装失败 $($process.ExitCode)" }
 ## 插件发布顺序
 
 1. 发布 SDK 提交，确保播放器和 Official 的 Cargo.lock 指向同一提交。
-2. 在 Official 的 Windows CI 完成后运行 `python tools/publish.py <源码提交> <运行编号>`。签名后的目录需要单独提交。用 `python tools/publish.py <源码提交>` 复核签名。
+2. 在 Official 的 Windows CI 完成后运行 `python tools/publish.py <源码提交> <运行编号>`。用 `python tools/publish.py <源码提交>` 复核签名。全量发布提交发行目录，增量发布只提交变更的 `plugins/<id>/<version>/<id>.sbp` 和包含源码提交、运行编号及包摘要的 `build.json`。
 3. 在市场仓库运行 `python official.py <发行提交> <源码提交>` 生成 candidate.json。首次切换 API 2 时检查候选索引，只纳入正式插件。日常变更用 catalog.py --add 保持已有记录不可变。执行 `python -I catalog.py --verify` 后发布索引。
 4. 在 Essentials 运行 `python pin.py <市场提交>` 和 `python -I verify.py windows-x86_64`。清单限本地歌词、双语译文和 JS 引擎。
-5. 在播放器运行 `python tools/pin_plugins.py <发行提交> <源码提交> <Essentials 提交>` 和 `python tools/essentials.py --all`，使用隔离环境通过包集成测试后再发版。锁文件只供构建验证，应用首次运行只读取远端清单。
+5. 在播放器运行 `python tools/pin_plugins.py <发行提交> <源码提交> <Essentials 提交>` 和 `python tools/essentials.py --all`，使用隔离环境通过包集成测试后再发版。前两个提交号只锁定离线可选包，若只更新 JS 引擎，保留已有的离线包提交号。锁文件只供构建验证，应用首次运行只读取远端清单。
 
 以上提交号均使用 40 位完整 SHA。候选文件与测试密钥不能进入正式发行目录。

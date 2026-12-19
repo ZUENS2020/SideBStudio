@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::{fs, io::Write, path::Path};
 
 const URL: &str =
-    "https://raw.githubusercontent.com/ZUENS2020/SideB-Essentials/main/essentials.json";
+    "https://raw.githubusercontent.com/ZUENS2020/SideB-Essentials/main/essentials-2.1.json";
 // Only remember unfinished installation work. The package list and pins
 // always come from the current remote manifest.
 fn pending(dir: &Path) -> bool {
@@ -197,8 +197,14 @@ mod tests {
         let store = Store::at(p.join("Plugins"), p.join("catalog"));
         assert!(pending(p));
         assert!(run(&store));
-        assert_eq!(store.list().len(), 3);
-        assert!(store.list().iter().all(|p| p.active()));
+        let installed = store.list();
+        assert_eq!(installed.len(), 3);
+        assert!(installed.iter().all(|p| p.active()));
+        let js = installed
+            .iter()
+            .find(|p| p.info.id == "javascript")
+            .unwrap();
+        assert_eq!(js.info.session_protocol, Some(1));
         assert!(!store.root().join("lrclib").exists());
         fs::write(p.join("library.sqlite"), []).unwrap();
         store.uninstall("translation").unwrap();

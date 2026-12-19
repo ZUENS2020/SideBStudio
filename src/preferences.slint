@@ -2,10 +2,15 @@
 // capabilities. It never replaces the main navigation or playback controls.
 import { EdgeScroll } from "edge-scroll.slint";
 import { AboutSlint } from "std-widgets.slint";
-import { GlassSurface, Skin, T, Icon, Btn } from "controls.slint";
+import { GlassSurface, Skin, T, Icon, Btn, Sheet } from "controls.slint";
 
+export struct OwnerOption { key:string, title:string }
+export struct OwnerChoice { slot:string, label:string, options:[OwnerOption] }
 export struct OutputChoice { key:string, label:string, legacy:string }
-export struct Addon {blocked:bool,dependency:string,category:string,permissions:string,needs:string,source:string,description:string,signed:bool,id:string,name:string,summary:string,detail:string,icon:string,installed:bool,active:bool,enabled:bool,repair:bool,network:bool,bad:bool}
+export struct Addon {key:string,directory:bool,blocked:bool,reason:string,related:[OwnerOption],dependency:string,category:string,permissions:string,needs:string,source:string,description:string,signed:bool,id:string,name:string,summary:string,detail:string,icon:string,installed:bool,active:bool,enabled:bool,repair:bool,network:bool,bad:bool}
+
+component Label inherits T { color:Skin.ink; }
+component Action inherits Btn { dark:Skin.dark; }
 
 component Badge inherits Rectangle {
     in property<string> icon;
@@ -22,15 +27,14 @@ component SettingLink inherits Rectangle {
     in property<color> tint;
     in property<bool> selected;
     callback fire();
-    height:40px;border-radius:20px;
+    height:36px;border-radius:9px;
     accessible-role:button;
     accessible-label:root.title;
     accessible-action-default=>{root.fire();}
-    background:hit.pressed ? #24244020 : hit.has-hover ? #2222360b : transparent;
-    if root.selected:GlassSurface{width:100%;height:100%;border-radius:20px;tint:#ffffff83;raised:true;pressed:hit.pressed;opaque:#e2e3e8;}
+    background:hit.pressed ? Skin.nav-pressed : root.selected ? Skin.nav-selected : hit.has-hover ? Skin.nav-hover : transparent;
     animate background{duration:110ms;easing:ease-out;}
     Badge{x:11px;icon:root.icon;tint:root.tint;}
-    T{x:46px;width:parent.width - 57px;text:root.title;font-weight:root.selected ? 600 : 400;}
+    Label{x:46px;width:parent.width - 57px;text:root.title;color:Skin.side-ink;font-weight:root.selected ? 600 : 400;}
     hit:=TouchArea{mouse-cursor:pointer;clicked=>{root.fire();}}
 }
 
@@ -42,22 +46,22 @@ export component SettingsSidebar inherits Rectangle {
     callback back();
     callback go(int);
     callback widgets();
-    Rectangle{x:11px;y:4px;width:parent.width - 22px;height:36px;border-radius:18px;
-        background:back.pressed ? #1c203316 : back.has-hover ? #1c20330c : transparent;
+    Rectangle{x:16px;y:0px;width:parent.width - 26px;height:34px;border-radius:8px;
+        background:back.pressed ? Skin.nav-pressed : back.has-hover ? Skin.nav-hover : transparent;
         accessible-role:button;accessible-label:"返回资料库";accessible-action-default=>{root.back();}
-        Icon{x:8px;name:"back";ink:#d92648;width:17px;height:17px;}
-        T{x:30px;text:"返回资料库";color:#d92648;font-size:13px;font-weight:550;}
+        Icon{x:8px;name:"back";ink:Skin.accent;width:17px;height:17px;}
+        Label{x:30px;text:"返回资料库";color:Skin.accent;font-size:13px;font-weight:550;}
         back:=TouchArea{mouse-cursor:pointer;clicked=>{root.back();}}
     }
-    T{x:22px;y:55px;height:34px;text:"设置";font-size:23px;font-weight:700;}
-    EdgeScroll{edge:8px;x:8px;y:101px;width:parent.width - 16px;height:parent.height - 111px;
+    Label{x:26px;y:45px;height:34px;text:"设置";color:Skin.side-ink;font-size:23px;font-weight:700;}
+    EdgeScroll{edge:8px;x:8px;y:88px;width:parent.width - 16px;height:parent.height - 101px;
 
-        content-height:313px + (root.can-script ? 43px : 0px) + (root.can-effect ? 43px : 0px) + (root.widgets-settings ? 43px : 0px);
+        content-height:276px + (root.can-script ? 38px : 0px) + (root.can-effect ? 38px : 0px) + (root.widgets-settings ? 38px : 0px);
         for name[i] in ["通用","播放","均衡器","显示与歌词","插件","脚本","VST3 音效","界面扩展","快捷键","关于"]:SettingLink{
             property<int> item:[16,8,3,14,15,6,7,-1,18,5][i];
             visible:(i!=5 || root.can-script) && (i!=6 || root.can-effect) && (i!=7 || root.widgets-settings);
-            x:3px;y:(i - (i>5 && !root.can-script ? 1 : 0) - (i>6 && !root.can-effect ? 1 : 0) - (i>7 && !root.widgets-settings ? 1 : 0))*43px + (i>=4 ? 9px : 0px);
-            width:root.width - 27px;title:name;selected:self.item==root.pane;
+            x:8px;y:(i - (i>5 && !root.can-script ? 1 : 0) - (i>6 && !root.can-effect ? 1 : 0) - (i>7 && !root.widgets-settings ? 1 : 0))*38px + (i>=4 ? 9px : 0px);
+            width:root.width - 26px;title:name;selected:self.item==root.pane;
             icon:["settings","vol","eq","lyrics","plugin","code","music","grid","keyboard","info"][i];
             tint:[#777984,#ed2549,#8554dc,#ed8627,#167bfa,#42444d,#8058ca,#339ea9,#5856d6,#86868e][i];
             fire=>{if i==7 {root.widgets();}else{root.go(self.item);}}
@@ -65,16 +69,16 @@ export component SettingsSidebar inherits Rectangle {
     }
 }
 
-component Section inherits T {
-    x:4px;height:22px;font-size:14px;font-weight:650;color:#36363b;
+component Section inherits Label {
+    x:4px;height:22px;font-size:14px;font-weight:650;color:Skin.ink;
 }
 
-component Hint inherits T {
-    x:4px;height:23px;font-size:12px;color:#717178;
+component Hint inherits Label {
+    x:4px;height:23px;font-size:12px;color:Skin.secondary;
 }
 
 component Group inherits Rectangle {
-    x:0px;width:100%;border-radius:15px;background:white;
+    x:0px;width:100%;border-radius:15px;background:Skin.group;
     border-color:#14142810;border-width:0.75px;
     drop-shadow-color:#14142806;drop-shadow-offset-y:1px;drop-shadow-blur:2px;
 }
@@ -88,7 +92,7 @@ component Row inherits Rectangle {
     in property<string> detail;
     in property<length> trailing:112px;
     in property<string> icon;
-    in property<color> tint:#70717a;
+    in property<color> tint:Skin.secondary;
     in property<bool> divider;
     in property<bool> link;
     in property<string> value;
@@ -97,17 +101,17 @@ component Row inherits Rectangle {
     property<length> indent:root.icon=="" ? 18px : 56px;
     if root.divider:Line{y:0px;x:root.indent;width:parent.width - self.x - 17px;}
     if root.icon!="":Badge{x:17px;width:27px;height:27px;tint:root.tint;icon:root.icon;}
-    T{x:root.indent;y:root.detail=="" ? (root.height - self.height)/2 : 10px;height:21px;
+    Label{x:root.indent;y:root.detail=="" ? (root.height - self.height)/2 : 10px;height:21px;
         width:parent.width - self.x - root.trailing - 12px;text:root.label;font-weight:500;}
-    if root.detail!="":T{x:root.indent;y:32px;height:20px;
-        width:parent.width - self.x - root.trailing - 12px;text:root.detail;font-size:12px;color:#75757d;}
-    if root.value!="":T{x:parent.width - root.trailing;width:root.trailing - (root.link ? 41px : 18px);
-        text:root.value;color:#73737b;font-size:13px;horizontal-alignment:right;}
+    if root.detail!="":Label{x:root.indent;y:32px;height:20px;
+        width:parent.width - self.x - root.trailing - 12px;text:root.detail;font-size:12px;color:Skin.secondary;}
+    if root.value!="":Label{x:parent.width - root.trailing;width:root.trailing - (root.link ? 41px : 18px);
+        text:root.value;color:Skin.secondary;font-size:13px;horizontal-alignment:right;}
     if root.link:Rectangle{
         accessible-role:button;accessible-label:root.label;accessible-action-default=>{root.fire();}
         x:4px;width:parent.width - 8px;height:parent.height - 6px;border-radius:10px;
-        background:row-hit.pressed ? #1717290e : row-hit.has-hover ? #17172907 : transparent;
-        Icon{x:parent.width - 26px;name:"back";width:14px;height:14px;transform-rotation:180deg;ink:#96969e;}
+        background:row-hit.pressed ? Skin.press-wash : row-hit.has-hover ? Skin.wash : transparent;
+        Icon{x:parent.width - 26px;name:"back";width:14px;height:14px;transform-rotation:180deg;ink:Skin.secondary;}
         row-hit:=TouchArea{mouse-cursor:pointer;clicked=>{root.fire();}}
     }
 }
@@ -123,7 +127,7 @@ component Switch inherits Rectangle {
     accessible-action-default=>{root.toggle();}
     width:42px;height:32px;
     Rectangle{width:38px;height:23px;border-radius:11.5px;
-        background:root.checked ? #30bf60 : hit.has-hover ? #bbbbc2 : #cdced3;
+        background:root.checked ? #30bf60 : Skin.dark ? (hit.has-hover ? Skin.secondary : #626267) : hit.has-hover ? #bbbbc2 : #cdced3;
         animate background {duration:root.reduced ? 0ms : 155ms;}
         Rectangle{x:root.checked ? 17px : 2px;width:19px;height:19px;border-radius:9.5px;
             background:hit.pressed ? #f4f4f6 : #fff;
@@ -139,19 +143,19 @@ component Segments inherits Rectangle {
     in property<int> index;
     in property<bool> reduced;
     callback pick(int);
-    height:31px;border-radius:10px;background:#ededf1;
+    height:31px;border-radius:10px;background:Skin.control;
     property<length> cell:(root.width - 4px)/max(1,root.choices.length);
     if root.index>=0:Rectangle{
-        x:2px + root.index*root.cell;width:root.cell;height:27px;border-radius:8px;background:white;
+        x:2px + root.index*root.cell;width:root.cell;height:27px;border-radius:8px;background:Skin.dark ? #545459 : white;
         border-width:0.65px;border-color:#1313270d;
         drop-shadow-blur:3px;drop-shadow-offset-y:1px;drop-shadow-color:#19192f22;
         animate x{duration:root.reduced ? 0ms : 180ms;easing:cubic-bezier(0.21,0.71,0.25,1);}
     }
     for name[i] in root.choices:Rectangle{
         x:2px + i*root.cell;width:root.cell;height:27px;border-radius:8px;
-        background:hit.pressed ? #11112611 : hit.has-hover && root.index!=i ? #11112708 : transparent;
+        background:hit.pressed ? Skin.press-wash : hit.has-hover && root.index!=i ? Skin.wash : transparent;
         accessible-role:button;accessible-label:name;accessible-action-default=>{root.pick(i);}
-        T{text:name;font-size:13px;horizontal-alignment:center;color:root.index==i ? #202023 : #53535a;font-weight:root.index==i ? 600 : 450;}
+        Label{text:name;font-size:13px;horizontal-alignment:center;color:root.index==i ? Skin.ink : Skin.detail;font-weight:root.index==i ? 600 : 450;}
         hit:=TouchArea{mouse-cursor:pointer;clicked=>{root.pick(i);}}
     }
 }
@@ -160,13 +164,13 @@ component Stepper inherits Rectangle {
     in property<string> value;
     in property<string> label;
     callback step(int);
-    width:155px;height:31px;border-radius:10px;background:#efeff3;
+    width:155px;height:31px;border-radius:10px;background:Skin.control;
     for item[i] in ["−",root.value,"+"]:Rectangle{
         x:[1px,32px,122px][i];width:i==1 ? 90px : 31px;height:29px;
-        border-radius:9px;background:hit.pressed ? #17172f14 : hit.has-hover ? #ffffffcb : transparent;
+        border-radius:9px;background:hit.pressed ? Skin.press-wash : hit.has-hover ? Skin.group : transparent;
         accessible-role:button;accessible-label:[root.label+"减少",root.label+"复位",root.label+"增加"][i];
         accessible-action-default=>{root.step(i - 1);}
-        T{text:item;font-size:i==1 ? 13px : 18px;font-weight:500;horizontal-alignment:center;}
+        Label{text:item;font-size:i==1 ? 13px : 18px;font-weight:500;horizontal-alignment:center;}
         hit:=TouchArea{mouse-cursor:pointer;clicked=>{root.step(i - 1);}}
     }
 }
@@ -181,10 +185,10 @@ component Choice inherits Rectangle {
     height:48px;
     if !root.first:Line{x:50px;y:0px;width:parent.width - 68px;}
     Rectangle{width:parent.width - 8px;height:parent.height - 6px;border-radius:11px;
-        background:hit.pressed ? #14142a10 : hit.has-hover ? #15152508 : transparent;}
-    Icon{x:17px;width:18px;height:18px;name:root.icon;ink:root.checked ? #e9244b : #787881;}
-    T{x:50px;width:parent.width - 94px;text:root.name;font-size:14px;font-weight:root.checked ? 600 : 400;}
-    if root.checked:Path{x:parent.width - 34px;width:15px;height:15px;viewbox-width:16;viewbox-height:16;stroke:#e9244b;stroke-width:2px;stroke-line-cap:round;stroke-line-join:round;commands:"M2 8.1 L6 12.1 L14 3.6";}
+        background:hit.pressed ? Skin.press-wash : hit.has-hover ? Skin.wash : transparent;}
+    Icon{x:17px;width:18px;height:18px;name:root.icon;ink:root.checked ? Skin.accent : Skin.secondary;}
+    Label{x:50px;width:parent.width - 94px;text:root.name;font-size:14px;font-weight:root.checked ? 600 : 400;}
+    if root.checked:Path{x:parent.width - 34px;width:15px;height:15px;viewbox-width:16;viewbox-height:16;stroke:Skin.accent;stroke-width:2px;stroke-line-cap:round;stroke-line-join:round;commands:"M2 8.1 L6 12.1 L14 3.6";}
     hit:=TouchArea{mouse-cursor:pointer;clicked=>{root.pick();}}
 }
 
@@ -193,7 +197,7 @@ component StoreAction inherits Rectangle {
     callback choose(string,string);
     width:74px;height:29px;border-radius:15px;
     property<bool> done:root.item.installed && !root.item.repair && root.item.enabled;
-    background:tap.pressed ? #e1244529 : tap.has-hover ? #e1244518 : root.done ? #17172f08 : #e124450e;
+    background:tap.pressed ? Skin.accent.transparentize(80%) : tap.has-hover ? Skin.accent.transparentize(87%) : root.done ? Skin.control : Skin.accent.transparentize(92%);
     animate background{duration:120ms;}
     accessible-role:button;
     accessible-label:label.text + root.item.name;
@@ -202,12 +206,15 @@ component StoreAction inherits Rectangle {
         if !root.item.blocked && root.item.dependency!="" {
             root.choose("download",root.item.dependency);
         } else {
-            root.choose(root.item.blocked ? "details" : root.item.repair || !root.item.installed ? "download" :
-                !root.item.enabled ? "on" : "details",root.item.id);
+            if !root.item.blocked && root.item.installed && !root.item.repair && !root.item.enabled {
+                root.choose("on",root.item.id);
+            } else {
+                root.choose(root.item.blocked || (root.item.installed && !root.item.repair) ? "details" : "download",root.item.key);
+            }
         }
     }
-    label:=T{font-size:13px;font-weight:650;horizontal-alignment:center;color:root.done ? #71717c : #db2047;
-        text:root.item.blocked ? "版本要求" : root.item.dependency!="" ? "更新依赖" : root.item.repair ? (root.item.bad ? "修复" : "更新") : !root.item.installed ? "获取" : !root.item.enabled ? "启用" : root.item.bad ? "待处理" : "已启用";}
+    label:=Label{font-size:13px;font-weight:650;horizontal-alignment:center;color:root.done ? Skin.secondary : Skin.accent;
+        text:root.item.blocked ? root.item.reason : root.item.dependency!="" ? "更新依赖" : root.item.repair ? (root.item.bad ? "修复" : "更新") : !root.item.installed ? "获取" : !root.item.enabled ? "启用" : root.item.bad ? "待处理" : "已启用";}
     tap:=TouchArea{mouse-cursor:pointer;clicked=>{root.activate();}}
 }
 
@@ -220,8 +227,18 @@ component StoreFront inherits Rectangle {
     property<int> category:0;
     property<[Addon]> results:root.filter(root.items,query.text,root.category);
     property<string> selection:"";
+    property<string> requester:"";
+    property<[OwnerOption]> alternatives;
+    function inspect(id:string) {
+        if root.requester=="" {root.requester=root.selection;}
+        root.selection=id;
+    }
+    changed selection=>{root.alternatives=[];if root.selection=="" {root.requester="";}}
     changed category=>{list.content-y=0px;root.selection="";}
-    changed items=>{if root.items.length==0 {root.selection="";}}
+    changed items=>{
+        root.alternatives=[];
+        if root.selection!="" && root.filter(root.items,root.selection,-1).length==0 {root.selection="";}
+    }
     pure function tint(a:Addon)->color{
         return a.category=="音效" ? #1556ca : a.category=="音频" ? #0da785 :
             a.category=="在线歌词" ? #f97923 : a.icon=="lyrics" ? #da4670 : a.icon=="translate" ? #0a99b8 :
@@ -231,48 +248,59 @@ component StoreFront inherits Rectangle {
     property<bool> alert:root.notice!="" && !root.notice.starts-with("Side B 插件市场") && !root.busy;
     property<length> offset:root.alert ? 30px : 0px;
     Rectangle{visible:root.selection=="";x:parent.width - self.width;y:0;width:min(232px,parent.width*0.34);height:32px;border-radius:11px;
-        GlassSurface{width:100%;height:100%;focused:query.has-focus;raised:true;}
-        Icon{x:11px;width:15px;height:15px;name:"search";ink:#797984;}
-        if query.text=="":T{x:33px;color:#82828c;font-size:13px;text:"搜索插件、功能或作者";}
-        query:=TextInput{x:33px;width:parent.width - 62px;height:100%;vertical-alignment:center;color:#202023;single-line:true;font-size:14px;
+        GlassSurface{width:100%;height:100%;dark:Skin.dark;tint:Skin.dark ? #ffffff16 : #ffffff90;opaque:Skin.control;focused:query.has-focus;raised:true;}
+        Icon{x:11px;width:15px;height:15px;name:"search";ink:Skin.secondary;}
+        if query.text=="":Label{x:33px;color:Skin.secondary;font-size:13px;text:"搜索插件、功能或作者";}
+        query:=TextInput{x:33px;width:parent.width - 62px;height:100%;vertical-alignment:center;color:Skin.ink;single-line:true;font-size:14px;
             changed text=>{list.content-y=0px;root.selection="";}
             key-pressed(e)=>{if e.text==Key.Escape {self.text="";return accept;}return reject;}}
-        if query.text!="":Btn{x:parent.width - 29px;width:26px;height:26px;icon:"close";muted:true;sz:13px;fire=>{query.text="";}}
+        if query.text!="":Action{x:parent.width - 29px;width:26px;height:26px;icon:"close";muted:true;sz:13px;fire=>{query.text="";}}
     }
-    Rectangle{visible:root.selection=="";x:0px;y:0px;width:min(364px,parent.width*0.64);height:32px;
-        Rectangle{x:(root.category + 0.5)*(parent.width/7) - self.width/2;y:30px;width:root.category==6 ? 40px : 27px;height:2px;border-radius:1px;
-            background:#e32549;animate x{duration:150ms;easing:ease-out;}}
+    categories:=Rectangle{
+        visible:root.selection=="";x:0px;y:0px;
+        width:min(448px,parent.width - min(232px,parent.width*0.34) - 16px);height:32px;
+        background:Skin.control;border-radius:16px;
+        property<length> segment:(self.width - 48px)/7;
+        pure function pos(i:int)->length{return 2px + i*self.segment + (i>5 ? 26px : 0px);}
+        pure function span(i:int)->length{return self.segment + (i==5 ? 26px : i==6 ? 18px : 0px);}
+        Rectangle{
+            x:categories.pos(root.category);width:categories.span(root.category);height:28px;border-radius:14px;
+            background:Skin.dark ? #616165 : white;
+            drop-shadow-color:#1414241c;drop-shadow-blur:3px;drop-shadow-offset-y:1px;
+            animate x,width{duration:160ms;easing:cubic-bezier(0.22,0.78,0.18,1);}
+        }
         for title[i] in ["全部","音频","歌词","界面","脚本","音乐来源","可更新"]:Rectangle{
-            x:self.width*i;width:parent.width/7;height:100%;accessible-role:button;accessible-label:title;
-            accessible-action-default=>{root.category=i;}
-            T{x:0px;width:100%;text:title;font-size:13px;font-weight:root.category==i ? 650 : 450;color:root.category==i ? #df2147 : tab.has-hover ? #202023 : #696973;horizontal-alignment:center;}
+            x:categories.pos(i);width:categories.span(i);height:100%;
+            accessible-role:button;accessible-label:title;accessible-action-default=>{root.category=i;}
+            Label{x:0px;width:100%;text:title;font-size:13px;font-weight:root.category==i ? 620 : 450;
+                color:root.category==i || tab.has-hover ? Skin.ink : Skin.detail;horizontal-alignment:center;}
             tab:=TouchArea{mouse-cursor:pointer;clicked=>{root.category=i;}}
         }
     }
-    if root.alert:T{x:root.selection=="" ? 0px : 116px;y:root.selection=="" ? 37px : 2px;height:26px;width:parent.width - self.x;color:#6b6273;font-size:12px;text:root.notice;}
+    if root.alert:Label{x:root.selection=="" ? 0px : 116px;y:root.selection=="" ? 37px : 2px;height:26px;width:parent.width - self.x;color:Skin.secondary;font-size:12px;text:root.notice;}
     list:=EdgeScroll{
         x:0px;y:48px + root.offset;width:100%;height:parent.height - self.y;
         visible:root.selection=="";
         content-height:max(210px,root.results.length*76px + 16px);
         if root.results.length==0:Rectangle{y:34px;width:root.width;height:162px;
-            Icon{y:12px;width:34px;height:34px;name:"plugin";ink:#92929e;}
-            T{y:56px;height:27px;text:root.busy ? "正在加载插件…" : root.items.length==0 ? "未能载入市场" : root.category==6 && query.text=="" ? "暂无可用更新" : "没有匹配的插件";horizontal-alignment:center;font-weight:650;font-size:17px;}
-            if !root.busy:Btn{y:99px;width:120px;text:root.items.length==0 ? "重新加载" : "查看全部";accent:true;
+            Icon{y:12px;width:34px;height:34px;name:"plugin";ink:Skin.secondary;}
+            Label{y:56px;height:27px;text:root.busy ? "正在加载插件…" : root.items.length==0 ? "未能载入市场" : root.category==6 && query.text=="" ? "暂无可用更新" : "没有匹配的插件";horizontal-alignment:center;font-weight:650;font-size:17px;}
+            if !root.busy:Action{y:99px;width:120px;text:root.items.length==0 ? "重新加载" : "查看全部";accent:true;
                 fire=>{if root.items.length==0 {root.change("market","");} else {root.category=0;query.text="";}}}
         }
         if root.results.length>0:Rectangle{
-            x:0px;y:0px;width:root.width;height:root.results.length*76px;border-radius:16px;background:white;
+            x:0px;y:0px;width:root.width;height:root.results.length*76px;border-radius:16px;background:Skin.group;
             for ext[i] in root.results:Rectangle{
                 x:0px;y:i*76px;width:100%;height:76px;
-                accessible-role:button;accessible-label:ext.name + " 详情";accessible-action-default=>{root.selection=ext.id;}
+                accessible-role:button;accessible-label:ext.name + " 详情";accessible-action-default=>{root.selection=ext.key;}
                 if i>0:Line{x:76px;y:0px;width:parent.width - 94px;}
                 Rectangle{x:5px;y:4px;width:parent.width - 10px;height:68px;border-radius:12px;
-                    background:hit.pressed ? #2222360f : hit.has-hover ? #22223607 : transparent;
+                    background:hit.pressed ? Skin.press-wash : hit.has-hover ? Skin.wash : transparent;
                     animate background{duration:100ms;}}
                 Badge{x:17px;width:44px;height:44px;icon:ext.icon;tint:root.tint(ext);}
-                T{x:76px;y:15px;width:parent.width - 184px;height:23px;font-size:15px;font-weight:650;text:ext.name;}
-                T{x:76px;y:40px;width:parent.width - 184px;height:20px;color:#73737b;font-size:13px;text:ext.summary;}
-                hit:=TouchArea{mouse-cursor:pointer;clicked=>{root.selection=ext.id;}}
+                Label{x:76px;y:15px;width:parent.width - 184px;height:23px;font-size:15px;font-weight:650;text:ext.name;}
+                Label{x:76px;y:40px;width:parent.width - 184px;height:20px;color:Skin.secondary;font-size:13px;text:ext.summary;}
+                hit:=TouchArea{mouse-cursor:pointer;clicked=>{root.selection=ext.key;}}
                 StoreAction{x:parent.width - 91px;item:ext;choose(op,target)=>{root.perform(op,target);}}
             }
         }
@@ -280,21 +308,44 @@ component StoreFront inherits Rectangle {
     if root.selection!="":EdgeScroll{
         x:0px;y:0px;width:100%;height:parent.height;content-height:526px;
         for ext in root.filter(root.items,root.selection,-1):Rectangle{
-            visible:root.selection==ext.id;width:root.width;height:435px;y:0;
-            Btn{x:0px;y:0px;width:103px;height:30px;icon:"back";text:"返回列表";plain:true;fire=>{root.selection="";}}
-            Rectangle{x:0px;y:42px;width:100%;height:380px;border-radius:18px;background:white;
+            visible:root.selection==ext.key;width:root.width;height:435px;y:0;
+            Action{x:0px;y:0px;width:103px;height:30px;icon:"back";text:root.requester!="" ? "返回插件" : "返回列表";plain:true;fire=>{root.selection=root.requester;root.requester="";}}
+            Rectangle{x:0px;y:42px;width:100%;height:380px;border-radius:18px;background:Skin.group;
                 Badge{x:22px;y:23px;width:65px;height:65px;icon:ext.icon;tint:root.tint(ext);}
-                T{x:104px;y:25px;height:31px;width:parent.width - 228px;font-size:21px;font-weight:680;text:ext.name;}
-                T{x:104px;y:58px;height:22px;width:parent.width - 224px;color:#676772;font-size:13px;text:ext.detail;}
-                StoreAction{x:parent.width - 111px;y:39px;width:90px;item:ext;choose(op,target)=>{root.perform(op,target);}}
-                T{x:23px;y:104px;height:65px;width:parent.width - 46px;wrap:word-wrap;text:ext.description;vertical-alignment:TextVerticalAlignment.top;color:#464650;}
+                Label{x:104px;y:25px;height:31px;width:parent.width - 228px;font-size:21px;font-weight:680;text:ext.name;}
+                Label{x:104px;y:58px;height:22px;width:parent.width - 224px;color:Skin.secondary;font-size:13px;text:ext.detail;}
+                if !ext.blocked:StoreAction{x:parent.width - 111px;y:39px;width:90px;item:ext;choose(op,target)=>{root.perform(op,target);}}
+                if ext.blocked && ext.related.length>0:Action{
+                    x:parent.width - 111px;y:39px;width:90px;text:ext.related.length>1 ? "选择依赖" : "查看依赖";
+                    fire=>{if ext.related.length==1 {root.inspect(ext.related[0].key);}else{root.alternatives=ext.related;}}
+                }
+                Label{x:23px;y:104px;height:65px;width:parent.width - 46px;wrap:word-wrap;text:ext.description;vertical-alignment:TextVerticalAlignment.top;color:Skin.detail;}
                 for label[i] in ["来源","安装验证","依赖","联网权限"]:Rectangle{
                     x:23px;y:168px + i*49px;width:parent.width - 46px;height:49px;
                     Line{x:0px;y:0px;width:100%;}
-                    T{x:0px;width:92px;text:label;color:#75757e;font-size:13px;}
-                    T{x:94px;width:parent.width - 94px - (i==3 && ext.network ? 96px : 0px);font-size:13px;
+                    Label{x:0px;width:92px;text:label;color:Skin.secondary;font-size:13px;}
+                    Label{x:94px;width:parent.width - 94px - (i==3 && ext.network ? 96px : 0px);font-size:13px;
                         text:i==0 ? ext.source : i==1 ? (ext.signed ? "官方原生签名与 SHA-256" : "固定提交与 SHA-256") : i==2 ? (ext.needs=="" ? "无额外插件" : ext.needs) : ext.permissions=="" ? "未申请" : ext.permissions;}
-                    if i==3 && ext.network:Btn{x:parent.width - 86px;width:86px;height:28px;text:"联网权限";fire=>{root.change("access",ext.id);}}
+                    if i==3 && ext.network:Action{x:parent.width - 86px;width:86px;height:28px;text:"联网权限";fire=>{root.change("access",ext.id);}}
+                }
+            }
+        }
+    }
+    if root.alternatives.length>0:Rectangle{
+        TouchArea{clicked=>{root.alternatives=[];}}
+        Sheet{
+            compact:true;x:parent.width - self.width - 16px;y:118px;width:300px;
+            height:min(parent.height - 132px,16px + root.alternatives.length*46px);
+            EdgeScroll{
+                y:8px;width:100%;height:parent.height - 16px;content-height:root.alternatives.length*46px;
+                for candidate[i] in root.alternatives:Rectangle{
+                    x:7px;y:i*46px;width:parent.width - 14px;height:45px;border-radius:10px;
+                    background:pick.pressed ? Skin.press-wash : pick.has-hover ? Skin.wash : transparent;
+                    accessible-role:button;accessible-label:candidate.title;accessible-action-default=>{root.inspect(candidate.key);}
+                    Label{x:12px;y:4px;height:21px;width:parent.width - 42px;font-size:14px;font-weight:570;text:candidate.title;}
+                    Label{x:12px;y:24px;height:16px;width:parent.width - 42px;font-size:12px;color:Skin.secondary;text:candidate.key;}
+                    Icon{x:parent.width - 24px;width:12px;height:12px;name:"back";transform-rotation:180deg;ink:Skin.secondary;}
+                    pick:=TouchArea{mouse-cursor:pointer;clicked=>{root.inspect(candidate.key);}}
                 }
             }
         }
@@ -302,6 +353,7 @@ component StoreFront inherits Rectangle {
 }
 
 export component Preferences inherits Rectangle {
+    in property<[string]> key-names;
     in property<[string]> key-labels;
     in property<string> key-note;
     in property<bool> global-keys;
@@ -337,6 +389,13 @@ export component Preferences inherits Rectangle {
     in property<string> device;
     pure callback filter-addons([Addon],string,int)->[Addon];
     in property<[Addon]> addons;
+    in property<[OwnerChoice]> ui-choices;
+    callback choose-owner(string,string);
+    property<int> owner-open:-1;
+    changed ui-choices=>{root.owner-open=-1;}
+    property<length> owner-extra:root.owner-open<0 || root.owner-open>=root.ui-choices.length ? 0px : root.ui-choices[root.owner-open].options.length*38px + 9px;
+    animate owner-extra{duration:root.still ? 0ms : 170ms;easing:ease-out;}
+    property<length> choices-h:root.ui-choices.length>0 ? 48px + root.ui-choices.length*44px + root.owner-extra : 0px;
     in property<string> app-version;
     in property<string> update-message;
     in property<string> update-action;
@@ -346,11 +405,21 @@ export component Preferences inherits Rectangle {
  in property<string> addon-notice;
  in property<bool> installing;
     in-out property<string> removing;
+    callback addon-details(string)->string;
+    property<int> expanded-addon:-1;
+    property<string> addon-info;
+    measure-detail:=Label{visible:false;width:root.span - 64px;font-size:13px;text:root.addon-info;wrap:word-wrap;}
+    property<length> extra-height:root.expanded-addon<0 ? 0px : clamp(measure-detail.preferred-height + 40px,72px,178px);
+    function disclose(index:int) {
+        if root.expanded-addon==index {root.expanded-addon=-1;}
+        else { root.addon-info=root.addon-details(root.addons[index].id); root.expanded-addon=index; }
+    }
+    changed addons=>{root.expanded-addon=-1;}
     callback manage(string,string,string);
     callback action(string,int);
     callback named(string,string);
     callback sources();
-    changed pane=>{scroll.content-y=0px;root.removing="";}
+    changed pane=>{root.owner-open=-1;scroll.content-y=0px;root.removing="";root.expanded-addon=-1;}
 
     // Keep related controls within easy visual reach on an ultrawide display.
     property<bool> stack-actions:root.span < 590px;
@@ -359,21 +428,21 @@ export component Preferences inherits Rectangle {
     property<length> span:min(root.width - 20px,804px);
     property<length> start:floor((root.width - root.span)/2px)*1px;
     property<string> title:root.pane==16 ? "通用" : root.pane==8 ? "播放" : root.pane==3 ? "均衡器" : root.pane==14 ? "显示与歌词" : root.pane==15 ? "插件" : root.pane==6 ? "脚本" : root.pane==7 ? "VST3 音效" : root.pane==18 ? "快捷键" : "关于";
-    T{x:root.start;y:0px;width:root.span - 202px;height:48px;text:root.market-open && root.pane==15 ? "插件市场" : root.title;font-size:26px;font-weight:700;}
+    Label{x:root.start;y:0px;width:root.span - 202px;height:48px;text:root.market-open && root.pane==15 ? "插件市场" : root.title;font-size:26px;font-weight:700;}
     if root.pane==15:Rectangle{x:root.start + root.span - 318px;y:8px;width:318px;height:32px;
-        Btn{x:root.shopping ? 169px : 0px;icon:"repeat";muted:true;accessible-label:"刷新插件";fire=>{if !root.installing {root.manage(root.market-open ? "market" : "browse","","");}}}
-        if !root.shopping:Btn{x:38px;width:128px;icon:"plus";text:"从文件安装";fire=>{if !root.installing{root.manage("install","","");}}}
-        Btn{x:root.shopping ? 210px : 174px;width:root.shopping ? 108px : 144px;icon:root.shopping ? "back" : "plugin";text:root.market-open ? "已安装" : "插件市场";fire=>{if !root.installing{root.manage(root.market-open ? "local" : "market","","");}}}
+        Action{x:root.shopping ? 169px : 0px;icon:"repeat";muted:true;accessible-label:"刷新插件";fire=>{if !root.installing {root.manage(root.market-open ? "market" : "browse","","");}}}
+        if !root.shopping:Action{x:38px;width:128px;icon:"plus";text:"从文件安装";fire=>{if !root.installing{root.manage("install","","");}}}
+        Action{x:root.shopping ? 210px : 174px;width:root.shopping ? 108px : 144px;icon:root.shopping ? "back" : "plugin";text:root.market-open ? "已安装" : "插件市场";fire=>{if !root.installing{root.manage(root.market-open ? "local" : "market","","");}}}
     }
-    if root.pane==8:Btn{x:root.start + root.span - 119px;y:8px;width:119px;icon:"repeat";text:root.checking-outputs ? "查找中…" : "刷新设备";fire=>{root.action("outputs",0);}}
-    if root.pane==3:Btn{x:root.start + root.span - 100px;y:8px;width:100px;text:"恢复平直";fire=>{root.action("flat",0);}}
+    if root.pane==8:Action{x:root.start + root.span - 119px;y:8px;width:119px;icon:"repeat";text:root.checking-outputs ? "查找中…" : "刷新设备";fire=>{root.action("outputs",0);}}
+    if root.pane==3:Action{x:root.start + root.span - 100px;y:8px;width:100px;text:"恢复平直";fire=>{root.action("flat",0);}}
     property<bool> compact:root.height<548px;
     property<length> height-needed:root.pane==16 ? (root.compact ? 429px : 475px) :
         root.pane==8 ? 338px + (root.devices.length+1)*48px + (root.can-effect ? 49px : 0px) :
         root.pane==14 ? (root.can-read ? 569px : 318px) :
         root.pane==3 ? root.eq-height + 172px :
-        root.pane==15 ? max(305px,94px + root.addons.length*root.addon-height) :
-        root.pane==6 || root.pane==7 ? 144px + (root.pane==6 ? root.scripts.length : root.effects.length+1)*48px : root.pane==18 ? 650px : 335px;
+        root.pane==15 ? max(305px,94px + root.choices-h + root.addons.length*root.addon-height + root.extra-height) :
+        root.pane==6 || root.pane==7 ? 144px + (root.pane==6 ? root.scripts.length : root.effects.length+1)*48px : root.pane==18 ? 254px + root.key-names.length*44px : 335px;
     property<length> eq-height:clamp(root.height - 236px,220px,345px);
     if root.shopping:StoreFront{
         x:root.start;y:56px;width:root.span;height:parent.height - 56px;
@@ -392,8 +461,8 @@ export component Preferences inherits Rectangle {
                 Row{y:0px;icon:"folder";tint:#2084f4;label:"音乐文件夹";detail:root.folder-count>0 ? root.folder-count+" 个文件夹 · "+root.tracks+" 首歌曲" : "添加本地文件夹，自动读取其中的音乐";
                     link:true;value:"管理";fire=>{root.sources();}}
                 Row{y:62px;divider:true;label:"更新资料库";trailing:260px;
-                    Btn{x:parent.width - 243px;width:109px;height:29px;text:"重新扫描";fire=>{root.action("scan",0);}}
-                    Btn{x:parent.width - 126px;width:109px;height:29px;text:"添加文件夹";fire=>{root.action("folder",0);}}
+                    Action{x:parent.width - 243px;width:109px;height:29px;text:"重新扫描";fire=>{root.action("scan",0);}}
+                    Action{x:parent.width - 126px;width:109px;height:29px;text:"添加文件夹";fire=>{root.action("folder",0);}}
                 }
             }
             Hint{y:148px;text:"移除文件夹时，磁盘上的歌曲、歌词和封面都会保留。";}
@@ -417,7 +486,7 @@ export component Preferences inherits Rectangle {
             Section{y:0px;text:"播放控制";}
             Group{y:31px;height:173px + parent.below;
                 Row{y:0px;label:"播放顺序";trailing:301px;
-                    Btn{x:parent.width - 143px;width:127px;bare:true;text:root.mode;icon:root.mode=="随机播放" ? "shuffle" : root.mode=="单曲循环" ? "repeat-one" : root.mode=="顺序播放" ? "ordered" : "repeat";fire=>{root.action("mode",0);}}
+                    Action{x:parent.width - 143px;width:127px;bare:true;text:root.mode;icon:root.mode=="随机播放" ? "shuffle" : root.mode=="单曲循环" ? "repeat-one" : root.mode=="顺序播放" ? "ordered" : "repeat";fire=>{root.action("mode",0);}}
                 }
                 Row{y:49px;divider:true;label:"播放速度";detail:"点按数值恢复原速";trailing:180px;
                     Stepper{x:parent.width - 171px;label:"播放速度";value:root.speed;step(n)=>{root.action("speed",n);}}
@@ -469,8 +538,8 @@ export component Preferences inherits Rectangle {
             if root.can-read:Group{y:458px;height:62px;
                 Row{y:0px;label:"歌词文件夹";icon:"folder";tint:#2185f7;trailing:root.lyric-directory=="" ? 137px : 212px;
                     detail:root.lyric-directory=="" ? "自动读取歌曲旁的同名歌词" : root.lyric-directory;
-                    if root.lyric-directory!="":Btn{x:parent.width - 203px;width:72px;height:29px;text:"清除";fire=>{root.action("clear-lyrics-dir",0);}}
-                    Btn{x:parent.width - 123px;width:107px;height:29px;text:root.lyric-directory=="" ? "选择文件夹" : "更改文件夹";fire=>{root.action("lyric-dir",0);}}
+                    if root.lyric-directory!="":Action{x:parent.width - 203px;width:72px;height:29px;text:"清除";fire=>{root.action("clear-lyrics-dir",0);}}
+                    Action{x:parent.width - 123px;width:107px;height:29px;text:root.lyric-directory=="" ? "选择文件夹" : "更改文件夹";fire=>{root.action("lyric-dir",0);}}
                 }
             }
         }
@@ -485,23 +554,23 @@ export component Preferences inherits Rectangle {
             Group{y:77px;height:root.eq-height + 25px;
                 property<length> span:parent.width - 78px;
                 property<length> rail:root.eq-height - 86px;
-                for db[i] in ["+12","0","−12"]:T{x:10px;y:44px + i*parent.rail/2;width:36px;height:22px;font-size:11px;text:db;horizontal-alignment:center;color:#83838a;}
-                Rectangle{x:52px;y:55px + parent.rail/2;width:parent.span;height:1px;background:#e4e4e8;}
-                T{x:10px;y:12px;width:36px;height:20px;text:"dB";color:#85858c;font-size:11px;horizontal-alignment:center;}
-                T{x:10px;y:parent.height - 38px;width:36px;height:20px;text:"Hz";color:#85858c;font-size:11px;horizontal-alignment:center;}
+                for db[i] in ["+12","0","−12"]:Label{x:10px;y:44px + i*parent.rail/2;width:36px;height:22px;font-size:11px;text:db;horizontal-alignment:center;color:Skin.secondary;}
+                Rectangle{x:52px;y:55px + parent.rail/2;width:parent.span;height:1px;background:Skin.control;}
+                Label{x:10px;y:12px;width:36px;height:20px;text:"dB";color:Skin.secondary;font-size:11px;horizontal-alignment:center;}
+                Label{x:10px;y:parent.height - 38px;width:36px;height:20px;text:"Hz";color:Skin.secondary;font-size:11px;horizontal-alignment:center;}
                 for v[i] in root.eq:Rectangle{
                     x:52px + i*parent.span/10;y:0px;width:parent.span/10;height:100%;
                     property<length> span:root.eq-height - 86px;
                     property<length> pos:55px + self.span*(12 - v)/24;
                     property<string> band:["31","62","125","250","500","1k","2k","4k","8k","16k"][i];
-                    T{height:22px;y:12px;text:v>0 ? "+"+v : v;font-size:13px;font-weight:550;color:v==0 ? #76767d : #cd2141;horizontal-alignment:center;}
-                    Rectangle{y:55px;width:5px;height:parent.span;background:#e5e5ea;border-radius:2.5px;}
+                    Label{height:22px;y:12px;text:v>0 ? "+"+v : v;font-size:13px;font-weight:550;color:v==0 ? Skin.secondary : Skin.accent;horizontal-alignment:center;}
+                    Rectangle{y:55px;width:5px;height:parent.span;background:Skin.control;border-radius:2.5px;}
                     Rectangle{y:min(parent.pos,55px + parent.span/2);width:5px;height:parent.span*abs(v)/24;
-                        background:#ee3655;border-radius:2.5px;}
+                        background:Skin.accent;border-radius:2.5px;}
                     Rectangle{y:parent.pos - 9px;width:18px;height:18px;border-radius:9px;
-                        background:white;border-width:0.8px;border-color:#10102520;
+                        background:Skin.group;border-width:0.8px;border-color:#10102520;
                         drop-shadow-blur:3px;drop-shadow-color:#15152b36;drop-shadow-offset-y:1px;}
-                    T{y:parent.height - 38px;height:20px;text:parent.band;font-size:12px;horizontal-alignment:center;}
+                    Label{y:parent.height - 38px;height:20px;text:parent.band;font-size:12px;horizontal-alignment:center;}
                     TouchArea{
                         x:3px;width:parent.width - 6px;y:40px;height:parent.span + 30px;
                         mouse-cursor:pointer;
@@ -521,11 +590,42 @@ export component Preferences inherits Rectangle {
             Hint{y:0px;width:parent.width - 10px;text:root.addon-notice;}
             if root.addons.length==0:Group{y:36px;height:208px;
                 Badge{y:43px;width:48px;height:48px;tint:#665dde;icon:"plugin";}
-                T{y:107px;height:26px;font-size:17px;font-weight:650;text:root.installing ? "正在读取插件…" : "暂无插件";horizontal-alignment:center;}
-                T{y:137px;height:24px;font-size:13px;color:#72727a;text:"从文件安装 .sbp 插件包，或打开插件市场。";horizontal-alignment:center;}
+                Label{y:107px;height:26px;font-size:17px;font-weight:650;text:root.installing ? "正在读取插件…" : "暂无插件";horizontal-alignment:center;}
+                Label{y:137px;height:24px;font-size:13px;color:Skin.secondary;text:"从文件安装 .sbp 插件包，或打开插件市场。";horizontal-alignment:center;}
             }
-            if root.addons.length>0:Group{y:36px;height:root.addons.length*root.addon-height;
-                for ext[i] in root.addons:Rectangle{x:0px;y:i*root.addon-height;width:100%;height:root.addon-height;
+            if root.ui-choices.length>0:Group{y:36px;height:root.choices-h - 12px;
+                Label{x:18px;y:0px;height:35px;width:parent.width - 36px;text:"界面优先项";font-size:12px;font-weight:600;color:Skin.secondary;}
+                for item[j] in root.ui-choices:Rectangle{
+                    property<bool> open:root.owner-open==j;
+                    y:35px + j*44px + (root.owner-open>=0 && j>root.owner-open ? root.owner-extra : 0px);
+                    height:44px + (self.open ? root.owner-extra : 0px);width:parent.width;
+                    Line{x:18px;y:0px;width:parent.width - 36px;}
+                    Rectangle{x:8px;y:4px;width:parent.width - 16px;height:36px;border-radius:Skin.corner;
+                        background:reveal.pressed ? Skin.press-wash : reveal.has-hover ? Skin.wash : transparent;
+                        Label{x:10px;width:parent.width*0.4;text:item.label;font-weight:550;}
+                        Label{x:parent.width*0.42;width:parent.width - self.x - 33px;horizontal-alignment:right;text:item.options[0].title;color:Skin.secondary;}
+                        Icon{x:parent.width - 23px;width:14px;height:14px;name:"back";ink:Skin.secondary;transform-rotation:root.owner-open==j ? 270deg : 180deg;
+                            animate transform-rotation{duration:root.still ? 0ms : 150ms;easing:ease-out;}}
+                        reveal:=TouchArea{mouse-cursor:pointer;accessible-role:button;accessible-label:item.label + " · " + item.options[0].title;
+                            accessible-action-default=>{root.owner-open=root.owner-open==j ? -1 : j;}
+                            clicked=>{root.owner-open=root.owner-open==j ? -1 : j;}}
+                    }
+                    if self.open:Rectangle{x:10px;y:44px;width:parent.width - 20px;height:root.owner-extra;clip:true;
+                        for option[k] in item.options:Rectangle{
+                            y:k*38px;height:36px;width:parent.width;border-radius:Skin.corner;
+                            background:pick.pressed ? Skin.press-wash : pick.has-hover ? Skin.wash : transparent;
+                            if k==0:Icon{x:10px;width:16px;height:16px;name:"check";ink:Skin.accent;}
+                            Label{x:36px;width:(parent.width - 55px)*0.55;text:option.title;color:k==0 ? Skin.accent : Skin.ink;}
+                            Label{x:parent.width*0.6;width:parent.width - self.x - 12px;text:option.key;font-size:12px;color:Skin.secondary;horizontal-alignment:right;}
+                            pick:=TouchArea{mouse-cursor:pointer;accessible-role:button;accessible-label:option.title;
+                                accessible-action-default=>{root.owner-open=-1;root.choose-owner(item.slot,option.key);}
+                                clicked=>{root.owner-open=-1;root.choose-owner(item.slot,option.key);}}
+                        }
+                    }
+                }
+            }
+            if root.addons.length>0:Group{y:36px + root.choices-h;height:root.addons.length*root.addon-height + root.extra-height;
+                for ext[i] in root.addons:Rectangle{x:0px;y:i*root.addon-height + (i>root.expanded-addon ? root.extra-height : 0px);width:100%;height:root.addon-height;
                     property<bool> confirm:ext.id==root.removing && ext.installed;
                     property<bool> account:ext.category=="音乐来源" && ext.active && !self.confirm;
                     property<bool> access:ext.installed && ext.network && !self.confirm;
@@ -539,25 +639,35 @@ export component Preferences inherits Rectangle {
                     if i>0:Line{y:0px;x:73px;width:parent.width - 90px;}
                     Badge{x:17px;y:13px;width:41px;height:41px;icon:ext.icon;
                         tint:ext.bad ? #d2882c : !ext.active ? #94949c : ext.icon=="lyrics" ? #ef8332 : ext.icon=="vol" ? #ec3257 : ext.icon=="translate" ? #328daf : #6757d2;}
-                    T{x:73px;y:12px;height:23px;width:parent.text-end - self.x;
-                        text:ext.name;font-size:15px;font-weight:650;}
-                    T{x:73px;y:36px;height:18px;width:parent.text-end - self.x;
-                        text:ext.detail;font-size:12px;color:#72727b;}
-                    T{x:73px;y:58px;height:22px;width:parent.width - 90px;
+                    label:=Label{x:73px;y:12px;height:23px;width:min(self.preferred-width,parent.text-end - self.x - 20px);
+                        text:ext.name;font-size:15px;font-weight:600;}
+                    Label{x:73px;y:36px;height:18px;width:parent.text-end - self.x;
+                        text:ext.detail;font-size:12px;color:Skin.secondary;}
+                    Label{x:73px;y:58px;height:22px;width:parent.width - 90px;
                         text:parent.confirm ? "移除此插件并关闭相关功能？" : ext.summary;
-                        color:ext.bad || parent.confirm ? #ad530e : #606069;font-size:13px;}
-                    if self.account:Btn{
-                        x:parent.account-x;y:parent.action-y;width:84px;height:30px;text:"管理账号";fire=>{root.manage("connect",ext.id,"");}}
-                    if self.access:Btn{
+                        color:ext.bad || parent.confirm ? #ad530e : Skin.detail;font-size:13px;}
+                    Icon{x:label.x + label.width + 4px;y:17px;width:13px;height:13px;name:"back";
+                        ink:disclosure.has-hover ? Skin.ink : Skin.secondary;transform-rotation:root.expanded-addon==i ? 270deg : 180deg;
+                        animate transform-rotation{duration:root.still ? 0ms : 150ms;easing:ease-out;}}
+                    disclosure:=TouchArea{x:12px;y:7px;height:50px;width:parent.text-end - 12px;mouse-cursor:pointer;
+                        accessible-role:button;accessible-label:ext.name + " 运行信息";accessible-action-default=>{root.disclose(i);}
+                        clicked=>{root.disclose(i);}}
+                    if root.expanded-addon==i:Rectangle{x:16px;y:root.addon-height;width:parent.width - 32px;height:root.extra-height - 12px;
+                        border-radius:11px;background:Skin.control;
+                        EdgeScroll{x:10px;y:10px;width:parent.width - 20px;height:parent.height - 20px;content-height:detail.preferred-height;
+                            detail:=Label{x:4px;y:1px;width:parent.width - 12px;height:self.preferred-height;font-size:13px;color:Skin.detail;text:root.addon-info;wrap:word-wrap;}}}
+                    if self.account:Action{
+                        x:parent.account-x;y:parent.action-y;width:84px;height:30px;text:ext.directory ? "管理目录" : "管理账号";fire=>{root.manage("connect",ext.id,"");}}
+                    if self.access:Action{
                         x:parent.network-x;y:parent.action-y;width:84px;height:30px;
                         text:"联网权限";fire=>{root.manage("access",ext.id,"");}}
-                    if ext.installed:Btn{
+                    if ext.installed:Action{
                         x:parent.remove-x;y:parent.action-y;height:30px;width:61px;
                         text:parent.confirm ? "取消" : "移除";
                         fire=>{root.removing=ext.id==root.removing ? "" : ext.id;}}
-                    if self.confirm:Btn{x:parent.right;y:parent.action-y;width:80px;height:30px;text:"确定移除";red:true;
+                    if self.confirm:Action{x:parent.right;y:parent.action-y;width:80px;height:30px;text:"确定移除";red:true;
                         fire=>{if !root.installing {root.manage("remove",ext.id,"");}}}
-                    if !self.confirm && (!ext.installed || ext.repair):Btn{
+                    if !self.confirm && (!ext.installed || ext.repair):Action{
                         x:parent.right;y:parent.action-y;width:parent.primary;height:30px;text:ext.repair ? "修复" : "安装并启用";
                         fire=>{if !root.installing {root.manage(root.market-open ? "download" : "get",ext.id,"");}}}
                     if !self.confirm && ext.installed && !ext.repair:Switch{x:parent.right;y:parent.action-y - 1px;
@@ -573,8 +683,8 @@ export component Preferences inherits Rectangle {
             Hint{y:26px;text:parent.fx ? "从 effects 文件夹读取立体声 VST3 效果器，下次播放生效。" : "脚本按次运行，可读取所选歌曲信息及均衡器参数。";}
             Group{y:64px;height:48px*(max(1,parent.items.length) + (parent.fx ? 1 : 0));
                 if root.pane==7:Choice{y:0px;icon:"vol";name:"关闭效果器";first:true;checked:root.chosen=="";pick=>{root.named("effect","");}}
-                if parent.items.length==0:T{y:root.pane==7 ? 48px : 0px;height:48px;
-                    horizontal-alignment:center;color:#75757d;text:root.pane==7 ? "没有找到可用的效果器" : "暂无脚本";}
+                if parent.items.length==0:Label{y:root.pane==7 ? 48px : 0px;height:48px;
+                    horizontal-alignment:center;color:Skin.secondary;text:root.pane==7 ? "没有找到可用的效果器" : "暂无脚本";}
                 for name[i] in parent.items:Choice{
                     y:(i+(root.pane==7 ? 1 : 0))*48px;icon:root.pane==6 ? "play" : "music";name:name;
                     first:i==0 && root.pane==6;checked:root.pane==7 && root.chosen==name;
@@ -585,50 +695,50 @@ export component Preferences inherits Rectangle {
         if root.pane==5:Rectangle{x:root.start;y:0px;width:root.span;height:root.height-needed;
             Group{y:0px;height:112px;
                 Image{x:21px;width:69px;height:69px;source:@image-url("icons/app.svg");}
-                T{x:108px;y:27px;height:30px;font-weight:700;font-size:21px;text:"Side B";}
-                T{x:108px;y:59px;height:23px;color:#73737b;font-size:13px;width:parent.width - 350px;text:root.update-message=="" ? "版本 " + root.app-version + "  ·  本地音乐播放器" : "版本 " + root.app-version + "  ·  " + root.update-message;}
-                Btn{x:parent.width - 228px;width:102px;height:29px;accent:true;
+                Label{x:108px;y:27px;height:30px;font-weight:700;font-size:21px;text:"Side B";}
+                Label{x:108px;y:59px;height:23px;color:Skin.secondary;font-size:13px;width:parent.width - 350px;text:root.update-message=="" ? "版本 " + root.app-version + "  ·  本地音乐播放器" : "版本 " + root.app-version + "  ·  " + root.update-message;}
+                Action{x:parent.width - 228px;width:102px;height:29px;accent:true;
                     text:root.update-action;
                     fire=>{if !root.checking-update {root.check-update();}}}
-                Btn{x:parent.width - 118px;width:100px;height:29px;text:"退出应用";fire=>{root.action("quit",0);}}
+                Action{x:parent.width - 118px;width:100px;height:29px;text:"退出应用";fire=>{root.action("quit",0);}}
             }
             Group{y:128px;height:49px;
                 Row{label:"GitHub 仓库";value:"ZUENS2020 / SideBStudio";trailing:235px;link:true;fire=>{root.action("repository",0);}}
             }
             AboutSlint{y:192px;width:330px;height:100px;}
-            T{y:294px;height:20px;width:100%;text:"GNU AGPL v3.0  ·  Rust  ·  Slint  ·  Skia";font-size:12px;color:#75757d;horizontal-alignment:center;}
+            Label{y:294px;height:20px;width:100%;text:"GNU AGPL v3.0  ·  Rust  ·  Slint  ·  Skia";font-size:12px;color:Skin.secondary;horizontal-alignment:center;}
         }
         if root.pane==18:Rectangle{x:root.start;y:0px;width:root.span;height:root.height-needed;
             Group{y:0px;height:98px;
                 Row{y:0px;label:"全局快捷键";Switch{x:parent.width - 60px;label:parent.label;checked:root.global-keys;reduced:root.still;toggle=>{root.configure-key(-1);}}}
                 Row{y:49px;divider:true;label:"系统媒体键";Switch{x:parent.width - 60px;label:parent.label;checked:root.media-keys;reduced:root.still;toggle=>{root.configure-key(-2);}}}
             }
-            T{x:4px;y:107px;height:27px;width:100%;font-size:12px;color:root.key-note=="" ? #75757d : #d92648;
+            Label{x:4px;y:107px;height:27px;width:100%;font-size:12px;color:root.key-note=="" ? Skin.secondary : Skin.accent;
                 text:root.key-note!="" ? root.key-note : root.recording>=0 ? "按下组合键，退格清除，Esc 取消" : "点击键位即可修改。全局快捷键在后台也能使用。";}
-            Group{y:146px;height:440px;
-                T{x:18px;y:0px;height:42px;text:"操作";color:#75757d;font-size:12px;}
-                for label[j] in ["应用内","全局"]:T{x:parent.width*(0.32+j*0.33);width:parent.width*0.33;y:0px;height:42px;text:label;font-size:12px;color:#75757d;horizontal-alignment:center;}
-                for name[i] in ["播放 / 暂停","上一首","下一首","增大音量","减小音量","切换小窗","喜欢歌曲","显示 / 隐藏歌词","切换译文"]:Rectangle{
+            Group{y:146px;height:44px + root.key-names.length*44px;
+                Label{x:18px;y:0px;height:42px;text:"操作";color:Skin.secondary;font-size:12px;}
+                for label[j] in ["应用内","全局"]:Label{x:parent.width*(0.32+j*0.33);width:parent.width*0.33;y:0px;height:42px;text:label;font-size:12px;color:Skin.secondary;horizontal-alignment:center;}
+                for name[i] in root.key-names:Rectangle{
                     y:42px + i*44px;height:44px;width:parent.width;
                     Line{x:18px;y:0px;width:parent.width - 36px;}
-                    T{x:18px;width:parent.width*0.32 - 20px;text:name;font-weight:500;}
+                    Label{x:18px;width:parent.width*0.32 - 20px;text:name;font-weight:500;}
                     for col in [0,1]:Rectangle{
                         property<int> slot:i*2+col;
                         property<bool> editing:root.recording==self.slot;
                         x:parent.width*(0.32+col*0.33)+(parent.width*0.33 - self.width)/2;
                         width:min(180px,parent.width*0.33 - 12px);height:29px;border-radius:8px;
-                        background:self.editing ? #fff1f3 : hit.has-hover ? #e9e9ee : #f4f4f6;
-                        border-width:self.editing ? 1px : 0px;border-color:#ed3150;
+                        background:self.editing ? Skin.accent.transparentize(85%) : hit.has-hover ? Skin.selected : Skin.control;
+                        border-width:self.editing ? 1px : 0px;border-color:Skin.accent;
                         accessible-role:button;accessible-label:name + (col==0 ? "应用内" : "全局");
                         accessible-action-default=>{root.configure-key(self.slot);}
-                        T{width:100%;horizontal-alignment:center;font-size:12px;
-                            color:parent.editing ? #dc2946 : col==1 && !root.global-keys ? #909097 : #36363b;
+                        Label{width:100%;horizontal-alignment:center;font-size:12px;
+                            color:parent.editing ? Skin.accent : col==1 && !root.global-keys ? Skin.secondary : Skin.ink;
                             text:parent.editing ? "请按键…" : root.key-labels[parent.slot];}
                         hit:=TouchArea{mouse-cursor:pointer;clicked=>{root.configure-key(parent.slot);}}
                     }
                 }
             }
-            Btn{y:600px;x:parent.width - 100px;width:100px;text:"恢复默认";fire=>{root.configure-key(-3);}}
+            Action{y:204px + root.key-names.length*44px;x:parent.width - 100px;width:100px;text:"恢复默认";fire=>{root.configure-key(-3);}}
         }
     }
 }

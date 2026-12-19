@@ -89,6 +89,10 @@ pub(super) fn run(u: &Studio) {
         let hidden = target.window().take_snapshot().unwrap();
         assert_eq!(hidden.as_bytes(), raw.as_bytes(), "glass left stale pixels");
         save(&raw, "raw.png");
+        // A compact menu uses the text surface, while a bare control of
+        // identical size should still leave the middle perfectly sharp.
+        target.set_rim(16.);
+        let menu = target.window().take_snapshot().unwrap();
         target.set_rim(19.);
         let lens = target.window().take_snapshot().unwrap();
         save(&lens, "lens.png");
@@ -223,7 +227,9 @@ pub(super) fn run(u: &Studio) {
         let outside = diff(&raw, &lens, 222., 82.);
         let mut peak = 0;
         let mut center = 0;
+        let mut menu_center = 0;
         for x in 171..400 {
+            menu_center += diff(&raw, &menu, x as f32, 140.);
             peak = peak.max(diff(&raw, &lens, x as f32, 100.));
             center += diff(&raw, &lens, x as f32, 140.);
         }
@@ -274,20 +280,17 @@ pub(super) fn run(u: &Studio) {
         );
         fs::write(home().join("lens.txt"),format!("outside={outside} edge_peak={peak} shifted={shift} center_mean={} local_light={reaction} distant_light={distant}",center/229)).unwrap();
         target.hide().unwrap();
+        assert!(
+            menu_center / 229 > 60,
+            "compact menu exposed sharp text underneath"
+        );
         assert!(center / 229 < 2, "center is blurred or doubled");
         complete();
     });
 }
 
 fn bar(u: &Studio) -> (f32, f32, f32) {
-    let sz = u.window().size().to_logical(u.window().scale_factor());
-    let side = (sz.width * 0.19).clamp(197., 238.);
-    let width = (sz.width - side - 38.).min(846.);
-    (
-        side + (sz.width - side - width) * 0.5,
-        sz.height - 58.,
-        width,
-    )
+    (u.get_dock_x(), u.get_dock_y() + 29., u.get_dock_w())
 }
 
 // Drive the same Slint targets as the hover test. No cursor overlay,
@@ -301,7 +304,7 @@ pub(super) fn preview_bar(u: &Studio, n: u64, fps: u64) {
     };
     let window = u.window();
     if (0.4..3.1).contains(&now) {
-        let x = left + 101. + (width - 128.) * (1. - ease((now - 0.4) / 1.72));
+        let x = left + 93. + (width - 128.) * (1. - ease((now - 0.4) / 1.72));
         let y = cy - 27. * (1. - ease((now - 1.98) / 0.37));
         let scale = window.scale_factor();
         liquid::pointer(Some((x * scale, y * scale, false)));
@@ -330,7 +333,7 @@ pub(super) fn preview_bar(u: &Studio, n: u64, fps: u64) {
 pub(super) fn hover(u: &Studio) {
     u.set_still(false);
     let (left, y, _) = bar(u);
-    let x = left + 101.;
+    let x = left + 93.;
     let mut f = fs::File::create(home().join("hover.csv")).unwrap();
     writeln!(f, "sample,x,y,weight").unwrap();
     fn step(u: &Studio, n: usize, center: (f32, f32), mut f: fs::File) {

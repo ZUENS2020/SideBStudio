@@ -68,28 +68,19 @@ fn group(kind: Kind) -> (u8, &'static str, &'static str) {
         Kind::Invalid => (8, "插件", "plugin"),
     }
 }
-// Only upgrade an unambiguous, previously enabled provider on explicit click.
-// Never select a new author, install a missing plugin or grant a permission here.
-fn dependency_update<'a>(
-    known: &'a [Plugin],
-    offers: &Offers,
-    req: &plugins::Requirement,
-    available: &Available,
-) -> Option<&'a Plugin> {
-    let mut choices = known.iter().filter(|p| {
-        p.enabled
-            && p.info.kind.provides(req.kind())
-            && offers.get(&p.info.id).is_some_and(|(m, _)| {
-                m.incompatible().is_none()
-                    && req.matches(m)
-                    && upgrade(&p.info, m)
-                    && available.missing(m).is_none()
-            })
-    });
-    let only = choices.next()?;
-    choices.next().is_none().then_some(only)
-}
+mod resolve;
+
+#[cfg(test)]
 fn rows(known: &[Plugin], offers: &Offers, online: bool) -> Vec<Addon> {
+    make_rows(known, offers, online, &resolve::suggestions(known, offers))
+}
+
+fn make_rows(
+    known: &[Plugin],
+    offers: &Offers,
+    online: bool,
+    steps: &resolve::Steps,
+) -> Vec<Addon> {
     let available = Available::resolve(known);
     let mut ids = offers
         .keys()
@@ -99,9 +90,10 @@ fn rows(known: &[Plugin], offers: &Offers, online: bool) -> Vec<Addon> {
     ids.dedup();
     let mut entries = ids
         .into_iter()
-        .map(|id| {
+        .map(|key| {
+            let offer = offers.get(key).map(|(m, _)| m);
+            let id = offer.map_or(key, |m| &m.id);
             let local = known.iter().find(|p| &p.info.id == id);
-            let offer = offers.get(id).map(|(m, _)| m);
             let broken = local
                 .is_some_and(|p| p.info.kind == Kind::Invalid || p.problem.contains("校验失败"));
             let m = offer
@@ -116,19 +108,76 @@ fn rows(known: &[Plugin], offers: &Offers, online: bool) -> Vec<Addon> {
             let update = online && local.zip(offer).is_some_and(|(p, m)| upgrade(&p.info, m));
             let incompatible = m.incompatible();
             let missing = available.missing(m);
-            let dependency =
-                missing.and_then(|req| dependency_update(known, offers, req, &available));
-            let hint = incompatible.clone().or_else(|| {
-                missing.map(|r| {
-                    format!(
-                        "需要{}{}",
-                        r.label(),
-                        dependency
-                            .map(|p| format!(" · 更新{}", p.info.name))
-                            .unwrap_or_else(|| " · 请先安装或启用".into())
-                    )
+            let named = available.missing_package(m);
+            let options = steps.get(key).map(Vec::as_slice).unwrap_or_default();
+            // A single enabled, upgradable dependency can be updated explicitly.
+            // New authors and disabled plugins always go through inspection.
+            let dependency = if let [only] = options
+                && let Some((candidate, _)) = offers.get(only)
+                && known
+                    .iter()
+                    .any(|p| p.enabled && upgrade(&p.info, candidate))
+            {
+                Some((only, candidate))
+            } else {
+                None
+            };
+            let conflict = m.conflict(known);
+            let unsafe_update = (update && active && named.is_none() && missing.is_none())
+                .then(|| plugins::check_change(known, m).err().map(|e| e.to_string()))
+                .flatten();
+            let blocked = if incompatible.is_some() {
+                "版本要求"
+            } else if conflict.is_some() || unsafe_update.is_some() {
+                "存在冲突"
+            } else if dependency.is_none() && (named.is_some() || missing.is_some()) {
+                if options.is_empty() {
+                    "缺少依赖"
+                } else {
+                    "查看依赖"
+                }
+            } else {
+                ""
+            };
+            let related = if blocked == "查看依赖" {
+                ModelRc::new(VecModel::from(
+                    options
+                        .iter()
+                        .map(|key| OwnerOption {
+                            key: key.as_str().into(),
+                            title: offers[key].0.name.as_str().into(),
+                        })
+                        .collect::<Vec<_>>(),
+                ))
+            } else {
+                ModelRc::default()
+            };
+            let hint = incompatible
+                .clone()
+                .or_else(|| {
+                    conflict.map(|p| format!("与「{}」冲突，请先到「已安装」中停用它", p.info.name))
                 })
-            });
+                .or(unsafe_update)
+                .or_else(|| {
+                    (blocked == "缺少依赖").then(|| {
+                        m.missing_reason(known, &available).map_or_else(
+                            || "未找到可兼容的依赖组合".into(),
+                            |reason| format!("{reason} · 未找到可兼容的安装方案"),
+                        )
+                    })
+                })
+                .or_else(|| named.and_then(|_| m.missing_reason(known, &available)))
+                .or_else(|| {
+                    missing.map(|r| {
+                        format!(
+                            "需要 {}{}",
+                            r.label(),
+                            dependency
+                                .map(|(_, p)| format!(" · 更新{}", p.name))
+                                .unwrap_or_else(|| " · 请先安装或启用".into())
+                        )
+                    })
+                });
             let info = if broken && offer.is_some() {
                 "已安装的版本与播放器不匹配，可重新安装。".to_owned()
             } else if !problem.is_empty() {
@@ -148,8 +197,16 @@ fn rows(known: &[Plugin], offers: &Offers, online: bool) -> Vec<Addon> {
             (
                 rank,
                 Addon {
-                    blocked: incompatible.is_some(),
-                    dependency: dependency.map(|p| p.info.id.as_str()).unwrap_or("").into(),
+                    directory: m
+                        .provider
+                        .as_ref()
+                        .and_then(|p| p.vfs.as_ref())
+                        .is_some_and(|v| v.backend == "directory"),
+                    blocked: !blocked.is_empty(),
+                    reason: blocked.into(),
+                    related,
+                    dependency: dependency.map(|(k, _)| k.as_str()).unwrap_or("").into(),
+                    key: key.as_str().into(),
                     id: id.as_str().into(),
                     category: kind.into(),
                     source: Default::default(),
@@ -159,6 +216,8 @@ fn rows(known: &[Plugin], offers: &Offers, online: bool) -> Vec<Addon> {
                         .iter()
                         .map(|c| format!("Side B {}", c.host))
                         .chain(m.requires.iter().map(|s| s.label()))
+                        .chain(m.depends.iter().map(|(id, v)| format!("{id} {v}")))
+                        .chain(m.conflicts.iter().map(|(id, v)| format!("互斥 {id} {v}")))
                         .collect::<Vec<_>>()
                         .join("、")
                         .into(),
@@ -194,7 +253,7 @@ fn rows(known: &[Plugin], offers: &Offers, online: bool) -> Vec<Addon> {
         })
         .collect::<Vec<_>>();
     // Preserve the stable ID order within each category, including third-party providers.
-    entries.sort_by_key(|(rank, _)| *rank);
+    entries.sort_by_key(|(rank, item)| (item.key != item.id, *rank));
     entries.into_iter().map(|(_, row)| row).collect()
 }
 fn change(
@@ -250,6 +309,9 @@ fn change(
             if let Some(reason) = meta.incompatible() {
                 return Err(reason.into());
             }
+            // A dependency detail can address an earlier committed version.
+            // Disk actions always use the verified manifest ID, never the store key.
+            let id = meta.id.as_str();
             let current = store.list();
             let local = current.iter().find(|p| p.info.id == id);
             let repairing = local
@@ -262,11 +324,9 @@ fn change(
             }
             // Only allow explicit activation of the item shown. Dependencies
             // are separate user choices. No network permission is implied.
-            if let Some(dep) = Available::resolve(&current).missing(meta) {
-                return Err(format!("请先安装或启用{}", dep.label()).into());
-            }
-            let installed = if let Some((m, pin)) = selected {
-                market::install(store, &m, &pin)?
+            plugins::check_change(&current, meta)?;
+            let installed = if let Some((m, pin)) = &selected {
+                market::install(store, m, pin)?
             } else {
                 store.install(&catalog[id].1)?
             };
@@ -352,7 +412,25 @@ pub fn refresh_features(u: &Studio) {
     u.set_can_effect(plugins::has(Kind::Effects));
 }
 pub fn manage(u: &Studio, op: String, id: String, host: String, paths: Option<Vec<PathBuf>>) {
+    submit(u, op, id, host, paths, None)
+}
+fn submit(
+    u: &Studio,
+    op: String,
+    id: String,
+    host: String,
+    paths: Option<Vec<PathBuf>>,
+    update: Option<plugins::Update>,
+) {
     if u.get_installing() {
+        if let Some(pending) = update {
+            let weak = u.as_weak();
+            Timer::single_shot(Duration::from_millis(200), move || {
+                if let Some(u) = weak.upgrade() {
+                    submit(&u, op, id, host, paths, Some(pending))
+                }
+            });
+        }
         return;
     }
     if op == "connect" {
@@ -395,7 +473,41 @@ pub fn manage(u: &Studio, op: String, id: String, host: String, paths: Option<Ve
             paths
         };
         let msg = change(&store, &op, &id, &host, paths).unwrap_or_else(|e| e.to_string());
-        let all = plugins::refresh();
+        let id = if op == "download" {
+            id.split_once('@')
+                .map_or_else(|| id.clone(), |(id, _)| id.to_owned())
+        } else {
+            id
+        };
+        let all = if let Some(checked) = update {
+            checked.apply()
+        } else if matches!(
+            op.as_str(),
+            "browse" | "local" | "market" | "grant" | "revoke"
+        ) {
+            before.clone()
+        } else if matches!(op.as_str(), "on" | "off" | "remove" | "download" | "get") {
+            let dirty = std::collections::BTreeSet::from([id.clone()]);
+            plugins::changes(Some(&dirty)).map_or_else(plugins::current, plugins::Update::apply)
+        } else {
+            plugins::refresh()
+        };
+        let disabled = before
+            .iter()
+            .filter(|old| {
+                old.active()
+                    && old.info.id != id
+                    && all
+                        .iter()
+                        .any(|p| p.info.id == old.info.id && p.enabled && !p.active())
+            })
+            .map(|p| p.info.name.as_str())
+            .collect::<Vec<_>>();
+        let msg = if !disabled.is_empty() {
+            format!("以下插件等待依赖恢复：{}", disabled.join("、"))
+        } else {
+            msg
+        };
         let mut sources = BTreeMap::new();
         let catalog: Offers = if online {
             market::cached()
@@ -412,6 +524,7 @@ pub fn manage(u: &Studio, op: String, id: String, host: String, paths: Option<Ve
             Offers::new()
         };
 
+        let steps = resolve::suggestions(&all, &catalog);
         for old in before.iter().filter(|p| p.info.kind == Kind::Provider) {
             if (op == "revoke" && old.info.id == id)
                 || !all.iter().any(|p| p.active() && p.info == old.info)
@@ -421,7 +534,10 @@ pub fn manage(u: &Studio, op: String, id: String, host: String, paths: Option<Ve
         }
         let audio = changed(&before, &all, |k| k == Kind::Decoder);
         let lyrics = changed(&before, &all, Kind::affects_lyrics)
-            || matches!(op.as_str(), "grant" | "revoke" | "install");
+            || (matches!(op.as_str(), "grant" | "revoke")
+                && before
+                    .iter()
+                    .any(|p| p.info.id == id && p.info.kind == Kind::JsProvider));
         let _ = weak.upgrade_in_event_loop(move |u| {
             u.set_installing(false);
             if op != "reload" {
@@ -433,9 +549,9 @@ pub fn manage(u: &Studio, op: String, id: String, host: String, paths: Option<Ve
                     "插件默认离线 · 联网权限可按域名授权".into()
                 });
             }
-            let mut entries = rows(&all, &catalog, online);
+            let mut entries = make_rows(&all, &catalog, online, &steps);
             for row in &mut entries {
-                if let Some(source) = sources.get(row.id.as_str()) {
+                if let Some(source) = sources.get(row.key.as_str()) {
                     row.source = source.as_str().into();
                 }
             }
@@ -483,7 +599,78 @@ pub fn manage(u: &Studio, op: String, id: String, host: String, paths: Option<Ve
         });
     });
 }
+// Called on disclosure, not when constructing the settings list. Inspecting a
+// plugin never loads its script or starts a polling timer.
+fn diagnostics(id: &str) -> String {
+    let current = plugins::current();
+    let Some(p) = current.iter().find(|p| p.info.id == id) else {
+        return String::new();
+    };
+    let m = &p.info;
+    let execution = if m.declarative {
+        "原生声明"
+    } else if matches!(
+        m.kind,
+        Kind::JsUi | Kind::Provider | Kind::JsProvider | Kind::JsCommand | Kind::JsLyrics
+    ) {
+        "按需脚本"
+    } else {
+        "本地组件"
+    };
+    let mut section = vec![id.to_owned(), execution.to_owned()];
+    if let Some(a) = &m.appearance {
+        if a.navigation.is_some() {
+            section.push("侧栏导航".into());
+        }
+        if a.canvas.is_some() || a.accent.is_some() || a.sidebar.is_some() || a.style.is_some() {
+            section.push("界面外观".into());
+        }
+    }
+    if !m.placements.is_empty() {
+        section.push(format!("{} 个界面入口", m.placements.len()));
+    }
+    if !m.commands.is_empty() {
+        section.push(format!("{} 条命令", m.commands.len()));
+    }
+    if m.provider.is_some() {
+        section.push("音乐来源".into());
+    }
+    let mut lines = vec![section.join("   ·   ")];
+    for (label, edges) in [("需要", &m.depends), ("互斥", &m.conflicts)] {
+        if !edges.is_empty() {
+            let names = edges
+                .iter()
+                .map(|(id, req)| format!("{id} {req}"))
+                .collect::<Vec<_>>();
+            lines.push(format!("{label}  {}", names.join("、")));
+        }
+    }
+    if !p.problem.is_empty() {
+        lines.push(p.problem.clone());
+    }
+    if let Some(stats) = plugins::runtime::metrics(id) {
+        let ms = |v: std::time::Duration| v.as_secs_f64() * 1000.;
+        lines.push(format!(
+            "调用 {} 次   ·   首次 {:.1} ms   ·   最近 {:.1} ms   ·   排队 {:.1} ms",
+            stats.calls,
+            ms(stats.first),
+            ms(stats.last),
+            ms(stats.queue)
+        ));
+        lines.push(format!(
+            "进程 {}   ·   启动 {}   ·   失败 {}   ·   超时 {}   ·   合并 {}   ·   丢弃 {}",
+            stats.active, stats.launches, stats.errors, stats.timeouts, stats.merged, stats.dropped
+        ));
+    } else if m.declarative {
+        lines.push("由播放器直接呈现，无需启动脚本进程。".into());
+    } else if matches!(m.kind, Kind::JsUi | Kind::Provider) {
+        lines.push("本次运行尚无界面或音乐来源脚本调用记录。".into());
+    }
+    lines.join("\n")
+}
+
 pub fn bind(u: &Studio) {
+    u.on_addon_details(|id| diagnostics(&id).into());
     let watch = u.as_weak();
     Timer::single_shot(Duration::from_millis(1400), move || {
         if watch.upgrade().is_some() {
@@ -497,7 +684,10 @@ pub fn bind(u: &Studio) {
             .iter()
             .filter(|p| {
                 if category == -1 {
-                    return p.id == query;
+                    return p.key == query;
+                }
+                if p.key != p.id {
+                    return false;
                 }
                 let matches = match category {
                     1 => matches!(p.category.as_str(), "音频" | "音效"),
@@ -538,20 +728,47 @@ fn watch_plugins(weak: slint::Weak<Studio>) {
     if std::fs::create_dir_all(&root).is_err() {
         return;
     }
+    use std::collections::BTreeSet;
+    use std::sync::{Arc, Mutex};
     let (send, recv) = std::sync::mpsc::sync_channel(1);
-    // Reconcile once after registration. Changes made between the initial
-    // manifest scan and this deferred watcher would otherwise be missed.
+    // Coalescing signals must not discard the paths of simultaneous updates.
+    let dirty = Arc::new(Mutex::new(None::<BTreeSet<String>>));
+    let paths = dirty.clone();
+    let base = root.clone();
     let _ = send.try_send(());
-    let Ok(mut watcher) = notify::recommended_watcher(move |ev: notify::Result<notify::Event>| {
-        if let Ok(e) = ev
-            && matches!(
-                e.kind,
-                EventKind::Create(_) | EventKind::Modify(_) | EventKind::Remove(_)
-            )
-        {
+    let Ok(mut watcher) =
+        notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
+            if matches!(&event,Ok(e) if matches!(e.kind,EventKind::Access(_))) {
+                return;
+            }
+            let mut ids = paths.lock().unwrap();
+            if let Ok(e) = event
+                && !e.need_rescan()
+                && !e.paths.is_empty()
+            {
+                if let Some(changes) = ids.as_mut() {
+                    for path in e.paths {
+                        let id = path
+                            .strip_prefix(&base)
+                            .ok()
+                            .and_then(|p| p.iter().next())
+                            .and_then(|s| s.to_str());
+                        if let Some(id) = id
+                            && changes.len() < 128
+                        {
+                            changes.insert(id.to_owned());
+                        } else {
+                            *ids = None;
+                            break;
+                        }
+                    }
+                }
+            } else {
+                *ids = None
+            }
             let _ = send.try_send(());
-        }
-    }) else {
+        })
+    else {
         return;
     };
     if watcher.watch(&root, RecursiveMode::Recursive).is_err() {
@@ -559,16 +776,18 @@ fn watch_plugins(weak: slint::Weak<Studio>) {
     }
     while recv.recv().is_ok() {
         while recv.recv_timeout(Duration::from_millis(400)).is_ok() {}
-        let previous = plugins::current();
-        let fresh = store.list();
-        if (fresh.len() != previous.len()
-            || fresh
-                .iter()
-                .zip(previous.iter())
-                .any(|(a, b)| a.info != b.info || a.enabled != b.enabled || a.problem != b.problem))
+        let ids = dirty.lock().unwrap().replace(BTreeSet::new());
+        if let Some(update) = plugins::changes(ids.as_ref())
             && weak
-                .upgrade_in_event_loop(|u| {
-                    manage(&u, "reload".into(), String::new(), String::new(), None)
+                .upgrade_in_event_loop(move |u| {
+                    submit(
+                        &u,
+                        "reload".into(),
+                        String::new(),
+                        String::new(),
+                        None,
+                        Some(update),
+                    )
                 })
                 .is_err()
         {
@@ -648,6 +867,36 @@ mod tests {
         };
         assert_eq!(action(std::slice::from_ref(&engine)), "engine");
         assert!(action(&[]).is_empty());
+        let link = |catalog: &Offers| {
+            rows(&[], catalog, true)
+                .into_iter()
+                .find(|p| p.id == "app")
+                .unwrap()
+                .related
+                .iter()
+                .map(|option| option.key.to_string())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(link(&offers), ["engine"]);
+        let mut options = offers.clone();
+        let mut second = options["engine"].clone();
+        second.0.id = "second".into();
+        options.insert("second".into(), second);
+        assert_eq!(link(&options), ["engine", "second"]);
+        let app = &mut options.get_mut("app").unwrap().0;
+        app.depends
+            .insert("second".into(), "^2.0.0".parse().unwrap());
+        assert_eq!(link(&options), ["second"]);
+        options.get_mut("second").unwrap().0.version = "3.0.0".into();
+        assert!(link(&options).is_empty());
+        options.get_mut("second").unwrap().0.version = "2.0.0".into();
+        options
+            .get_mut("second")
+            .unwrap()
+            .0
+            .conflicts
+            .insert("app".into(), "^1.0.0".parse().unwrap());
+        assert!(link(&options).is_empty());
         assert!(
             action(&[Plugin {
                 enabled: false,

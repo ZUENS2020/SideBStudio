@@ -75,6 +75,13 @@ pub(super) fn show(u: &Studio, a: &mut App, track: bool, index: i32) {
             add("delete", "删除播放列表…", "minus", true);
         }
     }
+    let subject = if track && actions::all().iter().any(|e| e.at("track")) {
+        d.preview().and_then(|i| hooks::Subject::song(d, i))
+    } else {
+        None
+    };
+    actions::menu_subject(subject);
+    actions::append(u, if track { "track" } else { "library" }, &mut items);
     u.set_command_items(ModelRc::new(VecModel::from(items)));
     u.set_menu_title(if track {
         d.preview()

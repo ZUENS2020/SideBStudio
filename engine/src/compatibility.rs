@@ -73,6 +73,17 @@ fn minimum(id: &str) -> Option<Version> {
 impl Manifest {
     pub(super) fn valid_versions(&self) -> bool {
         version(&self.version).is_some()
+            && self.depends.len() <= 16
+            && self.conflicts.len() <= 16
+            && self
+                .depends
+                .iter()
+                .chain(&self.conflicts)
+                .all(|(key, range)| key != &self.id && valid_id(key) && valid(range))
+            && !self
+                .depends
+                .keys()
+                .any(|key| self.conflicts.contains_key(key))
             && self.compatibility.as_ref().is_none_or(|c| valid(&c.host))
             && self.requires.iter().all(|r| match r {
                 Requirement::Any(_) => true,

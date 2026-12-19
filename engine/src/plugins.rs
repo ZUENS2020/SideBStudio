@@ -17,8 +17,15 @@ pub mod capabilities;
 #[path = "layout.rs"]
 pub mod layout;
 pub use capabilities::{Available, Kind};
+#[path = "graph.rs"]
+mod graph;
+#[path = "runtime.rs"]
+pub mod runtime;
+pub use graph::check_change;
 #[path = "compatibility.rs"]
 mod compatibility;
+#[path = "composition.rs"]
+pub mod composition;
 pub use compatibility::{Compatibility, Requirement, version};
 const MANIFEST_MAX: u64 = 128 * 1024;
 const PACKAGE_MAX: u64 = 160 * 1024 * 1024;
@@ -79,6 +86,18 @@ pub struct MusicProvider {
 #[derive(Clone, Debug, Serialize, Deserialize, Default, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Manifest {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub declarative: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_protocol: Option<u8>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub commands: Vec<composition::CommandSpec>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub columns: Vec<composition::Column>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub depends: BTreeMap<String, semver::VersionReq>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub conflicts: BTreeMap<String, semver::VersionReq>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provider: Option<Box<MusicProvider>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -223,10 +242,11 @@ fn verify_signature(raw: &[u8], sig: &str, key: &[u8]) -> Result<()> {
 
 impl Manifest {
     pub fn script(&self) -> bool {
-        matches!(
-            self.kind,
-            Kind::JsCommand | Kind::JsLyrics | Kind::JsUi | Kind::JsProvider | Kind::Provider
-        )
+        !self.declarative
+            && matches!(
+                self.kind,
+                Kind::JsCommand | Kind::JsLyrics | Kind::JsUi | Kind::JsProvider | Kind::Provider
+            )
     }
     fn parse(raw: &[u8], pins: &BTreeSet<String>) -> Result<Self> {
         if raw.len() as u64 > MANIFEST_MAX {
@@ -249,6 +269,7 @@ impl Manifest {
             return Err("需要 API 2 插件，请从市场重新安装".into());
         }
         if !m.valid_versions()
+            || !m.valid_composition()
             || !capabilities::validate(&m)
             || (m.probe_batch && m.kind != Kind::Decoder)
             || !valid_id(&m.id)
@@ -288,9 +309,10 @@ impl Manifest {
                     .as_ref()
                     .is_some_and(|s| s.chars().count() > 24 || s.chars().any(char::is_control))
                 || a.accent.is_some_and(|v| v > 0xffffff)
-                || [a.sidebar, a.canvas].into_iter().flatten().any(|v| {
-                    v > 0xffffff || v & 255 < 190 || (v >> 8) & 255 < 190 || v >> 16 < 190
-                }))
+                || [a.sidebar, a.canvas]
+                    .into_iter()
+                    .flatten()
+                    .any(|v| v > 0xffffff))
         {
             return Err("界面主题参数超出范围".into());
         }
@@ -305,7 +327,9 @@ impl Manifest {
             }
             let mut ids = BTreeSet::new();
             if (m.placements.is_empty()
-                && m.appearance.as_ref().is_none_or(|a| a.navigation.is_none()))
+                && m.appearance.is_none()
+                && m.commands.is_empty()
+                && m.columns.is_empty())
                 || m.placements.len() > 8
                 || m.placements.iter().any(|p| {
                     if let Some(page) = p.layout.as_deref() {
@@ -362,6 +386,9 @@ impl Manifest {
         {
             return Err("插件请求的域名无效".into());
         }
+        if m.declarative {
+            return Ok(m);
+        }
         if m.script() {
             if m.files.len() != 1
                 || !m.files.get("main.js").is_some_and(|hash| {
@@ -370,8 +397,7 @@ impl Manifest {
                 || !m.extensions.is_empty()
                 || !m.skip_with_marker.is_empty()
                 || m.priority != 0
-                || m.requires.len() != 1
-                || m.requires[0].kind() != Kind::Javascript
+                || !m.requires.iter().any(|r| r.kind() == Kind::Javascript)
                 || !m.platforms.is_empty()
                 || m.fallback
             {
@@ -433,14 +459,21 @@ impl Plugin {
         self.enabled && self.problem.is_empty()
     }
     pub fn executable(&self) -> Result<PathBuf> {
-        if !self.active() || self.info.kind == Kind::Sidecar || self.info.script() {
+        if !self.active()
+            || self.info.declarative
+            || self.info.kind == Kind::Sidecar
+            || self.info.script()
+        {
             return Err("插件未启用".into());
         }
-        if self.info.files.len() > 1 {
-            verify(&self.dir, &self.info)?;
-        }
         let file = self.dir.join(worker_name());
-        if !regular(&file) || self.info.files.get(worker_name()) != Some(&digest(&file)?) {
+        if !self.info.files.contains_key(worker_name()) {
+            return Err("缺少插件工作进程".into());
+        }
+        if self.info.files.len() > 1 {
+            // verify walks every entry, including the executable.
+            verify(&self.dir, &self.info)?;
+        } else if !regular(&file) || self.info.files.get(worker_name()) != Some(&digest(&file)?) {
             return Err("插件文件已更改，请重新安装".into());
         }
         Ok(file)
@@ -612,6 +645,13 @@ impl Store {
         self.inventory(true)
     }
     fn inventory(&self, check: bool) -> Vec<Plugin> {
+        self.read_inventory(check, None)
+    }
+    fn read_inventory(
+        &self,
+        check: bool,
+        reuse: Option<(&[Plugin], &BTreeSet<String>)>,
+    ) -> Vec<Plugin> {
         let mut out = vec![];
         let Ok(dirs) = fs::read_dir(&self.root) else {
             return out;
@@ -622,6 +662,18 @@ impl Store {
             };
             let dir = item.path();
             if !directory(&dir) || !valid_id(&id) || !regular(&dir.join("plugin.json")) {
+                continue;
+            }
+            if let Some((before, dirty)) = reuse
+                && !dirty.contains(&id)
+                && let Some(prev) = before.iter().find(|p| {
+                    p.info.id == id
+                        && p.problem.is_empty()
+                        && p.dir == dir
+                        && p.enabled != dir.join("disabled").exists()
+                })
+            {
+                out.push(prev.clone());
                 continue;
             }
             let mut p = Plugin {
@@ -665,16 +717,7 @@ impl Store {
         self.resolve(true)
     }
     fn resolve(&self, check: bool) -> Vec<Plugin> {
-        let mut out = self.inventory(check);
-        let available = Available::resolve(&out);
-        for p in &mut out {
-            if p.active()
-                && let Some(missing) = available.missing(&p.info)
-            {
-                p.problem = format!("需要安装或启用{}", missing.label());
-            }
-        }
-        out
+        graph::resolve(self.inventory(check))
     }
     fn open(&self, path: &Path) -> Result<(zip::ZipArchive<File>, Vec<u8>, Manifest)> {
         let f = File::open(path)?;
@@ -722,15 +765,8 @@ impl Store {
         }
         if dest.exists() && !repair {
             let old: Manifest = serde_json::from_slice(&read_small(&dest.join("plugin.json"))?)?;
-            if !dest.join("disabled").exists() && !info.requires.is_empty() {
-                let providers = self
-                    .list()
-                    .into_iter()
-                    .filter(|p| p.info.id != info.id)
-                    .collect::<Vec<_>>();
-                if let Some(dep) = Available::resolve(&providers).missing(&info) {
-                    return Err(format!("请先安装或启用{}，保留原插件", dep.label()).into());
-                }
+            if !dest.join("disabled").exists() {
+                check_change(&self.list(), &info)?;
             }
             if old.kind != info.kind {
                 return Err("已有同名的其他类型插件，请先移除它".into());
@@ -787,6 +823,7 @@ impl Store {
             File::create_new(staging.join("disabled"))?;
             let replacing = dest.exists();
             if replacing {
+                runtime::invalidate(&info.id);
                 fs::rename(&dest, &backup)?
             }
             if let Err(e) = fs::rename(&staging, &dest) {
@@ -819,12 +856,16 @@ impl Store {
             if let Some(reason) = m.incompatible() {
                 return Err(reason.into());
             }
+            if let Some(other) = m.conflict(&self.inventory(false)) {
+                return Err(format!("与 {} 冲突，请先停用该插件", other.info.name).into());
+            }
             verify(&dir, &m)?;
             if flag.exists() {
                 fs::remove_file(flag)?
             }
         } else if !flag.exists() {
             File::create_new(flag)?;
+            runtime::invalidate(id);
         }
         Ok(())
     }
@@ -848,6 +889,7 @@ impl Store {
         } else {
             allowed.remove(domain);
         }
+        runtime::invalidate(id);
         let fingerprint = plugin.permission_id();
         platform::save_json(&plugin.dir.join("grants.json"), &(fingerprint, allowed))?;
         Ok(())
@@ -857,6 +899,7 @@ impl Store {
         if !directory(&dir) || !regular(&dir.join("plugin.json")) {
             return Err("插件目录无效".into());
         }
+        runtime::invalidate(id);
         // Detach the whole plugin before cleanup. A running worker can be locked on Windows.
         let removed = self.root.join(format!(
             ".removed-{id}-{}-{}",
@@ -879,10 +922,49 @@ fn registry() -> &'static RwLock<Shared> {
 pub fn current() -> Shared {
     registry().read().unwrap().clone()
 }
+/// A watcher can validate the changed packages off-thread, then publish that
+/// exact snapshot. Concurrent explicit installs supersede stale snapshots.
+pub struct Update {
+    previous: Shared,
+    next: Shared,
+}
+pub fn changes(dirty: Option<&BTreeSet<String>>) -> Option<Update> {
+    let store = Store::local();
+    let previous = current();
+    let entries = store.read_inventory(true, dirty.map(|ids| (previous.as_slice(), ids)));
+    let next = Arc::new(graph::resolve(entries));
+    if previous.len() == next.len()
+        && previous
+            .iter()
+            .zip(next.iter())
+            .all(|(a, b)| a.enabled == b.enabled && a.problem == b.problem && a.info == b.info)
+    {
+        return None;
+    }
+    Some(Update { previous, next })
+}
+fn publish(next: Shared, expected: Option<&Shared>) -> Option<Shared> {
+    let mut guard = registry().write().unwrap();
+    if expected.is_some_and(|old| !Arc::ptr_eq(old, &guard)) {
+        return None;
+    }
+    let previous = std::mem::replace(&mut *guard, next.clone());
+    drop(guard);
+    for p in previous.iter().filter(|p| p.active()) {
+        if !next.iter().any(|q| q.active() && q.info == p.info) {
+            runtime::invalidate(&p.info.id)
+        }
+    }
+    Some(next)
+}
+impl Update {
+    pub fn apply(self) -> Shared {
+        publish(self.next, Some(&self.previous)).unwrap_or_else(refresh)
+    }
+}
 pub fn refresh() -> Shared {
-    let list = Arc::new(Store::local().list());
-    *registry().write().unwrap() = list.clone();
-    list
+    let next = Arc::new(Store::local().list());
+    publish(next, None).expect("unconditional refresh")
 }
 /// Probe capabilities without cloning a plugin manifest or its paths.
 pub fn has(kind: Kind) -> bool {

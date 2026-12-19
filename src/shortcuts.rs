@@ -7,12 +7,21 @@ struct Settings {
     global: bool,
     media: bool,
     bindings: [String; 18],
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    custom: std::collections::BTreeMap<String, [String; 2]>,
+    #[serde(skip)]
+    active: Vec<String>,
+    #[serde(skip)]
+    collisions: Vec<String>,
 }
 impl Default for Settings {
     fn default() -> Self {
         Self {
             global: cfg!(windows),
             media: false,
+            custom: Default::default(),
+            active: vec![],
+            collisions: vec![],
             bindings: [
                 "Space",
                 "Ctrl+Alt+K",
@@ -86,19 +95,54 @@ fn chord(text: &str, ctrl: bool, alt: bool, shift: bool) -> Option<String> {
 }
 
 impl Settings {
+    // Rebuild dynamic slots by stable package.command ID. User overrides win
+    // over defaults, including the deliberately empty binding.
+    fn prepare(&mut self) {
+        let commands = actions::all();
+        self.active.clear();
+        self.collisions.clear();
+        self.active.extend(self.bindings.iter().cloned());
+        self.active
+            .resize(self.bindings.len() + commands.len() * 2, String::new());
+        let mut used = self
+            .bindings
+            .iter()
+            .filter(|s| !s.is_empty())
+            .cloned()
+            .collect::<std::collections::HashSet<_>>();
+        for saved in [true, false] {
+            for (i, e) in commands.iter().enumerate() {
+                let stored = self.custom.get(&e.key);
+                if stored.is_some() != saved {
+                    continue;
+                }
+                let pair = stored
+                    .map(|s| [s[0].as_str(), s[1].as_str()])
+                    .unwrap_or([&e.spec.shortcut, ""]);
+                for (side, key) in pair.into_iter().enumerate() {
+                    if key.is_empty() {
+                        continue;
+                    }
+                    if reserved(key) || !used.insert(key.to_string()) {
+                        self.collisions.push(format!("{} · {}", e.spec.title, key));
+                    } else {
+                        self.active[self.bindings.len() + i * 2 + side] = key.to_string();
+                    }
+                }
+            }
+        }
+    }
     fn bind(&mut self, slot: usize, key: String) -> Result<(), &'static str> {
         if !key.is_empty() {
             if slot % 2 == 1 && !key.contains("Ctrl+") && !key.contains("Alt+") {
                 return Err("全局快捷键需要包含 Ctrl 或 Alt");
             }
-            if matches!(
-                key.as_str(),
-                "Ctrl+A" | "Up" | "Down" | "L" | "F" | "Alt+F4" | "F11"
-            ) {
+            if reserved(&key) {
                 return Err("此键位已用于导航或选择");
             }
+            self.prepare();
             if self
-                .bindings
+                .active
                 .iter()
                 .enumerate()
                 .any(|(i, k)| i != slot && k == &key)
@@ -106,54 +150,34 @@ impl Settings {
                 return Err("该快捷键已分配，请先清除原键位");
             }
         }
-        self.bindings[slot] = key;
+        if let Some(b) = self.bindings.get_mut(slot) {
+            *b = key;
+        } else {
+            let index = (slot - self.bindings.len()) / 2;
+            let commands = actions::all();
+            let cmd = commands.get(index).ok_or("命令已停用")?;
+            self.prepare();
+            let first = slot - slot % 2;
+            let pair = self
+                .custom
+                .entry(cmd.key.clone())
+                .or_insert_with(|| [self.active[first].clone(), self.active[first + 1].clone()]);
+            pair[slot % 2] = key;
+        }
         Ok(())
     }
 }
 
-fn run(u: &Studio, action: usize) {
-    match action {
-        0 => dispatch(u, "toggle", 0),
-        1 => dispatch(u, "next", -1),
-        2 => dispatch(u, "next", 1),
-        3 | 4 => dispatch(
-            u,
-            "volume",
-            ((u.get_volume() * 100.).round() as i32 + if action == 3 { 5 } else { -5 })
-                .clamp(0, 100),
-        ),
-        5 => {
-            if u.get_page() == 4 {
-                dispatch(u, "restore", 0)
-            } else {
-                dispatch(u, "page", 4)
-            }
-        }
-        6 => dispatch(u, "like-now", 0),
-        7 => {
-            if u.get_page() == 4 {
-                dispatch(u, "restore", 0)
-            }
-            if u.get_page() != 2 {
-                dispatch(u, "listen", 0);
-                u.set_show_words(true)
-            } else if u.get_panel() {
-                u.set_panel(false);
-                u.set_show_words(true)
-            } else {
-                u.set_show_words(!u.get_show_words())
-            }
-        }
-        8 => dispatch(u, "translation", 0),
-        9 => {
-            if u.get_playing() {
-                dispatch(u, "toggle", 0)
-            }
-            if APP.with_borrow(|a| a.d.current().is_some()) {
-                dispatch(u, "seek", 0)
-            }
-        }
-        _ => {}
+fn reserved(key: &str) -> bool {
+    matches!(key, "Ctrl+A" | "Up" | "Down" | "L" | "F" | "Alt+F4" | "F11")
+}
+fn run(u: &Studio, index: usize) {
+    if index == usize::MAX {
+        actions::run(u, "stop")
+    } else if let Some((key, _)) = actions::CORE.get(index) {
+        actions::run(u, key)
+    } else if let Some(e) = actions::all().get(index - actions::CORE.len()) {
+        actions::run(u, &e.key)
     }
 }
 
@@ -189,7 +213,7 @@ impl SystemKeys {
             }
         };
         if s.global {
-            for (i, pair) in s.bindings.chunks_exact(2).enumerate() {
+            for (i, pair) in s.active.as_chunks::<2>().0.iter().enumerate() {
                 if !pair[1].is_empty() {
                     register(&pair[1], i);
                 }
@@ -200,7 +224,7 @@ impl SystemKeys {
                 ("MediaPlayPause", 0),
                 ("MediaTrackPrevious", 1),
                 ("MediaTrackNext", 2),
-                ("MediaStop", 9),
+                ("MediaStop", usize::MAX),
             ] {
                 register(name, i)
             }
@@ -220,14 +244,21 @@ struct Controller {
 }
 impl Controller {
     fn refresh(&mut self, u: &Studio) {
+        self.settings.prepare();
         let s = &self.settings;
+        let names = actions::CORE
+            .iter()
+            .map(|(_, title)| slint::SharedString::from(*title))
+            .chain(actions::all().iter().map(|e| e.name.as_str().into()))
+            .collect::<Vec<_>>();
+        u.set_key_names(ModelRc::new(VecModel::from(names)));
         let failures = if self.test {
             Vec::new()
         } else {
             self.system.install(s)
         };
         let mut labels = Vec::new();
-        for key in &s.bindings {
+        for key in &s.active {
             let label = if key.is_empty() {
                 "—".to_string()
             } else {
@@ -247,7 +278,9 @@ impl Controller {
         u.set_key_labels(ModelRc::new(VecModel::from(labels)));
         u.set_global_keys(s.global);
         u.set_media_keys(s.media);
-        u.set_key_note(if failures.is_empty() {
+        u.set_key_note(if !s.collisions.is_empty() {
+            format!("键位已占用，请重设 {}", s.collisions.join("、")).into()
+        } else if failures.is_empty() {
             "".into()
         } else {
             format!("未能注册，可能已被占用：{}", failures.join("、")).into()
@@ -268,8 +301,10 @@ impl Controller {
             -1 => next.global = !next.global,
             -2 => next.media = !next.media,
             -3 => next = Settings::default(),
-            -4 if u.get_recording() >= 0 => next.bindings[u.get_recording() as usize].clear(),
-            0..=17 => {
+            -4 if u.get_recording() >= 0 => {
+                let _ = next.bind(u.get_recording() as usize, String::new());
+            }
+            i if i >= 0 && (i as usize) < next.active.len() => {
                 u.set_key_note("".into());
                 u.set_recording(if u.get_recording() == i { -1 } else { i });
                 return;
@@ -291,6 +326,13 @@ pub(super) fn connect(u: &Studio, test: bool) {
     }));
     state.borrow_mut().refresh(u);
     let weak = u.as_weak();
+    let refresh = state.clone();
+    let target = u.as_weak();
+    u.on_refresh_keys(move || {
+        if let Some(u) = target.upgrade() {
+            refresh.borrow_mut().refresh(&u)
+        }
+    });
     let config = state.clone();
     u.on_configure_key(move |i| {
         if let Some(u) = weak.upgrade() {
@@ -348,8 +390,10 @@ pub(super) fn connect(u: &Studio, test: bool) {
         let action = state
             .borrow()
             .settings
-            .bindings
-            .chunks_exact(2)
+            .active
+            .as_chunks::<2>()
+            .0
+            .iter()
             .position(|pair| pair[0] == key);
         if let Some(i) = action {
             if !repeat || matches!(i, 3 | 4) {

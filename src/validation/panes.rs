@@ -33,7 +33,7 @@ fn general(u: &Studio) {
     assert_ne!(u.get_folders_collapsed(), was);
     assert_eq!(Deck::new().s.folders_collapsed, !was);
     click(u, r - 36., toggle_y);
-    click(u, 83., 229.);
+    click(u, 83., 209.);
     assert_eq!(u.get_page(), 8);
     after(u, 370, |u| {
         until(u, 150, |u| !u.get_checking_outputs(), playback)
@@ -53,7 +53,7 @@ fn playback(u: &Studio) {
         click(u, r - 60., 144.);
         assert_eq!(u.get_mode(), expected);
     }
-    click(u, 82., 272.);
+    click(u, 82., 247.);
     assert_eq!(u.get_page(), 3);
     after(u, 370, equalizer);
 }
@@ -74,7 +74,7 @@ fn equalizer(u: &Studio) {
         click(u, r - 52., 48.);
         assert_eq!(u.get_preset(), 0);
         assert_eq!(Deck::new().s.eq, [0; 10]);
-        click(u, 82., 315.);
+        click(u, 82., 285.);
         assert_eq!(u.get_page(), 14);
         after(u, 360, display)
     });
@@ -99,7 +99,7 @@ fn display(u: &Studio) {
         click(u, r - 36., 325.);
         assert_eq!(u.get_translation(), show);
     }
-    click(u, 82., 367.);
+    click(u, 82., 332.);
     assert_eq!(u.get_page(), 15);
     after(u, 400, |u| until(u, 180, indexed, plugins_page));
 }
@@ -107,8 +107,8 @@ fn display(u: &Studio) {
 fn plugins_page(u: &Studio) {
     shot(u, "settings-plugins");
     assert!(u.get_addons().row_count() > 0);
-    let y = 410.
-        + 43.
+    let y = 408.
+        + 38.
             * (u.get_can_effect() as i32
                 + u.get_can_script() as i32
                 + u.get_widgets_settings() as i32) as f32;

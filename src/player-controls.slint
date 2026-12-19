@@ -18,9 +18,9 @@ export component Disclosure inherits Rectangle {
  accessible-label:root.title + (root.expanded ? "，已展开" : "，已收起");
  accessible-action-default=>{root.toggle();}
  height:32px;
- T{x:0;width:root.arrow-x;text:root.title;font-size:12px;font-weight:650;color:hit.has-hover ? #36363c : #717179;}
+ T{x:0;width:root.arrow-x;text:root.title;font-size:12px;font-weight:650;color:hit.has-hover ? Skin.side-ink : Skin.side-hint;}
  // The source glyph points left. Rotate clockwise from right to down.
- Icon{x:root.arrow-x;y:9px;width:14px;height:14px;name:"back";ink:hit.has-hover ? #43434a : #797981;
+ Icon{x:root.arrow-x;y:9px;width:14px;height:14px;name:"back";ink:hit.has-hover ? Skin.side-ink : Skin.side-hint;
   transform-origin:{x:7px,y:7px};transform-rotation:root.expanded ? -90deg : -180deg;
   animate transform-rotation{duration:root.still ? 0ms : 142ms;easing:ease-out;}
  }
@@ -35,29 +35,32 @@ export component Nav inherits Rectangle {
  in property<string> badge;
  callback fire();
  accessible-role:button;accessible-label:root.title;accessible-action-default=>{root.fire();}
- height:36px;border-radius:18px;animate background{duration:145ms;}background:highlight ? #ffffffdc : hit.pressed ? #20203219 : hit.has-hover ? #1c20330d : transparent;
- if root.active:GlassSurface{width:100%;height:100%;raised:true;tint:#ffffff80;pressed:hit.pressed;hovered:hit.has-hover;opaque:#e1e2e7;}
- border-width:highlight ? 1.35px : 0px;border-color:#eb3152;
- Icon{x:13px;name:root.icon;ink:root.active || root.highlight ? Skin.accent : #36363a;width:18px;height:18px;}
- T{x:43px;width:parent.width - (root.badge=="" ? 50px : 92px);text:root.title;color:root.active ? Skin.accent : #212126;font-weight:root.active ? 600 : 400;}
- if root.badge!="":T{x:parent.width - 55px;width:42px;text:root.highlight ? "+" : root.badge;font-size:12px;horizontal-alignment:right;color:root.highlight ? #df2043 : #73737b;}
+ height:32px;border-radius:8px;
+ background:hit.pressed ? Skin.nav-pressed : root.highlight || root.active ? Skin.nav-selected : hit.has-hover ? Skin.nav-hover : transparent;
+ animate background{duration:Skin.fade;easing:ease-out;}
+ border-width:highlight ? 1.25px : 0px;border-color:Skin.accent;
+ Icon{x:10px;name:root.icon;ink:root.active || root.highlight ? Skin.accent : Skin.side-ink;width:17px;height:17px;}
+ T{x:36px;width:parent.width - (root.badge=="" ? 44px : 84px);text:root.title;color:root.active ? Skin.accent : Skin.side-ink;font-weight:root.active ? 550 : 400;}
+ if root.badge!="":T{x:parent.width - 55px;width:42px;text:root.highlight ? "+" : root.badge;font-size:12px;horizontal-alignment:right;color:root.highlight ? Skin.accent : Skin.side-hint;}
  hit:=TouchArea{mouse-cursor:pointer;clicked=>{root.fire();}}
 }
 
 export component Field inherits Rectangle {
  height:33px;
- GlassSurface{width:100%;height:100%;focused:input.has-focus;tint:#ffffff74;opaque:#f9f9fb;raised:true;}
+ in property<bool> sidebar:root.search;
+ property<bool> night:root.sidebar ? Skin.dark-side : Skin.dark;
+ if !root.search || input.has-focus || root.text!="":GlassSurface{width:100%;height:100%;focused:input.has-focus;dark:root.night;tint:root.night ? #ffffff13 : #ffffff74;opaque:root.night ? #39393e : #f9f9fb;raised:true;}
  in property<string> hint;
  in property<bool> search;
  in-out property<string> text <=> input.text;
  public function begin(){input.focus();}
  callback focused();callback edited(string); callback accepted;callback dismiss();
- if search:Icon {x:9px;name:"search";ink:#808086;width:15px;height:15px;}
- T{x:input.x;width:input.width;color:#929298;font-size:13px;text:input.text=="" ? root.hint : "";}
+ if search:Icon {x:10px;name:"search";ink:root.sidebar ? Skin.side-ink : Skin.secondary;width:17px;height:17px;}
+ T{x:input.x;width:input.width;color:root.sidebar ? Skin.side-ink : Skin.secondary;font-size:14px;text:input.text=="" ? root.hint : "";}
  input:=TextInput {
   key-pressed(e)=>{if e.text==Key.Escape{root.dismiss();return accept;}return reject;}
-  changed has-focus=>{if self.has-focus{root.focused();}}x:root.search ? 31px : 10px;width:parent.width - self.x - 23px;height:100%;vertical-alignment:center;color:#241f2a;single-line:true;font-size:14px;edited=>{root.edited(self.text);}accepted=>{root.accepted();}}
- if text!="":Btn {x:parent.width - 24px;width:22px;icon:"close";sz:14px;muted:true;fire=>{root.text="";root.edited("");}}
+  changed has-focus=>{if self.has-focus{root.focused();}}x:root.search ? 36px : 10px;width:parent.width - self.x - 23px;height:100%;vertical-alignment:center;color:root.sidebar ? Skin.side-ink : Skin.ink;single-line:true;font-size:14px;edited=>{root.edited(self.text);}accepted=>{root.accepted();}}
+ if text!="":Btn {dark:root.night;x:parent.width - 24px;width:22px;icon:"close";sz:14px;muted:true;fire=>{root.text="";root.edited("");}}
 }
 
 export component Bar inherits Rectangle {
@@ -86,8 +89,8 @@ export component Bar inherits Rectangle {
 export component Art inherits Rectangle {
  in property<image> pic;
  in property<bool> round;
- border-radius:round ? self.width/2 : 7px;clip:true;background:#eeeef0;
- if pic.width==0:Icon {name:"music";width:36%;height:36%;ink:#bcbcc0;}
+ border-radius:round ? self.width/2 : 7px;clip:true;background:Skin.dark ? #323236 : #eeeef0;
+ if pic.width==0:Icon {name:"music";width:36%;height:36%;ink:Skin.dark ? #69696e : #bcbcc0;}
  if pic.width>0:Image {source:root.pic;width:100%;height:100%;image-fit:ImageFit.cover;}
  Rectangle {border-width:1px;border-color:#0000000b;border-radius:parent.border-radius;}
 }

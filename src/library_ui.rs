@@ -1,6 +1,48 @@
 use super::*;
 use std::collections::{HashMap, HashSet};
 const LIMIT: usize = 60;
+
+struct Artwork {
+    image: slint::Image,
+    tint: slint::Color,
+}
+
+const NEUTRAL: slint::Color = slint::Color::from_rgb_u8(69, 69, 75);
+
+// Sample a fixed grid near the foot of the art while the decoder owns the
+// pixels. Chroma weighting keeps a colorful subject from washing out on white.
+fn caption_tint(pixels: &SharedPixelBuffer<slint::Rgba8Pixel>) -> slint::Color {
+    let (w, h) = (pixels.width() as usize, pixels.height() as usize);
+    if w == 0 || h == 0 {
+        return NEUTRAL;
+    }
+    let mut rgb = [0u32; 3];
+    let mut total = 0;
+    for y in (5..16).step_by(2) {
+        for x in (1..20).step_by(2) {
+            let p = pixels.as_slice()[(h * y / 16) * w + w * x / 20];
+            if p.a < 128 {
+                continue;
+            }
+            let chroma = p.r.max(p.g).max(p.b) - p.r.min(p.g).min(p.b);
+            let weight = (16 + u32::from(chroma)) * y as u32;
+            for (sum, channel) in rgb.iter_mut().zip([p.r, p.g, p.b]) {
+                *sum += weight * u32::from(channel);
+            }
+            total += weight;
+        }
+    }
+    if total == 0 {
+        return NEUTRAL;
+    }
+    let [r, g, b] = rgb.map(|v| v as f32 / total as f32);
+    // Fit the dominant color below the text contrast limit, preserving hue.
+    let brightness = (0.213 * r * r + 0.715 * g * g + 0.072 * b * b).sqrt();
+    let scale = (94. / brightness.max(1.)).min(0.98);
+    let channel = |c: f32| ((c + (c - brightness) * 0.16) * scale).clamp(10., 198.) as u8;
+    slint::Color::from_rgb_u8(channel(r), channel(g), channel(b))
+}
+
 #[derive(Default)]
 pub struct Shelf {
     pub chunk: usize,
@@ -8,7 +50,7 @@ pub struct Shelf {
     pub back: i32,
     pub detail: String,
     pub source: Vec<Vec<usize>>,
-    cache: HashMap<usize, slint::Image>,
+    cache: HashMap<usize, Artwork>,
     waiting: HashSet<usize>,
     sizes: HashMap<usize, u32>,
     pub last_vol: f32,
@@ -63,7 +105,7 @@ fn album(t: &media::Track) -> &str {
         &t.album
     }
 }
-fn publish(u: &Studio, a: &mut App, id: usize, pic: slint::Image) {
+fn publish(u: &Studio, a: &mut App, id: usize, pic: slint::Image, tint: slint::Color) {
     if u.get_page() == 11 && a.d.view.first() == Some(&id) {
         u.set_hero(pic.clone())
     }
@@ -73,6 +115,7 @@ fn publish(u: &Studio, a: &mut App, id: usize, pic: slint::Image) {
             && tile.index == id as i32
         {
             tile.art = pic.clone();
+            tile.tint = tint;
             items.set_row_data(i, tile)
         }
     }
@@ -114,7 +157,7 @@ fn publish(u: &Studio, a: &mut App, id: usize, pic: slint::Image) {
     a.shelf
         .sizes
         .retain(|k, _| a.shelf.cache.contains_key(k) || a.shelf.waiting.contains(k));
-    a.shelf.cache.insert(id, pic);
+    a.shelf.cache.insert(id, Artwork { image: pic, tint });
     a.shelf.waiting.remove(&id);
 }
 // Skia has no RGB888 texture format. Give Slint and Skia the same owned
@@ -187,6 +230,7 @@ fn load_art(u: &Studio, a: &mut App, ids: Vec<usize>) {
     std::thread::spawn(move || {
         for (id, path, limit) in jobs {
             let pix = cover_pixels(&path, limit);
+            let tint = pix.as_ref().map(caption_tint).unwrap_or(NEUTRAL);
             if weak
                 .upgrade_in_event_loop(move |u| {
                     APP.with_borrow_mut(|a| {
@@ -200,6 +244,7 @@ fn load_art(u: &Studio, a: &mut App, ids: Vec<usize>) {
                             a,
                             id,
                             pix.map(slint::Image::from_rgba8).unwrap_or_default(),
+                            tint,
                         )
                     })
                 })
@@ -251,7 +296,13 @@ pub fn queue(u: &Studio, a: &mut App, jump: bool) {
                     name: t.title.as_str().into(),
                     sub: artist(t).into(),
                     index: id as i32,
-                    art: a.shelf.cache.get(&id).cloned().unwrap_or_default(),
+                    art: a
+                        .shelf
+                        .cache
+                        .get(&id)
+                        .map(|p| p.image.clone())
+                        .unwrap_or_default(),
+                    tint: NEUTRAL,
                 }
             })
             .collect::<Vec<_>>();
@@ -320,7 +371,13 @@ pub fn rebuild(u: &Studio, a: &mut App) {
     let pg = u.get_page();
     let d = &a.d;
     let shelf = &mut a.shelf;
-    let img = |i: &usize| shelf.cache.get(i).cloned().unwrap_or_default();
+    let img = |i: &usize| {
+        shelf
+            .cache
+            .get(i)
+            .map(|p| p.image.clone())
+            .unwrap_or_default()
+    };
     let actual = d.current_or_preview();
     let mut pending: Vec<_> = actual.into_iter().collect();
     let pic = actual.as_ref().map(img).unwrap_or_default();
@@ -431,6 +488,7 @@ pub fn rebuild(u: &Studio, a: &mut App) {
                 }
                 .into(),
                 art: img(&id),
+                tint: shelf.cache.get(&id).map(|p| p.tint).unwrap_or(NEUTRAL),
                 index: id as i32,
             });
             shelf.source.push(group);
@@ -439,6 +497,9 @@ pub fn rebuild(u: &Studio, a: &mut App) {
         shelf.chunk = shelf.chunk.min(length.saturating_sub(1) / LIMIT);
         let enabled = cfg!(test) || side_b::lyrics::enabled();
         let current = d.current();
+        let columns = u.get_track_columns();
+        let format = columns.iter().any(|c| c.field == "format");
+        let counts = columns.iter().any(|c| c.field == "plays");
 
         for (i, &id) in d
             .view
@@ -451,6 +512,24 @@ pub fn rebuild(u: &Studio, a: &mut App) {
             pending.push(id);
             rows.push(Row {
                 num: (i + 1).to_string().into(),
+                plays: if counts {
+                    d.s.counts
+                        .get(&id)
+                        .copied()
+                        .unwrap_or_default()
+                        .min(i32::MAX as u32) as i32
+                } else {
+                    0
+                },
+                file_type: if !format {
+                    Default::default()
+                } else if side_b::provider::split(&t.path).is_some() {
+                    "在线".into()
+                } else {
+                    media::extension(std::path::Path::new(&t.path))
+                        .to_ascii_uppercase()
+                        .into()
+                },
                 id: id as i32,
                 words: enabled && d.has_lyrics(t),
                 art: img(&id),

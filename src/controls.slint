@@ -7,12 +7,29 @@ export global Skin {
     in-out property<string> motion:"slide";
     in-out property<int> motion-ms:210;
     in-out property<color> accent:#e52346;
-    out property<color> ink:#202023;
-    out property<color> secondary:#737378;
-    out property<color> separator:#ececf0;
-    out property<color> hover:#f2f2f6;
-    out property<color> selected:#eff0f4;
-    out property<color> pressed:#e5e7ec;
+    // The library and its sidebar can come from two different theme owners.
+    in-out property<bool> dark;
+    in-out property<bool> dark-side;
+    out property<color> side-ink:dark-side ? #f5f5f7 : #212126;
+    out property<color> side-hint:dark-side ? #b3b3ba : #737378;
+    out property<color> nav-selected:dark-side ? #ffffff18 : #1b1e300e;
+    out property<color> nav-hover:dark-side ? #ffffff0e : #18183008;
+    out property<color> nav-pressed:dark-side ? #ffffff25 : #17182919;
+    out property<color> ink:dark ? #f6f6f8 : #202023;
+    out property<color> secondary:dark ? #b5b5be : #737378;
+    out property<color> group:dark ? #2b2b2e : #ffffff;
+    out property<color> control:dark ? #ffffff14 : #efeff3;
+    out property<color> detail:dark ? #cccdd2 : #515156;
+    out property<color> wash:dark ? #ffffff0a : #19192a07;
+    out property<color> press-wash:dark ? #ffffff1c : #19192a11;
+    out property<color> panel:dark ? #28282bf2 : #fafafbf0;
+    out property<color> lens:dark ? #29292ddd : #fafafbd9;
+    out property<color> divider:dark ? #ffffff24 : #1919241a;
+    out property<color> danger:dark ? #ff635c : #d92531;
+    out property<color> separator:dark ? #ffffff1e : #ececf0;
+    out property<color> hover:dark ? #ffffff0f : #f2f2f6;
+    out property<color> selected:dark ? #ffffff1f : #eff0f4;
+    out property<color> pressed:dark ? #ffffff2b : #e5e7ec;
     out property<length> row:53px;
     out property<length> corner:9px;
     out property<length> title:28px;
@@ -23,6 +40,7 @@ export component GlassSurface inherits Rectangle {
     in property<bool> focused;
     in property<bool> pressed;
     in property<bool> hovered;
+    in property<bool> dark;
     in property<bool> lens:Skin.ambient-light;
     in property<bool> raised;
     in property<length> rim:7px;
@@ -31,7 +49,7 @@ export component GlassSurface inherits Rectangle {
     property<bool> refract:root.lens && Skin.material=="glass";
     border-radius:min(self.height/2,18px);
     backdrop-blur:root.refract ? root.rim : 0px;
-    background:root.pressed ? #1a193322 : root.hovered ? #ffffff98 : Skin.material=="glass" ? root.tint : root.opaque;
+    background:root.pressed ? (root.dark ? #ffffff22 : #1a193322) : root.hovered ? (root.dark ? #ffffff1c : #ffffff98) : Skin.material=="glass" ? root.tint : root.opaque;
     border-width:root.focused ? 1.2px : 0.65px;
     border-color:root.focused ? Skin.accent : @linear-gradient(144deg,#ffffffee,#ffffff17 32%,#26263a19 70%,#ffffffd0);
     drop-shadow-blur:root.raised && (root.refract || root.hovered || root.focused) ? 9px : 0px;
@@ -40,6 +58,27 @@ export component GlassSurface inherits Rectangle {
     animate background {duration:Skin.fade;easing:ease-out;}
 }
 
+// Keep the lens on the outer panel. Items use ink and selection fills.
+export component Sheet inherits Rectangle {
+    in property<bool> compact;
+    in property<bool> solid;
+    in property<length> depth:root.compact ? 23px : 32px;
+    in property<bool> immersive;
+    in property<color> base:root.immersive ? #26262b : Skin.group;
+    out property<bool> deep:Skin.dark || root.immersive;
+    out property<color> ink:root.immersive ? #fafafd : Skin.ink;
+    out property<color> detail:root.immersive ? #ffffffbd : Skin.secondary;
+    out property<color> rule:root.immersive ? #ffffff25 : Skin.divider;
+    property<bool> glass:!root.solid && Skin.material=="glass";
+    border-radius:root.compact ? 17px : 21px;
+    backdrop-blur:root.glass ? 16px : 0px;
+    background:root.glass ? (root.immersive ? #23222aca : Skin.lens) : Skin.material=="tint" ? root.base.mix(Skin.accent,0.96) : root.base;
+    border-width:0.8px;
+    border-color:root.deep ? @linear-gradient(142deg,#ffffff43,#ffffff15 38%,#ffffff0c 73%,#ffffff21) : @linear-gradient(142deg,#ffffffea,#ffffff3a 40%,#15132510 68%,#ffffffc8);
+    drop-shadow-blur:root.depth;
+    drop-shadow-color:root.deep ? #00000055 : #0b0c2133;
+    drop-shadow-offset-y:root.compact ? 7px : 10px;
+}
 export component ListSurface inherits Rectangle {
     in property<bool> hovered;
     in property<bool> selected;
@@ -64,7 +103,8 @@ export component Icon inherits Image {
  in property<string> name;
  in property<color> ink:#242428;
  width:18px;height:18px;colorize:ink;image-fit:contain;
- source:name=="check" ? @image-url("icons/check.svg") :
+ source:name=="stop" ? @image-url("icons/stop.svg") :
+ name=="check" ? @image-url("icons/check.svg") :
  name=="edit" ? @image-url("icons/edit.svg") :
  name=="up" ? @image-url("icons/up.svg") :
  name=="down" ? @image-url("icons/down.svg") :
@@ -104,6 +144,7 @@ export component Icon inherits Image {
  name=="next" ? @image-url("icons/next.svg") :
  name=="star" ? @image-url("icons/star.svg") :
  name=="more" ? @image-url("icons/more.svg") :
+ name=="home" ? @image-url("icons/home.svg") :
  name=="grid" ? @image-url("icons/grid.svg") : @image-url("icons/music.svg");
 }
 // Pointer targets never scale. Only the artwork inside a fixed, centered
@@ -111,6 +152,7 @@ export component Icon inherits Image {
 export component Btn inherits Rectangle {
  in property<string> text;
  in property<string> icon;
+ in property<bool> dark:Skin.dark && !root.adaptive && !root.white;
  in property<bool> bare;
  in property<bool> red;
  in property<bool> adaptive;
@@ -130,7 +172,7 @@ export component Btn inherits Rectangle {
  border-radius:self.height/2;
  property<float> magnification:hit.pressed ? 0.93 : hit.has-hover ? 1.065 : 1.0;
  animate magnification {duration:hit.pressed ? 75ms : 148ms;easing:cubic-bezier(0.2,0.7,0.28,1);}
- background:root.bare ? transparent : root.red ? (hit.pressed ? #c91b3d : hit.has-hover ? Skin.accent.darker(0.1) : Skin.accent) : root.chosen ? #e9e9ee : hit.pressed ? (root.white ? #ffffff34 : #20203320) : hit.has-hover ? (root.white ? #ffffff21 : #1e203312) : root.plain || root.text=="" ? transparent : #efeff2;
+ background:root.bare ? transparent : root.red ? (hit.pressed ? #c91b3d : hit.has-hover ? Skin.accent.darker(0.1) : Skin.accent) : root.dark && !root.bare ? (root.chosen ? #ffffff30 : hit.pressed ? #ffffff26 : hit.has-hover ? #ffffff20 : root.plain || root.text=="" ? transparent : #ffffff15) : root.chosen ? #e9e9ee : hit.pressed ? (root.white ? #ffffff34 : #20203320) : hit.has-hover ? (root.white ? #ffffff21 : #1e203312) : root.plain || root.text=="" ? transparent : #efeff2;
  animate background{duration:115ms;easing:ease-out;}
  if !root.bare && !root.plain && root.text!="" && (hit.has-hover || root.chosen || root.red) && Skin.material=="glass":Rectangle{
    border-radius:root.height/2;border-width:0.75px;
@@ -146,9 +188,9 @@ export component Btn inherits Rectangle {
   name:root.icon;
   // #15161b is a readable charcoal fallback. On Skia the compositor
   // chooses monochrome foreground ink using the local backdrop contrast.
-  ink:root.light-ink ? (root.muted ? #ffffffbd : root.plain ? #ffbcc8 : #fff) : root.adaptive && !(root.plain && !root.muted) ? (root.muted ? #15161bbf : #15161b) : root.red || root.white ? #fff : root.muted ? #777781 : root.plain || root.accent ? Skin.accent : #242427;
+  ink:root.light-ink ? (root.muted ? #ffffffbd : root.plain ? #ffbcc8 : #fff) : root.adaptive && !(root.plain && !root.muted) ? (root.muted ? #15161bbf : #15161b) : root.red || root.white ? #fff : root.dark ? (root.muted ? #bcbcc5 : root.plain || root.accent ? Skin.accent : #f4f4f7) : root.muted ? #777781 : root.plain || root.accent ? Skin.accent : #242427;
  }
- if text!="":T{x:root.icon=="" ? 0px : 21px;width:parent.width - self.x;text:root.text;font-size:13px;font-weight:root.chosen || root.red ? 600 : 500;horizontal-alignment:center;color:root.red || root.white ? #fff : (root.plain || root.accent) && !root.chosen ? #dc2045 : #25252a;}
+ if text!="":T{x:root.icon=="" ? 0px : 21px;width:parent.width - self.x;text:root.text;font-size:13px;font-weight:root.chosen || root.red ? 600 : 500;horizontal-alignment:center;color:root.red || root.white ? #fff : (root.plain || root.accent) && !root.chosen ? (root.dark ? Skin.accent : #dc2045) : root.dark ? #f3f3f7 : #25252a;}
  hit:=TouchArea{mouse-cursor:pointer;clicked=>{root.fire();}}
 }
 

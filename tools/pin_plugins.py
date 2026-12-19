@@ -5,7 +5,7 @@ from pathlib import Path
 import re
 import subprocess
 
-from essentials import BASIC, HERE, LOCK, sha
+from essentials import BASIC, HERE, LOCK, MANIFEST, sha
 
 
 def get(repo, commit, path):
@@ -26,7 +26,7 @@ def main():
     if not re.fullmatch("[a-f0-9]{40}", args.source):
         raise ValueError("Expected source SHA")
     receipt = json.loads(get("SideB-Official-Plugins", args.official, f"releases/{args.source}/release.json"))
-    data = get("SideB-Essentials", args.essentials, "essentials.json")
+    data = get("SideB-Essentials", args.essentials, MANIFEST)
     basics = json.loads(data)
     target = "windows-x86_64"
     if (receipt["source"] != args.source or set(receipt["targets"]) != {target}

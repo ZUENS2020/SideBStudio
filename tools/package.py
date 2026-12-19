@@ -195,6 +195,22 @@ def compile_setup(dist, files, icon):
                         "/O" + str(dist.resolve()), "SideB.iss"], cwd=stage, check=True)
 
 
+def archive_sdk(output: Path, source: Path):
+    """Production passes the Cargo pin. A local contract test can use its SDK checkout."""
+    payload = {}
+    for folder in ("sdk", "crates"):
+        for path in (source / folder).rglob("*"):
+            if path.is_file() and not path.is_symlink() and "__pycache__" not in path.parts and path.suffix in (
+                ".py", ".js", ".json", ".md", ".cjs", ".ts", ".rs", ".toml", ".lock"
+            ):
+                payload[path.relative_to(source).as_posix()] = path
+    for name in ("Cargo.toml", "Cargo.lock", "README.md", "test_lrclib.cjs"):
+        if (source / name).is_file():
+            payload[name] = source / name
+    payload["LICENSE"] = HERE / "LICENSE"
+    archive(output, payload)
+
+
 def checksum(dist):
     files = [
         p for p in dist.iterdir() if p.is_file() and p.suffix in (".exe", ".zip", ".gz")
@@ -337,18 +353,7 @@ def main():
                 "NOTICE.txt": files["NOTICE.txt"],
             },
         )
-    source_sdk = sdk_root()
-    sdk = {
-        p.relative_to(source_sdk).as_posix(): p
-        for p in source_sdk.rglob("*")
-        if p.is_file()
-        and not p.is_symlink()
-        and "__pycache__" not in p.parts
-        and (p.relative_to(source_sdk).parts[0] in ("sdk", "crates") or p.parent == source_sdk)
-        and p.suffix in (".py", ".js", ".json", ".md", ".cjs", ".ts", ".rs", ".toml", ".lock")
-    }
-    sdk["LICENSE"] = HERE / "LICENSE"
-    archive(dist / "SideB-SDK.zip", sdk)
+    archive_sdk(dist / "SideB-SDK.zip", sdk_root())
     if args.source:
         name = dist / "SideB-Source.zip"
         subprocess.run(

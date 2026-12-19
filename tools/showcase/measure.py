@@ -11,11 +11,12 @@ import psutil
 import win32con as wc
 import win32gui as g
 import win32pdh as pd
-from pycaw.pycaw import AudioUtilities
 from session import ROOT, click, launch, window
 
 
 def active(pid):
+    from pycaw.pycaw import AudioUtilities
+
     return any(
         s.ProcessId in pid and s.State == 1 for s in AudioUtilities.GetAllSessions()
     )

@@ -96,7 +96,7 @@ pub(crate) fn filter(
     let rim = thickness.min(radius * 0.78);
     let geometry = [half[0], half[1], radius, rim];
     let pointer = [x, y, if down { 1. } else { 0. }, scale];
-    let key = [half[0], half[1], radius, rim, x, y, pointer[2], scale, media, pill as u8 as f32];
+    let key = [half[0], half[1], radius, thickness, x, y, pointer[2], scale, media, pill as u8 as f32];
     let result = FILTERS.with_borrow_mut(|filters| {
         if let Some((_, filter)) = filters.iter().find(|(k, _)| *k == key) {
             return Some(filter.clone());
@@ -116,7 +116,9 @@ pub(crate) fn filter(
             // surfaces only. Icons, captions and lens edges remain full resolution.
             let sigma = if pill {
                 4.8 - 2.65 * media
-            } else if bounds.height() > 210. * scale {
+            } else if (15.999..=16.001).contains(&logical) || bounds.height() > 210. * scale {
+                // Sheet uses 16 logical px even for a short popover. Its
+                // captions must never share sharp glyphs with the page below.
                 8.0
             } else if bounds.width() > 560. * scale {
                 4.8

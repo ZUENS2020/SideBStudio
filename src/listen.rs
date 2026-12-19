@@ -92,11 +92,13 @@ impl Reader {
                 self.manual = (self.manual - y).clamp(lo, hi.max(lo));
                 self.hold = 3.;
             }
-            "click" => {
+            "click" | "context" => {
                 for (idx, (row, m)) in self.motion.iter().zip(&self.layout).enumerate() {
                     if m.main > 0. && (y - row.y).abs() < m.height / 2. + self.fs * 0.35 {
-                        self.hold = 0.;
-                        self.redraw = true;
+                        if key == "click" {
+                            self.hold = 0.;
+                            self.redraw = true;
+                        }
                         return Some(idx);
                     }
                 }
@@ -851,6 +853,9 @@ mod tests {
         assert_eq!(r.manual, 80.);
         assert!(r.hold > 0.);
         assert!(r.event("click", 0.).is_none());
+        let hold = r.hold;
+        assert_eq!(r.event("context", 170.), Some(2));
+        assert_eq!(r.hold, hold, "a context menu must not resume auto-scroll");
         assert_eq!(r.event("click", 170.), Some(2));
         assert_eq!(r.hold, 0.);
     }

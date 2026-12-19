@@ -68,7 +68,11 @@ pub fn valid(blocks: &[Block], slot: Option<&str>) -> bool {
                 && if interactive {
                     slot.is_none() && callback
                 } else if clickable {
-                    local || slot.is_none() && callback
+                    local
+                        || b.action
+                            .strip_prefix("command:")
+                            .is_some_and(super::valid_id)
+                        || slot.is_none() && callback
                 } else {
                     b.action.is_empty()
                         && matches!(
@@ -126,6 +130,12 @@ impl Style {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Page {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub append: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<String>,
     pub order: Vec<String>,
     #[serde(default)]
     pub blocks: Vec<Block>,
@@ -144,6 +154,13 @@ impl Page {
         self.heading
             .as_ref()
             .is_none_or(|s| !s.trim().is_empty() && short(s, 48))
+            && (!self.append || (self.order == ["custom"] && self.heading.is_none()))
+            && (self.before.is_none() || self.after.is_none())
+            && self
+                .before
+                .iter()
+                .chain(&self.after)
+                .all(|key| self.append && super::valid_id(key))
             && !self.order.is_empty()
             && self.order.len() <= allowed.len()
             && self
@@ -163,6 +180,9 @@ mod tests {
     #[test]
     fn page_order_matches_native_regions() {
         let mut p = Page {
+            append: false,
+            before: None,
+            after: None,
             order: vec!["recent".into(), "featured".into()],
             heading: None,
             blocks: vec![],

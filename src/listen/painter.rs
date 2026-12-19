@@ -187,7 +187,7 @@ impl Pipe {
                 let mut click = None;
                 for (k, y) in &job.inputs {
                     if let Some(i) = painter.event(k, *y) {
-                        click = Some(i)
+                        click = Some((i, k == "context"))
                     }
                 }
                 painter.redraw |= job.redraw;
@@ -218,8 +218,12 @@ impl Pipe {
                             );
                             publish(&u, tiles);
                         }
-                        if let Some(i) = click {
-                            crate::dispatch(&u, "verse", i as i32);
+                        if let Some((i, context)) = click {
+                            if context {
+                                crate::actions::verse(&u, i)
+                            } else {
+                                crate::dispatch(&u, "verse", i as i32)
+                            }
                         }
                         if busy && !u.get_playing() {
                             request(&u)

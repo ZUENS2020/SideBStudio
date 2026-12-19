@@ -52,21 +52,35 @@ impl Kind {
 /// Admit only providers whose dependencies are already satisfied. A cycle
 /// cannot bootstrap itself. Store versions, never cloned manifests.
 #[derive(Default)]
-pub struct Available(Vec<(Kind, semver::Version)>);
+pub struct Available(Vec<(Kind, semver::Version, String)>);
 impl Available {
     pub fn missing<'a>(&self, m: &'a Manifest) -> Option<&'a Requirement> {
         m.requires
             .iter()
-            .find(|req| !self.0.iter().any(|(k, v)| req.accepts(*k, v)))
+            .find(|req| !self.0.iter().any(|(k, v, _)| req.accepts(*k, v)))
+    }
+    pub fn missing_package<'a>(&self, m: &'a Manifest) -> Option<&'a str> {
+        m.depends
+            .iter()
+            .find(|(id, range)| {
+                !self
+                    .0
+                    .iter()
+                    .any(|(_, v, name)| *id == name && range.matches(v))
+            })
+            .map(|(id, _)| id.as_str())
     }
     pub fn add(&mut self, m: &Manifest) -> bool {
-        if self.missing(m).is_some() || m.incompatible().is_some() {
+        if self.missing(m).is_some()
+            || self.missing_package(m).is_some()
+            || m.incompatible().is_some()
+        {
             return false;
         }
         let Some(v) = version(&m.version) else {
             return false;
         };
-        let entry = (m.kind, v);
+        let entry = (m.kind, v, m.id.clone());
         if self.0.contains(&entry) {
             return false;
         }
@@ -74,16 +88,43 @@ impl Available {
         true
     }
     pub fn resolve(plugins: &[Plugin]) -> Self {
-        let mut result = Self::default();
-        loop {
-            let before = result.0.len();
-            for p in plugins.iter().filter(|p| p.active()) {
-                result.add(&p.info);
+        Self::from_enabled(plugins.iter().filter(|p| p.active()).map(|p| &p.info))
+    }
+
+    /// The market can simulate a profile using borrowed manifests. The caller
+    /// supplies at most one version per enabled plugin ID.
+    pub fn from_enabled<'a>(enabled: impl Iterator<Item = &'a Manifest>) -> Self {
+        // Installed snapshots have unique IDs. Admit the common, independent
+        // case once without the historical-version de-duplication used by the market.
+        let mut result = Self(Vec::with_capacity(enabled.size_hint().0));
+        let mut pending = Vec::new();
+        for m in enabled {
+            if m.incompatible().is_some() {
+                continue;
             }
-            if result.0.len() == before {
-                return result;
+            let Some(v) = version(&m.version) else {
+                continue;
+            };
+            if m.depends.is_empty() && m.requires.is_empty() {
+                result.0.push((m.kind, v, m.id.clone()));
+            } else {
+                pending.push((m, v));
             }
         }
+        while !pending.is_empty() {
+            let before = pending.len();
+            pending.retain(|(m, v)| {
+                if result.missing(m).is_some() || result.missing_package(m).is_some() {
+                    return true;
+                }
+                result.0.push((m.kind, v.clone(), m.id.clone()));
+                false
+            });
+            if pending.len() == before {
+                break;
+            }
+        }
+        result
     }
 }
 

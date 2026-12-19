@@ -83,6 +83,7 @@ fn parse(store: &Store, bytes: &[u8]) -> media::Result<Listings> {
     let mut result = Listings::new();
     let mut owners = BTreeMap::new();
     let mut seen = std::collections::BTreeSet::new();
+    let mut revisions = BTreeMap::<_, u32>::new();
     let mut candidates = Vec::new();
     for item in index.packages {
         item.pin.url()?;
@@ -105,6 +106,10 @@ fn parse(store: &Store, bytes: &[u8]) -> media::Result<Listings> {
         {
             return Err("插件来源或版本冲突".into());
         }
+        let revision = revisions
+            .entry((item.id.clone(), item.version.clone()))
+            .or_default();
+        *revision = (*revision).max(item.revision);
         // Native manifests must match the release's platform and exact trust pins.
         if let Ok(meta) = store.market_manifest(item.manifest.as_bytes()) {
             if meta.signature.is_some() && item.pin.repository != "ZUENS2020/SideB-Official-Plugins"
@@ -122,29 +127,41 @@ fn parse(store: &Store, bytes: &[u8]) -> media::Result<Listings> {
     let installed = store.list();
     let mut available = plugins::Available::resolve(&installed);
     candidates.sort_by(|a, b| b.0.cmp(&a.0));
+    // Published revisions are immutable. A superseded revision of the same
+    // version must never reappear as a dependency after its replacement.
+    candidates.retain(|(rank, m, _)| revisions[&(m.id.clone(), m.version.clone())] == rank.1);
     let mut chosen = BTreeMap::new();
     loop {
         let mut changed = false;
         for (rank, m, pin) in &candidates {
-            if chosen.get(&m.id).is_none_or(|prev| prev < rank)
-                && m.incompatible().is_none()
+            if m.incompatible().is_none()
                 && available.missing(m).is_none()
+                && available.missing_package(m).is_none()
             {
                 changed |= available.add(m);
-                chosen.insert(m.id.clone(), rank.clone());
-                result.insert(m.id.clone(), (m.clone(), pin.clone()));
+                if chosen.get(&m.id).is_none_or(|prev| prev < rank) {
+                    chosen.insert(m.id.clone(), rank.clone());
+                    result.insert(m.id.clone(), (m.clone(), pin.clone()));
+                }
             }
         }
         if !changed {
             break;
         }
     }
-    for (_, m, pin) in candidates {
+    for (_, m, pin) in &candidates {
         if result
             .get(&m.id)
             .is_none_or(|(old, _)| old.incompatible().is_some() && m.incompatible().is_none())
         {
-            result.insert(m.id.clone(), (m, pin));
+            result.insert(m.id.clone(), (m.clone(), pin.clone()));
+        }
+    }
+    // Only the recommended build is searchable. Older compatible versions
+    // remain addressable for a dependency with an upper bound.
+    for (_, m, pin) in candidates {
+        if m.incompatible().is_none() && result[&m.id].0.version != m.version {
+            result.insert(format!("{}@{}", m.id, m.version), (m, pin));
         }
     }
     if result.is_empty() {
@@ -153,8 +170,11 @@ fn parse(store: &Store, bytes: &[u8]) -> media::Result<Listings> {
     Ok(result)
 }
 pub fn refresh(store: &Store) -> media::Result<String> {
-    let items = parse(store, &github::fetch(INDEX, 2 * 1024 * 1024, 45)?)?;
-    let count = items.len();
+    replace_index(store, &github::fetch(INDEX, 2 * 1024 * 1024, 45)?)
+}
+pub(super) fn replace_index(store: &Store, bytes: &[u8]) -> media::Result<String> {
+    let items = parse(store, bytes)?;
+    let count = items.keys().filter(|key| !key.contains('@')).count();
     *listings().lock().unwrap() = items;
     Ok(format!("Side B 插件市场 · {count} 个插件 · GitHub"))
 }
@@ -268,6 +288,14 @@ mod tests {
                 .1
                 .path,
             "v1.10.0/2.sbp"
+        );
+        let old = read(latest.clone(), item("1.9.0", 2)).unwrap();
+        assert_eq!(old["local-test@1.9.0"].1.path, "v1.9.0/2.sbp");
+        let mut retired = item("1.10.0", 3);
+        retired["manifest"] = "{}".into();
+        assert!(
+            read(latest.clone(), retired).is_err(),
+            "a newer revision cannot resurrect a revoked build"
         );
         assert!(read(latest.clone(), latest.clone()).is_err());
         let mut other = item("2.0.0", 1);

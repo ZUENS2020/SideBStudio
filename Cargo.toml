@@ -8,14 +8,14 @@ default-members = ["."]
 i-slint-renderer-skia = { path = "vendor/i-slint-renderer-skia" }
 
 [workspace.package]
-version = "2.0.9"
+version = "2.1.0"
 license = "AGPL-3.0-only"
 edition = "2024"
 
 [workspace.dependencies]
 sideb-engine = { path = "engine" }
-lyric-api = { git = "https://github.com/ZUENS2020/SideB-SDK.git", rev = "40531294126313f4fcb915a5de72c4f8487e3789" }
-lyric-format = { git = "https://github.com/ZUENS2020/SideB-SDK.git", rev = "40531294126313f4fcb915a5de72c4f8487e3789" }
+lyric-api = { git = "https://github.com/ZUENS2020/SideB-SDK.git", rev = "4844fa4e499a7caabddb827fa4b8b0d8a37c2a35" }
+lyric-format = { git = "https://github.com/ZUENS2020/SideB-SDK.git", rev = "4844fa4e499a7caabddb827fa4b8b0d8a37c2a35" }
 slint = { version="=1.19.1", default-features=false, features=["std","backend-winit","renderer-software","image-pixel-format-gray8","unstable-winit-030","compat-1-2"] }
 rfd = { version = "0.15.4", default-features = false, features = ["xdg-portal", "async-std"] }
 rodio = { version = "=0.22.2", default-features = false, features=["playback"] }

@@ -277,10 +277,10 @@ pub(super) fn sequence(
         if step == 4 || (step > 0 && input["state"].is_null()) {
             return Err("来源请求缺少续接状态或超过四步".into());
         }
-        if let Some(state) = reply.get("state") {
-            if serde_json::to_vec(state)?.len() > 2048 {
-                return Err("来源续接状态过大".into());
-            }
+        if let Some(state) = reply.get("state")
+            && serde_json::to_vec(state)?.len() > 2048
+        {
+            return Err("来源续接状态过大".into());
         }
         if !seen.insert(serde_json::to_vec(http)?) {
             return Err("来源重复请求了相同的接口参数".into());

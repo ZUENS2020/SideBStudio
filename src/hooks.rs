@@ -2,6 +2,8 @@
 //! hit-testing and actions. Events can update a badge, but never initiate
 //! playback, navigation, requests, or redraws on every audio tick.
 use super::*;
+mod compose;
+mod jobs;
 mod navigation;
 mod pages;
 use plugins::{
@@ -11,10 +13,7 @@ use plugins::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 use side_b::plugins::Kind;
-use std::{
-    collections::BTreeMap,
-    sync::mpsc::{self, SyncSender},
-};
+use std::collections::BTreeMap;
 
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -88,7 +87,6 @@ impl Presentation {
 }
 #[derive(Default)]
 struct History {
-    initialized: bool,
     track: Option<usize>,
     playing: bool,
     page: i32,
@@ -105,14 +103,16 @@ struct Job {
 struct Hub {
     mounted: pages::Mounted,
     extensions: Vec<Plugin>,
-    send: std::cell::LazyCell<SyncSender<Job>, Box<dyn FnOnce() -> SyncSender<Job>>>,
+    send: jobs::Queue,
+    plan: compose::Plan,
+    bound: Option<Subject>,
     last: History,
     badges: BTreeMap<String, String>,
     ticket: u64,
     actions: Vec<Choice>,
     state: Value,
     reactive: bool,
-    generation: u64,
+    subscriptions: BTreeMap<String, Vec<usize>>,
 }
 thread_local! {
     static INLINE_LYRICS:std::cell::Cell<bool>=const{std::cell::Cell::new(false)};
@@ -122,21 +122,47 @@ thread_local! {
     static HUB:RefCell<Option<Hub>>=const{RefCell::new(None)};
     static GENERATION:std::cell::Cell<u64>=const{std::cell::Cell::new(0)};
 }
+/// Capture only the metadata already exposed to UI plugins. A row index can
+/// identify a different song after a rescan, reorder or queue change.
+#[derive(Clone)]
+pub(super) struct Subject {
+    track: Value,
+    line: Option<Value>,
+}
+impl Subject {
+    pub(super) fn song(d: &Deck, i: usize) -> Option<Self> {
+        let t = d.tracks.get(i)?;
+        Some(Self {
+            track: json!({
+                "title":t.title,"artist":t.artist,"album":t.album,"seconds":t.seconds,
+                "plays":d.s.counts.get(&i).copied().unwrap_or(0),
+                "favorite":d.favorite(i)
+            }),
+            line: None,
+        })
+    }
+    pub(super) fn verse(d: &Deck, i: usize) -> Option<Self> {
+        let cue = d.sheet.cues.get(i).filter(|c| !c.dots)?;
+        let mut subject = Self::song(d, d.current_or_preview()?)?;
+        subject.line = Some(json!({"index":i,"start":cue.start,"end":cue.end}));
+        Some(subject)
+    }
+    fn apply(&self, input: &mut Value) {
+        input["track"] = self.track.clone();
+        if let Some(line) = &self.line {
+            input["line"] = line.clone();
+        }
+    }
+}
 fn context(u: &Studio, d: &Deck, event: &str, selected: bool) -> Value {
     let index = if selected {
         d.preview()
     } else {
         d.current_or_preview()
     };
-    let track = index.and_then(|i| {
-        d.tracks.get(i).map(|t| {
-            json!({
-                "title":t.title,"artist":t.artist,"album":t.album,"seconds":t.seconds,
-                "plays":d.s.counts.get(&i).copied().unwrap_or(0),
-                "favorite":d.favorite(i)
-            })
-        })
-    });
+    let track = index
+        .and_then(|i| Subject::song(d, i))
+        .map(|data| data.track);
     json!({"api":2,"event":event,"page":u.get_page(),"track":track,
        "playback":{"playing":d.playing(),"position":d.playback_time(),"volume":d.s.volume,"speed":d.speed()},
        "queue":{"count":d.s.queue.len(),"index":d.s.cursor},
@@ -148,10 +174,12 @@ fn invoke(worker: &Plugin, plugin: &Plugin, input: &Value) -> media::Result<Pres
     // The worker's "ui" route never accepts HTTP requests, including if a
     // script happens to contain a command-provider response.
     let data = json!({"source":plugin.script_text()?,"input":input});
-    let raw = worker.request(
-        &["ui"],
+    let raw = plugins::runtime::invoke(
+        worker,
+        plugin,
+        plugins::runtime::Route::Ui,
         serde_json::to_vec(&data)?,
-        8192,
+        false,
         Duration::from_secs(2),
     )?;
     let out: Presentation = serde_json::from_slice(&raw)?;
@@ -180,7 +208,15 @@ fn entries(h: &Hub, target: &str) -> Vec<Widget> {
 }
 fn publish(u: &Studio, h: &Hub) {
     u.set_home_tools(ModelRc::new(VecModel::from(entries(h, "home"))));
-    u.set_widgets_side(ModelRc::new(VecModel::from(entries(h, "sidebar"))));
+    let mut side = entries(h, "sidebar");
+    for e in actions::all().iter().filter(|e| e.at("sidebar")) {
+        side.push(Widget {
+            key: e.key.as_str().into(),
+            title: e.spec.title.as_str().into(),
+            badge: Default::default(),
+        });
+    }
+    u.set_widgets_side(ModelRc::new(VecModel::from(side)));
 }
 
 fn set_placements(u: &Studio, extensions: &[Plugin]) {
@@ -197,6 +233,29 @@ fn set_placements(u: &Studio, extensions: &[Plugin]) {
     u.set_widgets_cache(has("cache"));
     u.set_widgets_settings(has("settings"));
 }
+fn ui_block(b: Block) -> UiBlock {
+    UiBlock {
+        col: b.col.into(),
+        line: b.row.into(),
+        span: b.span.into(),
+        kind: b.kind.into(),
+        label: b.label.into(),
+        value: b.value.into(),
+        bind: b.bind.into(),
+        symbol: actions::symbol(&b.action).into(),
+        action: b.action.into(),
+        options: if b.options.is_empty() {
+            ModelRc::default()
+        } else {
+            ModelRc::new(VecModel::from(
+                b.options
+                    .into_iter()
+                    .map(slint::SharedString::from)
+                    .collect::<Vec<_>>(),
+            ))
+        },
+    }
+}
 fn blocks(items: Vec<Block>) -> (ModelRc<UiBlock>, i32) {
     let lines = items
         .iter()
@@ -206,29 +265,7 @@ fn blocks(items: Vec<Block>) -> (ModelRc<UiBlock>, i32) {
     if lines == 0 {
         return (ModelRc::default(), 0);
     }
-    let model = items
-        .into_iter()
-        .map(|b| UiBlock {
-            col: b.col.into(),
-            line: b.row.into(),
-            span: b.span.into(),
-            kind: b.kind.into(),
-            label: b.label.into(),
-            value: b.value.into(),
-            bind: b.bind.into(),
-            action: b.action.into(),
-            options: if b.options.is_empty() {
-                ModelRc::default()
-            } else {
-                ModelRc::new(VecModel::from(
-                    b.options
-                        .into_iter()
-                        .map(slint::SharedString::from)
-                        .collect::<Vec<_>>(),
-                ))
-            },
-        })
-        .collect::<Vec<_>>();
+    let model = items.into_iter().map(ui_block).collect::<Vec<_>>();
     (ModelRc::new(VecModel::from(model)), lines)
 }
 pub fn live_metadata(u: &Studio, d: &Deck) {
@@ -256,6 +293,7 @@ fn clear_panel(u: &Studio) {
     u.set_widget_rows(ModelRc::default());
     u.set_widget_actions(ModelRc::default());
     u.set_widget_choices(ModelRc::default());
+    u.set_widget_owner("".into());
     u.set_widget_title("".into());
     u.set_widget_summary("".into());
 }
@@ -279,12 +317,91 @@ fn apply_style(u: &Studio, skin: &plugins::Appearance) {
     u.set_lyric_lines(lines);
     u.set_dock_layout(blocks(style.slots.remove("dock").unwrap_or_default()).0);
 }
+fn dispatch_job(weak: &slint::Weak<Studio>, generation: u64, job: Job) {
+    let current = plugins::current();
+    if !current
+        .iter()
+        .any(|p| p.active() && p.info.id == job.plugin.info.id && p.info == job.plugin.info)
+    {
+        return;
+    }
+    let Some(worker) = job.plugin.info.javascript(&current) else {
+        return;
+    };
+    let value = invoke(worker, &job.plugin, &job.input).unwrap_or_else(|e| Presentation {
+        title: job.plugin.info.name.clone(),
+        summary: format!("无法显示此扩展 · {e}"),
+        ..Default::default()
+    });
+    let id = job.plugin.info.id;
+    let _ = weak.upgrade_in_event_loop(move |u| {
+        HUB.with_borrow_mut(|s| {
+            let Some(h) = s.as_mut().filter(|h| h.send.accepts(&id, generation)) else {
+                return;
+            };
+            if job.key == "@page" {
+                if value.summary.starts_with("无法显示此扩展") {
+                    u.set_status(value.summary.clone().into())
+                }
+                h.mounted.accept(&u, job.ticket, value);
+                return;
+            }
+            if !job.key.is_empty() && (u.get_widget_key() != job.key || h.ticket != job.ticket) {
+                return;
+            }
+            if !value.badge.is_empty() && h.badges.get(&id) != Some(&value.badge) {
+                h.badges.insert(id.clone(), value.badge);
+                publish(&u, h)
+            }
+            if job.key.is_empty() {
+                return;
+            }
+            u.set_widget_page(value.page);
+            PANEL_LYRICS.set(value.blocks.iter().any(uses_line));
+            let mut cells = value.blocks;
+            for b in &mut cells {
+                compose::scope_action(b, &id)
+            }
+            let (model, lines) = blocks(cells);
+            u.set_widget_lines(lines);
+            u.set_widget_blocks(model);
+            h.state = value.state;
+            h.reactive = value.reactive;
+            u.set_widget_title(value.title.into());
+            u.set_widget_summary(value.summary.into());
+            u.set_widget_rows(ModelRc::new(VecModel::from(
+                value
+                    .rows
+                    .into_iter()
+                    .map(|r| FieldValue {
+                        label: r.label.into(),
+                        value: r.value.into(),
+                    })
+                    .collect::<Vec<_>>(),
+            )));
+            u.set_widget_actions(ModelRc::new(VecModel::from(
+                value
+                    .actions
+                    .iter()
+                    .map(|a| slint::SharedString::from(a.label.as_str()))
+                    .collect::<Vec<_>>(),
+            )));
+            h.actions = value.actions;
+        })
+    });
+}
 pub fn configure(u: &Studio) {
+    rebuild(u, false)
+}
+fn rebuild(u: &Studio, force: bool) {
     let extensions: Vec<_> = plugins::current()
         .iter()
         .filter(|p| {
             p.active()
-                && (!p.info.placements.is_empty() || p.info.appearance.is_some())
+                && (!p.info.placements.is_empty()
+                    || p.info.appearance.is_some()
+                    || !p.info.commands.is_empty()
+                    || !p.info.columns.is_empty())
                 && matches!(p.info.kind, Kind::JsUi | Kind::Provider)
         })
         .cloned()
@@ -292,15 +409,17 @@ pub fn configure(u: &Studio) {
     if extensions.is_empty() && HUB.with_borrow(|s| s.is_none()) {
         return;
     }
-    if HUB.with_borrow(|s| {
-        s.as_ref().is_some_and(|h| {
-            h.extensions.len() == extensions.len()
-                && h.extensions
-                    .iter()
-                    .zip(&extensions)
-                    .all(|(a, b)| a.info == b.info)
+    if !force
+        && HUB.with_borrow(|s| {
+            s.as_ref().is_some_and(|h| {
+                h.extensions.len() == extensions.len()
+                    && h.extensions
+                        .iter()
+                        .zip(&extensions)
+                        .all(|(a, b)| a.info == b.info)
+            })
         })
-    }) {
+    {
         return;
     }
     let generation = GENERATION.with(|g| {
@@ -308,125 +427,102 @@ pub fn configure(u: &Studio) {
         g.get()
     });
     let reopen = (u.get_widget_target(), u.get_widget_key());
-    HUB.with_borrow_mut(|h| *h = None);
-    clear_panel(u);
-    pages::reset(u);
-    u.set_widget_key("".into());
-    u.set_home_tools(ModelRc::default());
-    let skin = extensions
-        .iter()
-        .find_map(|p| p.info.appearance.clone())
-        .unwrap_or_default();
-    navigation::apply(u, &extensions);
+    let mut old = HUB.with_borrow_mut(Option::take);
+    let mut mounted = pages::Mounted::default();
+    let mut keep_panel = false;
+    if let Some(prev) = &mut old {
+        mounted = std::mem::take(&mut prev.mounted);
+        mounted.retain(&prev.extensions, &extensions);
+        keep_panel = reopen.1.split_once('.').is_some_and(|(id, _)| {
+            prev.extensions
+                .iter()
+                .any(|p| p.info.id == id && extensions.iter().any(|q| q.info == p.info))
+        });
+    }
+    if !keep_panel {
+        clear_panel(u);
+        u.set_widget_key("".into());
+    }
+    let plan = compose::Plan::compile(&extensions);
+    plan.publish(u, &extensions);
+    let skin = plan.appearance(&extensions);
+    actions::configure(u, &extensions);
+    navigation::apply(u, &extensions, &plan);
     apply_style(u, &skin);
     let rgb = |v: u32| slint::Color::from_rgb_u8((v >> 16) as u8, (v >> 8) as u8, v as u8);
     use slint::Global;
-    ui::Skin::get(u).set_accent(rgb(skin.accent.unwrap_or(0xe52346)));
+    let palette = ui::Skin::get(u);
+    palette.set_dark(skin.canvas.is_some_and(compose::dark));
+    palette.set_dark_side(skin.sidebar.is_some_and(compose::dark));
+    palette.set_accent(rgb(skin.accent.unwrap_or(0xe52346)));
     u.set_skin_canvas(rgb(skin.canvas.unwrap_or(0xffffff)));
-    u.set_skin_side(rgb(skin.sidebar.unwrap_or(0xf4f4f6)));
+    u.set_skin_side(rgb(skin.sidebar.unwrap_or(0xf7f7fa)));
     u.set_skin_width(skin.sidebar_width.unwrap_or(0).into());
     u.set_skin_tile(skin.tile_width.unwrap_or(208).into());
-    u.set_skin_radius(skin.radius.unwrap_or(14).into());
+    u.set_skin_radius(skin.radius.unwrap_or(9).into());
     u.set_skin_heading(skin.heading.unwrap_or_else(|| "为你精选".into()).into());
-    u.set_widgets_side(ModelRc::default());
     set_placements(u, &extensions);
     if extensions.is_empty() {
+        u.set_home_tools(ModelRc::default());
+        u.set_widgets_side(ModelRc::default());
+        pages::reset(u);
         return;
     }
-    let weak = u.as_weak();
-    let start: Box<dyn FnOnce() -> SyncSender<Job>> = Box::new(move || {
-        let (send, rx) = mpsc::sync_channel::<Job>(24);
-        std::thread::spawn(move || {
-            while let Ok(job) = rx.recv() {
-                let current = plugins::current();
-                if !current.iter().any(|p| {
-                    p.active() && p.info.id == job.plugin.info.id && p.info == job.plugin.info
-                }) {
-                    continue;
-                }
-                let Some(worker) = job.plugin.info.javascript(&current) else {
-                    continue;
-                };
-                let value =
-                    invoke(worker, &job.plugin, &job.input).unwrap_or_else(|e| Presentation {
-                        title: job.plugin.info.name.clone(),
-                        summary: format!("无法显示此扩展 · {e}"),
-                        ..Default::default()
-                    });
-                let id = job.plugin.info.id;
-                if weak
-                    .upgrade_in_event_loop(move |u| {
-                        HUB.with_borrow_mut(|s| {
-                            let Some(h) = s.as_mut().filter(|h| h.generation == generation) else {
-                                return;
-                            };
-                            if job.key == "@page" {
-                                h.mounted.accept(&u, job.ticket, value);
-                                return;
-                            }
-                            if !value.badge.is_empty() && h.badges.get(&id) != Some(&value.badge) {
-                                h.badges.insert(id, value.badge);
-                                publish(&u, h)
-                            }
-                            if job.key.is_empty()
-                                || u.get_widget_key() != job.key
-                                || h.ticket != job.ticket
-                            {
-                                return;
-                            }
-                            u.set_widget_page(value.page);
-                            PANEL_LYRICS.set(value.blocks.iter().any(uses_line));
-                            let (model, lines) = blocks(value.blocks);
-                            u.set_widget_lines(lines);
-                            u.set_widget_blocks(model);
-                            h.state = value.state;
-                            h.reactive = value.reactive;
-                            u.set_widget_title(value.title.into());
-                            u.set_widget_summary(value.summary.into());
-                            u.set_widget_rows(ModelRc::new(VecModel::from(
-                                value
-                                    .rows
-                                    .into_iter()
-                                    .map(|r| FieldValue {
-                                        label: r.label.into(),
-                                        value: r.value.into(),
-                                    })
-                                    .collect::<Vec<_>>(),
-                            )));
-                            u.set_widget_actions(ModelRc::new(VecModel::from(
-                                value
-                                    .actions
-                                    .iter()
-                                    .map(|a| slint::SharedString::from(a.label.as_str()))
-                                    .collect::<Vec<_>>(),
-                            )));
-                            h.actions = value.actions;
-                        })
-                    })
-                    .is_err()
-                {
-                    break;
-                }
+    let mut subscriptions: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+    for (index, p) in extensions.iter().enumerate() {
+        for event in &p.info.hooks {
+            if event == "app.ready"
+                && old.as_ref().is_some_and(|prev| {
+                    !prev.subscriptions.contains_key(event)
+                        && prev.extensions.iter().any(|q| q.info == p.info)
+                })
+            {
+                continue;
             }
+            subscriptions.entry(event.clone()).or_default().push(index);
+        }
+    }
+    let mut h = if let Some(mut h) = old {
+        h.send.reconcile(generation, &h.extensions, &extensions);
+        h.badges.retain(|id, _| {
+            extensions
+                .iter()
+                .any(|p| &p.info.id == id && h.extensions.iter().any(|q| q.info == p.info))
         });
-        send
-    });
-    let mut h = Hub {
-        mounted: Default::default(),
-        extensions,
-        send: std::cell::LazyCell::new(start),
-        last: Default::default(),
-        badges: Default::default(),
-        ticket: 0,
-        actions: vec![],
-        state: Value::Null,
-        reactive: false,
-        generation,
+        if !keep_panel {
+            h.ticket += 1;
+            h.actions.clear();
+            h.bound = None;
+            h.state = Value::Null;
+            h.reactive = false;
+        }
+        h.extensions = extensions;
+        h.mounted = mounted;
+        h.plan = plan;
+        h.subscriptions = subscriptions;
+        h
+    } else {
+        let mut send = jobs::Queue::new(u);
+        send.reconcile(generation, &[], &extensions);
+        Hub {
+            mounted,
+            extensions,
+            plan,
+            send,
+            subscriptions,
+            bound: None,
+            last: Default::default(),
+            badges: Default::default(),
+            ticket: 0,
+            actions: vec![],
+            state: Value::Null,
+            reactive: false,
+        }
     };
-    h.mounted.mount(u, &h.extensions);
+    h.mounted.mount(u, &h.extensions, &h.plan);
     publish(u, &h);
     HUB.with_borrow_mut(|s| *s = Some(h));
-    if !reopen.1.is_empty() {
+    if !keep_panel && !reopen.1.is_empty() {
         let weak = u.as_weak();
         Timer::single_shot(Duration::ZERO, move || {
             if GENERATION.get() == generation
@@ -441,14 +537,14 @@ pub fn configure(u: &Studio) {
 pub fn notify(u: &Studio, d: &Deck, extra: Option<&'static str>) {
     HUB.with_borrow_mut(|state| {
         let Some(h) = state.as_mut() else { return };
-        h.mounted.mount(u, &h.extensions);
-        if !READY.get() {
+        h.mounted.mount(u, &h.extensions, &h.plan);
+        if !READY.get() || h.subscriptions.is_empty() {
             return;
         }
         let mut events = vec![];
         let old = &h.last;
         let track = d.current_or_preview();
-        if !old.initialized {
+        if h.subscriptions.contains_key("app.ready") {
             events.push("app.ready");
         }
         if track != old.track {
@@ -474,7 +570,6 @@ pub fn notify(u: &Studio, d: &Deck, extra: Option<&'static str>) {
             events.push(k)
         }
         h.last = History {
-            initialized: true,
             track,
             playing: d.playing(),
             cursor: d.s.cursor,
@@ -483,14 +578,18 @@ pub fn notify(u: &Studio, d: &Deck, extra: Option<&'static str>) {
             lyrics: d.revision,
         };
         for event in events {
-            for p in &h.extensions {
-                if p.info.hooks.iter().any(|k| k == event) {
+            if let Some(subscribers) = h.subscriptions.get(event) {
+                for &i in subscribers {
+                    let p = &h.extensions[i];
                     let mut input = context(u, d, event, false);
                     let mut key = String::new();
                     if h.reactive
                         && let Some((owner, id)) = u.get_widget_key().split_once('.')
                         && owner == p.info.id
                     {
+                        if let Some(bound) = &h.bound {
+                            bound.apply(&mut input);
+                        }
                         input["event"] = json!("ui.refresh");
                         input["trigger"] = json!(event);
                         input["state"] = h.state.clone();
@@ -498,18 +597,36 @@ pub fn notify(u: &Studio, d: &Deck, extra: Option<&'static str>) {
                         input["target"] = json!(u.get_widget_target().as_str());
                         key = u.get_widget_key().to_string();
                     }
-                    let _ = h.send.try_send(Job {
-                        plugin: p.clone(),
-                        input,
-                        key,
-                        ticket: h.ticket,
-                    });
+                    let refresh = !key.is_empty();
+                    let ticket = h.ticket + u64::from(refresh);
+                    if h.send
+                        .try_send(Job {
+                            plugin: p.clone(),
+                            input,
+                            key,
+                            ticket,
+                        })
+                        .is_ok()
+                        && refresh
+                    {
+                        h.ticket = ticket;
+                    }
                 }
             }
         }
+        h.subscriptions.remove("app.ready");
     })
 }
 fn select(u: &Studio, target: &str, key: &str) {
+    let bound = if target == "track" {
+        HUB.with_borrow(|h| h.as_ref().and_then(|h| h.bound.clone()))
+            .or_else(|| APP.with_borrow(|a| a.d.preview().and_then(|i| Subject::song(&a.d, i))))
+    } else {
+        None
+    };
+    select_bound(u, target, key, bound);
+}
+pub(super) fn select_bound(u: &Studio, target: &str, key: &str, bound: Option<Subject>) {
     HUB.with_borrow_mut(|state| {
         let Some(h) = state.as_mut() else { return };
         let list = entries(h, target);
@@ -546,12 +663,17 @@ fn select(u: &Studio, target: &str, key: &str) {
             }
             input
         });
+        if let Some(subject) = &bound {
+            subject.apply(&mut input);
+        }
+        h.bound = bound;
         input["id"] = json!(command);
         input["target"] = json!(target);
         u.set_widget_target(target.into());
         u.set_widget_page(false);
         u.set_widget_lines(0);
         u.set_widget_blocks(ModelRc::default());
+        u.set_widget_owner(p.info.name.as_str().into());
         u.set_widget_title(item.title.clone());
         u.set_widget_summary("正在读取…".into());
         u.set_widget_rows(ModelRc::default());
@@ -590,6 +712,9 @@ fn input(u: &Studio, event: &str, name: &str, value: &str) {
         };
         let mut data =
             APP.with_borrow(|a| context(u, &a.d, event, u.get_widget_target() == "track"));
+        if let Some(subject) = &h.bound {
+            subject.apply(&mut data);
+        }
         data["id"] = json!(command);
         data["target"] = json!(u.get_widget_target().as_str());
         data["control"] = json!(name);
@@ -606,6 +731,9 @@ fn input(u: &Studio, event: &str, name: &str, value: &str) {
             .is_ok()
         {
             h.ticket = ticket;
+            // Playback notifications can arrive on the other lane before
+            // the click returns. Do not refresh with the pre-click state.
+            h.reactive = false;
         } else {
             u.set_widget_summary("扩展繁忙，请稍后再试。".into());
         }
@@ -613,18 +741,47 @@ fn input(u: &Studio, event: &str, name: &str, value: &str) {
 }
 pub fn bind(u: &Studio) {
     pages::bind(u);
+    let w = u.as_weak();
+    u.on_choose_owner(move |slot, id| {
+        let Some(u) = w.upgrade() else { return };
+        if HUB.with_borrow(|s| {
+            s.as_ref()
+                .is_some_and(|h| h.plan.choose(&u, &slot, &id, &h.extensions))
+        }) {
+            rebuild(&u, true);
+        }
+    });
+    let w = u.as_weak();
+    u.on_context_command(move |k| w.upgrade().is_some_and(|u| actions::from_menu(&u, &k)));
+    let w = u.as_weak();
+    u.on_activate_song(move |index, id| {
+        if let Some(u) = w.upgrade() {
+            actions::activate(&u, index, id)
+        }
+    });
+    let w = u.as_weak();
+    u.on_extension_command(move |k| {
+        if !k.starts_with("cmd:") {
+            return false;
+        }
+        if let Some(u) = w.upgrade() {
+            actions::run(&u, &k)
+        }
+        true
+    });
+    let w = u.as_weak();
+    u.on_command_menu(move |s| {
+        if let Some(u) = w.upgrade() {
+            actions::menu(&u, &s)
+        }
+    });
     let weak = u.as_weak();
     u.on_plugin_action(move |k, v| {
         let Some(u) = weak.upgrade() else { return };
-        match k.as_str() {
-            "toggle" | "mode" | "like-now" | "mute" | "listen" => dispatch(&u, &k, 0),
-            "queue" => dispatch(&u, "panel", 0),
-            "previous" | "next" => dispatch(&u, "next", if k == "next" { 1 } else { -1 }),
-            _ => {
-                if let Some(name) = k.strip_prefix("event:") {
-                    input(&u, "ui.input", name, &v);
-                }
-            }
+        if let Some(name) = k.strip_prefix("event:") {
+            input(&u, "ui.input", name, &v);
+        } else {
+            actions::run(&u, &k)
         }
     });
     let weak = u.as_weak();
@@ -637,6 +794,7 @@ pub fn bind(u: &Studio) {
                 if let Some(h) = hub.as_mut() {
                     h.ticket += 1;
                     h.actions.clear();
+                    h.bound = None;
                     h.state = Value::Null;
                 }
             });
@@ -669,25 +827,11 @@ pub fn bind(u: &Studio) {
         u.set_widget_key("".into());
         if let Some((kind, value)) = action {
             match kind.as_str() {
-                "toggle" | "mode" | "mute" | "like-now" => dispatch(&u, &kind, 0),
-                "full" => {
-                    if u.get_page() != 2 {
-                        dispatch(&u, "listen", 0)
-                    }
-                    dispatch(&u, "full", 0)
-                }
-                "next" | "previous" => dispatch(&u, "next", if kind == "next" { 1 } else { -1 }),
-                "mini" => dispatch(&u, "page", 4),
-                "queue" => {
-                    if !u.get_panel() {
-                        dispatch(&u, "panel", 0)
-                    }
-                }
-                "listen" => {
-                    if u.get_page() != 2 {
-                        dispatch(&u, "listen", 0)
-                    }
-                }
+                "listen" if u.get_page() == 2 => (),
+                "queue" if u.get_panel() => (),
+                "mini" if u.get_page() == 4 => (),
+                "toggle" | "mode" | "mute" | "like-now" | "full" | "previous" | "next" | "mini"
+                | "queue" | "listen" => actions::run(&u, &kind),
                 "source-list" => {
                     if let Some((id, _)) = owner.split_once('.') {
                         let links = u.get_source_links();
@@ -725,34 +869,7 @@ pub fn bind(u: &Studio) {
                     u.set_query(value.as_str().into());
                     u.invoke_named("search".into(), value.into())
                 }
-                "navigate" => {
-                    if u.get_page() == 2 {
-                        dispatch(&u, "listen", 0)
-                    }
-                    if let Some(page) = match value.as_str() {
-                        "plugins" => Some(15),
-                        "settings" => Some(16),
-                        "eq" => Some(3),
-                        "display" => Some(14),
-                        "playback" => Some(8),
-                        _ => None,
-                    } {
-                        dispatch(&u, "page", page)
-                    } else {
-                        dispatch(
-                            &u,
-                            "nav",
-                            match value.as_str() {
-                                "songs" => 3,
-                                "albums" => 2,
-                                "artists" => 1,
-                                "favorites" => 4,
-                                "recent" => 5,
-                                _ => 7,
-                            },
-                        )
-                    }
-                }
+                "navigate" => actions::run(&u, if value == "recent" { "history" } else { &value }),
                 _ => (),
             }
         }

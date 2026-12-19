@@ -962,6 +962,37 @@ impl ItemRenderer for SkiaItemRenderer<'_> {
         let inset = box_shadow.inset();
         let spread = box_shadow.spread() * self.scale_factor;
 
+        // A tall, opaque sidebar has a simple rounded silhouette. Let Skia
+        // draw its mask directly rather than caching a window-height RGBA
+        // surface for each resize. Translucent and inset casters still need
+        // the general composited path below.
+        if crate::liquid::coverage_enabled()
+            && !inset
+            && size.height >= 2. * size.width
+            && size.height * self.scale_factor.get() >= 480.
+            && self.current_state.alpha.approx_eq(&1.)
+            && let Some(opts) = i_slint_core::graphics::boxshadow::BoxShadowOptions::new(
+                self_rc, box_shadow, self.scale_factor,
+            )
+            && let Some(radius) = opts.opaque_source_radius()
+            && !opts.shape_size().is_empty()
+        {
+            let margin = PhysicalPoint::new(spread.get(), spread.get()).to_vector();
+            let bounds = PhysicalRect::new(offset - margin, opts.shape_size());
+            let rect = to_skia_rrect(&bounds, &radius.spread(spread.get()));
+            let mut paint = crate::solid_paint(&opts.color);
+            paint.set_anti_alias(true);
+            if opts.blur.get() > 0. {
+                paint.set_mask_filter(skia_safe::MaskFilter::blur(
+                    skia_safe::BlurStyle::Normal,
+                    opts.blur_sigma(),
+                    None,
+                ));
+            }
+            self.canvas.draw_rrect(rect, &paint);
+            return;
+        }
+
         // Animated album shadows change size every frame. Keep the current
         // item's texture, without pinning the last 16 sizes in the shared LRU.
         let render = |opts: &i_slint_core::graphics::boxshadow::BoxShadowOptions| {

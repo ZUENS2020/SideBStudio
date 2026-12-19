@@ -17,4 +17,4 @@ walkdir = "2"
 sha2 = "0.10"
 zip = { version = "4.6", default-features=false, features=["deflate-flate2-zlib-rs"] }
 ring = "0.17.14"
-sideb-media-api = { git = "https://github.com/ZUENS2020/SideB-SDK.git", rev = "40531294126313f4fcb915a5de72c4f8487e3789" }
+sideb-media-api = { git = "https://github.com/ZUENS2020/SideB-SDK.git", rev = "4844fa4e499a7caabddb827fa4b8b0d8a37c2a35" }

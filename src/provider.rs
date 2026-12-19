@@ -67,6 +67,7 @@ pub const PREFIX: &str = "sideb-source:";
 type Sessions = BTreeMap<String, Arc<Session>>;
 static SESSIONS: LazyLock<Mutex<Sessions>> = LazyLock::new(Default::default);
 pub struct Session {
+    runtime_scope: u64,
     plugin: Plugin,
     directory: Option<directory::Directory>,
     installation: std::sync::OnceLock<String>,
@@ -90,17 +91,21 @@ pub fn accounts() -> Vec<(String, String)> {
         .collect()
 }
 pub fn revoke(plugin_id: &str) {
+    plugins::runtime::invalidate(plugin_id);
     if let Some(registry) = LazyLock::get(&SESSIONS) {
         registry.lock().unwrap().retain(|_, s| s.id() != plugin_id);
     }
 }
 pub fn shutdown() {
+    plugins::runtime::shutdown();
     if let Some(registry) = LazyLock::get(&SESSIONS) {
         registry.lock().unwrap().clear();
     }
 }
 pub fn logout(key: &str) {
-    SESSIONS.lock().unwrap().remove(key);
+    if let Some(session) = SESSIONS.lock().unwrap().remove(key) {
+        plugins::runtime::disconnect(plugins::runtime::Route::Music(session.runtime_scope));
+    }
 }
 pub fn split(path: &str) -> Option<(&str, &str)> {
     path.strip_prefix(PREFIX)?.rsplit_once('/')
@@ -167,6 +172,7 @@ impl Session {
             return Err("请先在插件的联网权限中允许访问账号域名".into());
         }
         Ok(Self {
+            runtime_scope: rand::random(),
             plugin,
             directory: None,
             installation: Default::default(),
@@ -264,7 +270,10 @@ impl Session {
             profile["title"].as_str().unwrap_or(account)
         );
         let key = format!("{}/{}", self.id(), account);
-        SESSIONS.lock().unwrap().insert(key.clone(), Arc::new(self));
+        let replaced = SESSIONS.lock().unwrap().insert(key.clone(), Arc::new(self));
+        if let Some(old) = replaced {
+            plugins::runtime::disconnect(plugins::runtime::Route::Music(old.runtime_scope));
+        }
         Ok(key)
     }
     fn check(&self) -> Result<()> {
@@ -298,7 +307,14 @@ impl Session {
         if data.len() > 8 * 1024 * 1024 {
             return Err("来源响应超出上限".into());
         }
-        let raw = worker.request(&["run"], data, 8192, Duration::from_secs(6))?;
+        let raw = plugins::runtime::invoke(
+            worker,
+            &self.plugin,
+            plugins::runtime::Route::Music(self.runtime_scope),
+            data,
+            input["op"] == "list",
+            Duration::from_secs(6),
+        )?;
         let reply: Value = serde_json::from_slice(&raw)?;
         if let Some(msg) = reply["error"].as_str() {
             return Err(msg.to_owned().into());
@@ -365,6 +381,16 @@ impl Session {
             "name": "SideB", "version": env!("CARGO_PKG_VERSION"),
             "os": std::env::consts::OS, "installation": self.installation.get(),
             "requestId": format!("{}_{:016x}", input["time"], rand::random::<u64>())
+        });
+        let sessions = self
+            .plugin
+            .info
+            .javascript(&plugins::current())
+            .is_some_and(|j| j.info.session_protocol == Some(1));
+        input["replyBytes"] = json!(if sessions && op == "list" {
+            65536
+        } else {
+            8192
         });
         self.prefs.populate(&mut input);
         let result = network::sequence(

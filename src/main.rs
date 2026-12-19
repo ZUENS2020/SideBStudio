@@ -1,4 +1,5 @@
 #![windows_subsystem = "windows"]
+mod actions;
 mod cadence;
 mod commands;
 #[cfg(windows)]
@@ -303,7 +304,8 @@ fn dispatch(u: &Studio, k: &str, n: i32) {
                 | "range"
                 | "mark-all"
         ) {
-            a.shelf.keyboard_focus = k == "step";
+            a.shelf.keyboard_focus =
+                k == "step" || (k == "focus" && !u.get_double_command().is_empty());
         }
         if matches!(
             k,

@@ -10,8 +10,9 @@ from pathlib import Path
 
 from bundles import HERE, host_target
 
-COMMIT = "5876e13870d745f57812f74ba802602e1c5c2752"
-LOCK_SHA = "97ceb4f3122d0233a27a52d26e802ac5ff51dce8076e3f3ed7da9e35d190d9f3"
+MANIFEST = "essentials-2.1.json"
+COMMIT = "0e4f27e15d0b23abc016c6d666cf2167b3da82a5"
+LOCK_SHA = "cc763cfa5c26f86caa70eab2f393b701a679e4712a75530b669fe74b423a1a65"
 LOCK = HERE / "tools/essentials.lock.json"
 BASIC = ("javascript", "lyrics", "translation")
 CACHE = HERE / "target/sideb-essentials"
@@ -89,6 +90,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--all", action="store_true")
     args = parser.parse_args()
-    remote = fetch(f"SideB-Essentials/{COMMIT}/essentials.json", LOCK_SHA)
+    remote = fetch(f"SideB-Essentials/{COMMIT}/{MANIFEST}", LOCK_SHA)
     for target in json.loads(remote)["targets"] if args.all else [host_target()]:
         materialize(target)

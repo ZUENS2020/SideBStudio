@@ -1,10 +1,15 @@
 //! Optional real-window probes. Only compiled with --features view-tests.
 //! Use an isolated SIDEB_HOME. The provider probe plays public test audio.
+mod appearance;
+mod composition;
 mod folders;
 mod material;
 mod native_panel;
 mod panes;
 mod provider;
+mod resize;
+mod storefront;
+mod targets;
 mod window;
 use super::*;
 use std::{io::Write, process::Stdio, rc::Rc, time::Instant};
@@ -493,6 +498,30 @@ fn scenario(u: &Studio) {
         .unwrap_or(960u32);
     assert!((930..=5120).contains(&w) && (610..=2880).contains(&h));
     u.window().set_size(slint::PhysicalSize::new(w, h));
+    if mode == "resize" {
+        after(u, 450, resize::run);
+        return;
+    }
+    if mode == "targets" {
+        after(u, 450, targets::run);
+        return;
+    }
+    if mode == "visible" {
+        after(u, 850, appearance::scroll_many);
+        return;
+    }
+    if mode == "appearance" {
+        after(u, 450, appearance::run);
+        return;
+    }
+    if mode == "storefront" {
+        after(u, 950, storefront::run);
+        return;
+    }
+    if mode == "composition" {
+        after(u, 2050, composition::run);
+        return;
+    }
     if mode == "mounted-directory" {
         after(u, 350, provider::directory);
         return;
@@ -624,7 +653,9 @@ fn scenario(u: &Studio) {
                 .to_rgba8()
                 .unwrap()
                 .as_bytes()
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .flat_map(|px| px[..3].iter().copied())
                 .collect::<Vec<_>>()
         }
