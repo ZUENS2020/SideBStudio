@@ -19,9 +19,9 @@
   <a href="https://github.com/ZUENS2020/SideBStudio/releases/latest">v2.1.1</a>　·　<a href="#安装插件">安装插件</a>　·　<a href="#播放性能">播放性能</a>　·　<a href="docs/GUIDE.md">使用手册</a>
 </p>
 
-**Side B** 是用 Rust 和 Slint 开发的 Windows 本地音乐播放器。添加几个音乐文件夹，就能在同一份曲库里听歌、搜索和整理歌单。离线也能用。
+**Side B** 是用 Rust 和 Slint 开发的高性能 Windows 本地音乐播放器。
 
-**MP3、FLAC、WAV 可以直接播放。** 如果你听 NCM，或想自动匹配在线歌词，请先[安装对应插件](#安装插件)。
+**MP3、FLAC、WAV 可以直接播放。** 如果听 NCM，或想自动匹配在线歌词，请先[安装对应插件](#安装插件)。
 
 ## 沉浸播放
 
@@ -38,7 +38,7 @@
   <a href="docs/media/home.png">浏览曲库</a>　·　<a href="docs/media/lyrics.png">双语歌词</a>　·　<a href="docs/media/up-next.png">播放队列</a>
 </p>
 
-### 只留一行歌词
+### 小窗播放
 
 切到迷你播放器，点图钉就能把它留在其他窗口上方。点「原 / 译」切换原文和译文。拔下耳机时，Side B 会自动暂停并记住进度，接回后点播放继续。
 
@@ -59,8 +59,7 @@
 
 [测试环境与原始数据](docs/performance/README.md)　·　[复测步骤](tools/showcase/README.md)　·　[渲染优化](docs/performance/optimization.md)
 
-## 用搜索建一张歌单
-
+## 表达式搜索
 想找出常听的 FLAC？把下面这行粘进搜索框，在菜单里选「保存为智能播放列表」。下次打开时，播放满三次的 FLAC 会自动出现在里面。
 
 ```text
@@ -91,7 +90,7 @@ ext:flac & plays>=3
 
 </details>
 
-## 自定义播放器
+## 自定义播放器示例
 
 下面这个首页同时启用了三个界面插件。**收藏优先** 把常用入口移到侧栏上方，**快捷播放** 在精选专辑下加入三个按钮。开关 **夜色** 时，布局保留，音乐继续播放。
 
