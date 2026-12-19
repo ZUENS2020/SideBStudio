@@ -2,7 +2,7 @@ slint::slint! {
 #[edition = "1.19"]
 import { WindowLights, TitleStrip } from "window.slint";
 export { Skin } from "controls.slint";
-import { Skin, T, Icon, Btn, GlassPill } from "controls.slint";
+import { Skin, T, Icon, Btn, GlassPill, ListSurface } from "controls.slint";
 import { Preferences, SettingsSidebar, OutputChoice, Addon } from "preferences.slint";
 import { EdgeScroll } from "edge-scroll.slint";
 import { ScrollView } from "std-widgets.slint";
@@ -11,17 +11,46 @@ import { Tick, Disclosure, Nav, Field, Bar, Art, Transport, GlassControl, TrackL
 export struct CacheOption {label:string,key:string}
 export struct CachedLyric {name:string,retry:bool,index:int,origin:string}
 export struct VerseImage {pic:image,left:float,top:float,span:float,extent:float}
+export struct NavigationRow {route:int,title:string,icon:string,widget:string}
 export struct Widget {key:string,title:string,badge:string}
-export struct UiBlock {col:int,line:int,span:int,kind:string,label:string,value:string}
+import { PluginGrid, UiBlock, LiveTrack } from "plugin-grid.slint";
+export { UiBlock } from "plugin-grid.slint";
 export struct FieldValue {label:string,value:string}
 export struct Access {host:string,sources:string,allowed:bool}
 export struct MenuEntry {key:string,label:string,icon:string,split:bool}
 export struct MusicFolder { name:string, label:string, path:string, count:int }
 export struct Row { id:int, num:string, title:string, artist:string, sub:string, idx:int, selected:bool, focused:bool, art:image, album:string, active:bool, fav:bool, words:bool }
 export struct Tile { name:string, sub:string, art:image, index:int }
+export struct SourceLink {mount:string, key:string, title:string, icon:string, section:bool, create:bool, rename:bool, delete:bool, unsubscribe:bool, retry:bool}
+import { SourceItem, SourceTable } from "source-table.slint";
+export { SourceItem } from "source-table.slint";
 export component Studio inherits Window {
+ in property<bool> has-providers;
+ in property<[SourceLink]> source-links;
+ in property<string> source-mount;
+ in property<string> source-key;
+ in property<string> source-playing;
+ in property<bool> source-nested;
+ property<length> online-height:root.source-links.length * 37px;
+ property<bool> connect-link:root.has-providers && root.source-links.length==0;
+ in property<bool> source-open;
+ in property<bool> source-busy;
+ in property<bool> source-auth;
+ in property<bool> source-more;
+ in property<int> source-offset;
+ in property<SourceLink> source-actions;
+ in property<bool> source-prev;
+ in property<bool> source-connected;
+ in property<string> source-title;
+ in property<string> source-note;
+ in property<string> source-quality;
+ in property<string> source-question;
+ in property<bool> source-input;
+ in property<image> source-code;
+ in property<[SourceItem]> source-items;
+ callback source-command(string,int,string);
  in property<string> ui-font;
- default-font-family:root.ui-font;
+ default-font-family:root.plugin-font=="" ? root.ui-font : root.plugin-font;
  title:"Side B";icon:@image-url("icons/app.svg");preferred-width:1180px;preferred-height:758px;
  property<length> mini-header-center:22px;
  in property<string> mini-line;
@@ -87,10 +116,28 @@ export component Studio inherits Window {
  property<float> folder-open:root.folders-collapsed ? 0 : 1;
  property<float> list-open:root.playlists-collapsed ? 0 : 1;
  animate folder-open, list-open {duration:root.still ? 0ms : 240ms;easing:cubic-bezier(0.24,0.82,0.28,1);}
- property<length> folder-height:max(1,sources.length)*37px * root.folder-open;
+ property<length> folder-height:(max(1,sources.length) + (root.connect-link ? 1 : 0))*37px * root.folder-open;
  property<length> folder-space:53px + root.folder-height;
  property<length> list-space:max(1,lists.length - 6)*37px * root.list-open;
- property<length> folder-top:393px;
+ in property<bool> nav-custom;
+ in property<[NavigationRow]> nav-rows;
+ in property<bool> nav-home:true;
+ in property<string> home-label:"主页";
+ in property<string> home-icon:"grid";
+ property<length> library-space:root.nav-custom ? root.nav-rows.length*37px + 15px : 343px;
+ property<length> extensions-space:root.widgets-side.length>0 ? 41px + root.widgets-side.length*37px : 0px;
+ in property<int> online-rank:0;
+ property<length> online-extent:root.online-rank<0 ? 0px : root.online-height;
+ in property<int> library-rank:1;
+ property<length> library-extent:root.library-rank<0 ? 0px : root.library-space;
+ in property<int> folders-rank:2;
+ property<length> folders-extent:root.folders-rank<0 ? 0px : root.folder-space;
+ in property<int> lists-rank:3;
+ property<length> lists-extent:root.lists-rank<0 ? 0px : 53px + root.list-space;
+ in property<int> extensions-rank:4;
+ property<length> extensions-extent:root.extensions-rank<0 ? 0px : root.extensions-space;
+ pure function section-offset(rank:int)->length {return (root.online-rank<rank ? root.online-extent : 0px) + (root.library-rank<rank ? root.library-extent : 0px) + (root.folders-rank<rank ? root.folders-extent : 0px) + (root.lists-rank<rank ? root.lists-extent : 0px) + (root.extensions-rank<rank ? root.extensions-extent : 0px);}
+ property<length> folder-top:root.section-offset(root.folders-rank) + 50px;
  property<bool> displaying-source:browser==1 && collection>=0;
  property<bool> all-songs:browser==1 && collection<0 && group=="全部歌曲" && query=="";
  property<bool> has-actions:displaying-source || all-songs;
@@ -103,7 +150,7 @@ export component Studio inherits Window {
  public pure function drop-at(x:length,y:length) -> int {
    if x<0px || x>=root.width || y<0px || y>=root.height || root.active-target()==-2 {return -2;}
    if x<root.side {
-     if root.preferences || root.folders-collapsed || y<side-scroll.y || y>=side-scroll.y+side-scroll.height {return -1;}
+     if root.folders-rank<0 || root.preferences || root.folders-collapsed || y<side-scroll.y || y>=side-scroll.y+side-scroll.height {return -1;}
      let offset=y - side-scroll.y - side-scroll.content-y - root.folder-top;
      if offset>=root.folder-height {return -1;}
      let row=floor((offset + (1 - root.folder-open)*9px)/37px);
@@ -285,11 +332,11 @@ export component Studio inherits Window {
  out property<length> home-card-height:root.home-tile;
  property<length> home-height:root.home-card-height;
  property<length> recent-height:root.albums.length==0 ? 0px : (1 + clamp(root.albums.length - root.grid-span,0,1))*(root.w + 67px);
- property<length> home-end:82px + root.home-scroll + root.home-height + 125px + root.recent-height - 67px;
+ property<length> home-end:82px + root.home-scroll + max(root.feature-size>0px ? root.featured-y + root.home-height + 50px : 0px,root.recent-size>0px ? root.recent-y + root.recent-height - 19px : 0px);
  // Cache just the bounded cover rows, never the scrolling viewport or
  // the glass itself. Screen-size limits also bound the high-DPI backing.
  property<bool> cache-covers:root.underlay && !root.flat-bar && root.width<=3840phx && root.home-height + root.recent-height<=1400phx;
- property<length> grid-end:125px + gridview.content-y + ceil(root.albums.length/root.columns)*(root.w + 73px) - 73px;
+ property<length> grid-end:125px + root.before-content + gridview.content-y + ceil(root.albums.length/root.columns)*(root.w + 73px) - 73px;
  // At the last row, the amount of visible artwork can change by a single
  // pixel or a whole wheel step. Never flip the entire lens at its midline.
  property<length> art-end:root.browser==12 ? root.home-end : root.grid && root.chunks<=1 ? root.grid-end : 0px;
@@ -366,6 +413,34 @@ export component Studio inherits Window {
  in property<bool> widget-page;
  in property<[UiBlock]> widget-blocks;
  in property<int> widget-lines;
+ in property<[UiBlock]> inline-blocks;
+ in property<int> inline-lines;
+ in property<string> inline-heading;
+ in property<int> featured-rank:0;
+ in property<int> recent-rank:1;
+ in property<int> custom-rank:-1;
+ in property<int> content-rank:0;
+ callback inline-event(string,string);
+ property<length> custom-height:root.inline-lines*80px;
+ property<length> feature-size:root.featured-rank<0 || root.albums.length==0 ? 0px : root.home-height + 77px;
+ property<length> recent-size:root.recent-rank<0 || root.albums.length==0 ? 0px : root.recent-height + 77px;
+ property<length> featured-y:(root.recent-rank<root.featured-rank ? root.recent-size : 0px) + (root.custom-rank<root.featured-rank ? root.custom-height : 0px);
+ property<length> recent-y:(root.featured-rank<root.recent-rank ? root.feature-size : 0px) + (root.custom-rank<root.recent-rank ? root.custom-height : 0px);
+ property<length> custom-y:(root.featured-rank<root.custom-rank ? root.feature-size : 0px) + (root.recent-rank<root.custom-rank ? root.recent-size : 0px);
+ property<length> before-content:root.custom-rank<root.content-rank ? root.custom-height : 0px;
+ in property<[UiBlock]> dock-layout;
+ in property<[UiBlock]> cover-layout;
+ in property<[UiBlock]> lyrics-layout;
+ in property<int> cover-lines;
+ in property<int> lyric-lines;
+ in property<string> live-album;
+ in property<string> live-artist;
+ in property<string> plugin-font;
+ callback plugin-action(string,string);
+ callback release-panel();
+ changed widget-key=>{if root.widget-key==""{root.release-panel();}}
+ property<LiveTrack> current-track:{title:root.actual,artist:root.live-artist,album:root.live-album,playing:root.playing,elapsed:root.elapsed,remaining:root.rest,lyric:root.mini-line,translation:root.mini-secondary,art:root.large-art.width>0 && root.page==2 ? root.large-art : root.cover};
+
  property<length> side:page==4 ? 0px : root.skin-width>0 ? min(root.skin-width*1px,max(197px,self.width - 640px)) : clamp(round(self.width*0.19/1px)*1px,197px,238px);
  property<int> grid-count:0;
  property<int> grid-fit:max(3,floor((root.available + 18px)/178px));
@@ -456,15 +531,38 @@ export component Studio inherits Window {
  return reject;}}
  if root.preferences && root.underlay:Rectangle{background:#f7f7f9;}
  Rectangle{visible:root.underlay;x:0;y:0;width:root.side;height:100%;background:root.skin-side;
- Image{source:root.ambient;width:100%;height:100%;image-fit:ImageFit.cover;opacity:0.085;}
- Rectangle{x:parent.width - 1px;width:1px;background:#dedee0;}
+ Image{source:root.ambient;width:100%;height:100%;image-fit:ImageFit.cover;opacity:0.12;}
+ if Skin.ambient-light:Rectangle{width:100%;height:100%;background:@linear-gradient(155deg,#ffffff32,#ffffff07 50%,#a7a4b90d);}
+ Rectangle{x:parent.width - 1px;width:1px;background:#14142614;}
  Image{x:root.chrome ? root.side - 97px : 21px;y:root.chrome ? 19px : 21px;width:root.chrome ? 22px : 29px;height:self.width;source:@image-url("icons/app.svg");}
  T{x:root.chrome ? root.side - 68px : 59px;y:root.chrome ? 12px : 17px;height:36px;text:"Side B";font-weight:800;font-size:root.chrome ? 17px : 22px;letter-spacing:-0.6px;}
  if root.chrome:TitleStrip{immediate:root.direct-drag;grab=>{root.drag-window();}x:6px;y:6px;height:55px;width:parent.width - 6px;zoom=>{root.zoom-window();}}
  Rectangle{visible:!root.preferences;x:0;y:0;width:100%;height:100%;
  Field{x:15px;y:69px;width:parent.width - 30px;search:true;hint:"搜索";dismiss=>{keys.focus();if root.query!=""{root.query="";root.named("search","");}else{root.action("back",0);}}focused=>{if root.query==""{root.action("nav",8);}}text <=> root.query;edited(s)=>{root.named("search",s);}accepted=>{root.action("enter",0);keys.focus();}}
- Nav{x:11px;y:111px;width:parent.width - 24px;title:"主页";active:root.browser==12;icon:"grid";fire=>{keys.focus();root.action("nav",7);}}
- side-scroll:=EdgeScroll{edge:8px;x:8px;y:158px;width:parent.width - 16px;height:parent.height - 219px;content-height:403px + root.folder-space + root.list-space + (root.widgets-side.length>0 ? 41px + root.widgets-side.length*37px : 0px);
+ if root.nav-home:Nav{x:11px;y:111px;width:parent.width - 24px;title:root.home-label;active:root.browser==12;icon:root.home-icon;fire=>{keys.focus();root.action("nav",7);}}
+ side-scroll:=EdgeScroll{edge:8px;x:8px;y:root.nav-home ? 158px : 111px;width:parent.width - 16px;height:parent.height - self.y - 61px;content-height:root.section-offset(6) + 7px;
+ for link[i] in root.source-links:Rectangle{
+   visible:root.online-rank>=0;x:3px;y:root.section-offset(root.online-rank) + i*37px;height:36px;width:root.side - 27px;
+   if self.y + side-scroll.content-y > -74px && self.y + side-scroll.content-y < side-scroll.height + 37px:Rectangle{
+    if link.section:T{x:11px;width:parent.width - 48px;text:link.title;font-size:12px;font-weight:650;color:#777780;}
+    if link.section && link.create:Btn{x:parent.width - 37px;icon:"plus";plain:true;accessible-label:"新建歌单";fire=>{root.source-command("sidebar",i,"");}}
+    if !link.section:Nav{x:0;width:100%;title:link.title;icon:link.icon;
+     active:root.browser==19 && link.mount==root.source-mount && link.key==root.source-key;
+     fire=>{keys.focus();root.source-command("sidebar",i,"");}}
+   }
+ }
+ if root.library-rank>=0 && root.nav-custom:Rectangle{
+ x:0;y:root.section-offset(root.library-rank);width:100%;height:root.library-space;
+ for row[j] in root.nav-rows:Rectangle{
+   x:3px;y:j*37px;width:root.side - 27px;height:36px;
+   if row.route==-1:T{x:11px;width:parent.width - 16px;text:row.title;font-size:12px;font-weight:650;color:Skin.secondary;}
+   if row.route!=-1:Nav{width:100%;title:row.title;icon:row.icon;
+    active:row.route==0 ? root.browser==0 : row.route==1 ? root.browser==10 : row.route==2 ? root.browser==9 : row.route==9 ? root.browser==17 : row.route>=3 && row.route<=6 && root.browser==1 && root.collection<0 && root.query=="" && root.group==["","","","全部歌曲","我喜欢的","最近播放","常听歌曲"][row.route];
+    fire=>{keys.focus();if row.widget!=""{root.widget("sidebar",row.widget);}else{root.action("nav",row.route);}}
+   }
+ }
+ }
+ if root.library-rank>=0 && !root.nav-custom:Rectangle{x:0;y:root.section-offset(root.library-rank);width:100%;height:343px;
  T{x:14px;y:3px;height:25px;text:"资料库";font-size:12px;font-weight:700;color:#808086;}
  for item[i] in ["最近添加","艺人","专辑","全部歌曲","喜欢的歌曲","最近播放","常听歌曲"]:Nav{
  x:3px;y:32px + i*37px;width:root.side - 27px;title:item;icon:["time","artist","album","music","heart","list","star"][i];
@@ -472,11 +570,14 @@ export component Studio inherits Window {
  fire=>{keys.focus();root.action("nav",i);}
  }
  Nav{x:3px;y:291px;width:root.side - 27px;title:"歌词缓存";active:root.browser==17;icon:"lyrics";fire=>{keys.focus();root.action("nav",9);}}
- Rectangle{x:14px;y:343px;height:1px;width:root.side - 48px;background:#dfdfe2;}
- Disclosure{x:14px;y:355px;width:root.side - 80px;title:"音乐文件夹";arrow-x:64px;expanded:!root.folders-collapsed;still:root.still;toggle=>{keys.focus();root.action("toggle-folders",0);}}
- Btn{x:root.side - 60px;y:355px;icon:"plus";plain:true;accessible-label:"添加音乐文件夹";fire=>{keys.focus();root.action("folder",0);}}
- Rectangle{x:0;y:root.folder-top;width:root.side - 16px;height:root.folder-height;clip:true;visible:root.folder-open>0;
-  Rectangle{y:(root.folder-open - 1)*9px;opacity:root.folder-open;height:max(1,root.sources.length)*37px;
+ }
+ if root.folders-rank>=0:Rectangle{x:0;y:root.section-offset(root.folders-rank);width:100%;height:root.folder-space;
+ Rectangle{x:14px;y:0px;height:1px;width:root.side - 48px;background:#dfdfe2;}
+ Disclosure{x:14px;y:12px;width:root.side - 80px;title:"音乐来源";arrow-x:56px;expanded:!root.folders-collapsed;still:root.still;toggle=>{keys.focus();root.action("toggle-folders",0);}}
+ Btn{x:root.side - 60px;y:12px;icon:"plus";plain:true;accessible-label:"添加音乐文件夹";fire=>{keys.focus();root.action("folder",0);}}
+ Rectangle{x:0;y:50px;width:root.side - 16px;height:root.folder-height;clip:true;visible:root.folder-open>0;
+  Rectangle{y:(root.folder-open - 1)*9px;opacity:root.folder-open;height:(max(1,root.sources.length) + (root.connect-link ? 1 : 0))*37px;
+   if root.connect-link:Nav{x:3px;y:max(1,root.sources.length)*37px;width:root.side - 27px;title:"连接音乐来源";icon:"music";fire=>{root.source-command("open",0,"");}}
    if root.sources.length==0:Nav{x:3px;y:0px;width:root.side - 27px;title:"添加文件夹";icon:"folder";fire=>{keys.focus();root.action("folder",0);}}
    for folder[i] in root.sources:Rectangle{x:3px;y:i*37px;width:root.side - 27px;height:36px;
     Nav{width:100%;title:folder.label;badge:folder.count;icon:"folder";active:root.displaying-source && root.collection==i;
@@ -486,17 +587,20 @@ export component Studio inherits Window {
    }
   }
  }
- Rectangle{x:14px;y:343px + root.folder-space;height:1px;width:root.side - 48px;background:#dfdfe2;}
- Disclosure{x:14px;y:355px + root.folder-space;width:root.side - 80px;title:"播放列表";arrow-x:53px;expanded:!root.playlists-collapsed;still:root.still;toggle=>{keys.focus();root.action("toggle-lists",0);}}
- Btn{x:root.side - 60px;y:355px + root.folder-space;icon:"plus";plain:true;accessible-label:"新建播放列表";fire=>{keys.focus();root.named("editor","create");}}
- Rectangle{x:0;y:root.folder-top + root.folder-space;width:root.side - 16px;height:root.list-space;clip:true;visible:root.list-open>0;
+ }
+ if root.lists-rank>=0:Rectangle{x:0;y:root.section-offset(root.lists-rank);width:100%;height:root.lists-extent;
+ Rectangle{x:14px;y:0px;height:1px;width:root.side - 48px;background:#dfdfe2;}
+ Disclosure{x:14px;y:12px;width:root.side - 80px;title:"播放列表";arrow-x:53px;expanded:!root.playlists-collapsed;still:root.still;toggle=>{keys.focus();root.action("toggle-lists",0);}}
+ Btn{x:root.side - 60px;y:12px;icon:"plus";plain:true;accessible-label:"新建播放列表";fire=>{keys.focus();root.named("editor","create");}}
+ Rectangle{x:0;y:50px;width:root.side - 16px;height:root.list-space;clip:true;visible:root.list-open>0;
   Rectangle{y:(root.list-open - 1)*9px;opacity:root.list-open;height:max(1,root.lists.length - 6)*37px;
    if root.lists.length<=6:Btn{x:8px;y:0px;width:148px;text:"新建播放列表";icon:"plus";plain:true;fire=>{keys.focus();root.named("editor","create");}}
    for name[i] in root.lists:Rectangle{x:3px;y:(i - 6)*37px;width:root.side - 27px;height:36px;visible:i>=6;
    Nav{width:100%;title:name;icon:"list";active:root.browser==1 && root.group==name;fire=>{keys.focus();root.named("list",name);}}}
   }
  }
- if root.widgets-side.length>0:Rectangle{x:0;y:401px + root.folder-space + root.list-space;width:root.side - 24px;height:34px+root.widgets-side.length*37px;
+ }
+ if root.extensions-rank>=0 && root.widgets-side.length>0:Rectangle{x:0;y:root.section-offset(root.extensions-rank);width:root.side - 24px;height:34px+root.widgets-side.length*37px;
   T{x:14px;y:0;height:25px;text:"扩展";font-size:12px;font-weight:700;color:#808086;}
   for side-widget[i] in root.widgets-side:Rectangle{x:3px;y:30px + i*37px;width:root.side - 27px;height:36px;
    Nav{width:100%;title:side-widget.title;icon:"plugin";fire=>{keys.focus();root.widget("sidebar",side-widget.key);}}
@@ -505,7 +609,6 @@ export component Studio inherits Window {
    }
   }
  }
-
  }
  Rectangle{x:17px;y:parent.height - 58px;height:1px;width:parent.width - 34px;background:#dedee2;}
  Nav{x:11px;y:parent.height - 47px;width:parent.width - 23px;title:"设置";icon:"settings";fire=>{keys.focus();root.action("page",16);}}
@@ -520,11 +623,45 @@ export component Studio inherits Window {
  }
  Rectangle{visible:root.underlay;cache-rendering-hint:root.expansion>0 && root.underlay && !(root.browser==12 && root.cache-covers);x:root.side + 31px;y:24px;width:parent.width - root.side - 62px;height:parent.height - (root.grid || root.table || root.browser==12 ? 30px : 115px);
  if root.chrome:TitleStrip{immediate:root.direct-drag;grab=>{root.drag-window();}x: -31px;y: -18px;height:57px;width:parent.width + 56px;zoom=>{root.zoom-window();}}
+ if root.browser==19:Rectangle{
+  property<bool> nested:root.source-nested;
+  if self.nested:Btn{x:0;y:8px;icon:"back";muted:true;fire=>{root.source-command("back",0,"");}}
+  T{x:parent.nested ? 39px : 0px;y:0;height:48px;width:max(0px,parent.width - 305px);text:root.inline-heading=="" ? root.source-title : root.inline-heading;font-size:Skin.title;font-weight:800;letter-spacing:-0.7px;}
+  if root.source-actions.rename:Btn{x:parent.width - 261px;y:9px;icon:"edit";muted:true;accessible-label:"重命名歌单";fire=>{root.source-command("rename-current",0,"");}}
+  if root.source-actions.delete:Btn{x:parent.width - 227px;y:9px;icon:"close";muted:true;accessible-label:"删除歌单";fire=>{root.source-command("delete-current",0,"");}}
+  if root.source-actions.unsubscribe:Btn{x:parent.width - 193px;y:9px;icon:"minus";muted:true;accessible-label:"取消收藏";fire=>{root.source-command("unsubscribe-current",0,"");}}
+  if root.source-items.length>0 && root.source-items[0].track:Btn{x:parent.width - 155px;y:9px;width:105px;icon:"play";text:root.source-prev ? "播放本页" : "从头播放";accent:true;fire=>{root.source-command("select",0,"");}}
+  Btn{x:parent.width - 34px;y:9px;icon:"repeat";muted:true;accessible-label:"刷新";fire=>{root.source-command("refresh",0,"");}}
+  if root.source-quality!="":Btn{x:parent.width - 308px;y:46px;width:130px;height:26px;plain:true;text:"音质 · "+root.source-quality;accessible-label:"切换音质，下次播放生效";fire=>{root.source-command("quality",0,"");}}
+  T{x:1px;y:46px;height:24px;width:max(0px,parent.width - (root.source-quality=="" ? 203px : 320px));color:Skin.secondary;font-size:13px;text:root.source-note==" " ? root.source-mount=="" ? "" : "音乐来源" : root.source-note;}
+  if root.source-prev:Btn{x:parent.width - 171px;y:46px;width:82px;height:26px;plain:true;text:"上一页";fire=>{root.source-command("prev",0,"");}}
+  if root.source-more:Btn{x:parent.width - 82px;y:46px;width:82px;height:26px;plain:true;text:"下一页";fire=>{root.source-command("next",0,"");}}
+  if root.source-question=="" && root.inline-lines>0:PluginGrid{
+    x:0;y:root.content-rank<0 || root.before-content>0px ? 82px : parent.height - root.custom-height;
+    width:100%;height:root.custom-height;track:root.current-track;volume:root.volume;position:root.position;panel:true;
+   enter:!root.still;items:root.inline-blocks;lines:root.inline-lines;
+   fire(k,v)=>{root.inline-event(k,v);}
+   adjust(k,n)=>{root.action(k,n);}
+  }
+  if root.source-question=="" && root.source-items.length>0 && root.content-rank>=0:SourceTable{
+    y:82px + root.before-content;height:max(0px,parent.height - 82px - root.custom-height);items:root.source-items;offset:root.source-offset;
+    playing:root.playing;active-path:root.source-playing;mount:root.source-mount;still:root.still;
+    action(op,index)=>{root.source-command(op,index,"");}
+  }
+    if root.source-question!="":Rectangle{
+     x:24px;y:98px;width:parent.width - 48px;height:185px;background:white;border-radius:14px;
+     T{x:20px;y:16px;width:parent.width - 40px;height:45px;wrap:word-wrap;text:root.source-question;font-weight:600;}
+     Rectangle{x:20px;y:68px;width:parent.width - 40px;height:40px;background:#f2f2f5;border-radius:8px;visible:root.source-input;
+      answer:=TextInput{x:10px;width:parent.width - 20px;height:40px;single-line:true;vertical-alignment:center;}}
+     Btn{x:parent.width - 183px;y:127px;width:72px;text:"取消";fire=>{root.source-command("cancel",0,"");}}
+     Btn{x:parent.width - 101px;y:127px;width:82px;text:"确认";red:true;fire=>{root.source-command("confirm",0,answer.text);}}
+    }
+ }
  if root.browser==17:Rectangle{
- T{x:0;y:0;height:46px;text:"歌词缓存";font-size:28px;font-weight:800;}
+ T{x:0;y:0;height:46px;text:"歌词缓存";font-size:Skin.title;font-weight:800;}
  Btn{x:parent.width - 182px;y:9px;width:62px;plain:true;text:root.cache-loading ? "读取中" : "刷新";fire=>{root.action("refresh-lyric-cache",0);}}
  Btn{x:parent.width - 112px;y:9px;width:112px;icon:"folder";text:"打开文件夹";fire=>{root.action("open-lyric-cache",-1);}}
- T{x:1px;y:46px;height:21px;width:parent.width - 2px;color:#737378;font-size:13px;text:root.cache-path;}
+ T{x:1px;y:46px;height:21px;width:parent.width - 2px;color:Skin.secondary;font-size:13px;text:root.cache-path;}
  if root.cache-names.length==0:T{width:100%;horizontal-alignment:center;color:#808086;text:root.cache-loading ? "正在读取…" : root.cache-note;}
  cache-list:=EdgeScroll{edge:31px;y:88px;x:0;width:100%;height:parent.height - 88px;content-height:root.cache-names.length*44px;
  for entry[i] in root.cache-names:Rectangle{x:0;y:i*44px;height:44px;width:root.width - root.side - 62px;
@@ -533,7 +670,7 @@ export component Studio inherits Window {
  Icon{x:12px;width:17px;height:17px;ink:#737378;name:"lyrics";}
  property<bool> confirming:root.deleting-cache==entry.name;
  T{x:40px;y:entry.origin=="" ? 0px : 2px;height:entry.origin=="" ? 44px : 22px;width:parent.width - 282px;font-size:13px;text:entry.name;}
- if entry.origin!="":T{x:40px;y:23px;height:17px;width:parent.width - 282px;color:#737378;font-size:11px;text:entry.origin;}
+ if entry.origin!="":T{x:40px;y:23px;height:17px;width:parent.width - 282px;color:Skin.secondary;font-size:11px;text:entry.origin;}
  if !root.cache-loading && entry.index>=0 && root.cache-sources.length>0 && root.deleting-cache!=entry.name:Btn{x:parent.width - 236px;width:74px;plain:true;text:"选来源…";fire=>{root.cache-picker=i;}}
  if !root.cache-loading && (entry.retry || root.deleting-cache==entry.name):Btn{x:parent.width - 160px;width:80px;plain:true;text:parent.confirming ? "取消" : "重新拉取";fire=>{if parent.confirming {root.deleting-cache="";} else {root.action("retry-lyric-cache",i);}}}
  if !root.cache-loading:Btn{x:parent.width - 80px;width:78px;plain:true;text:parent.confirming ? "确认删除" : "删除";fire=>{if parent.confirming {root.action("delete-lyric-cache",i);} else {root.deleting-cache=entry.name;}}}
@@ -570,9 +707,9 @@ export component Studio inherits Window {
  }
  if root.browser==12:Rectangle{
  Rectangle{
- T{x:0;y:0;height:50px;text:"主页";font-size:31px;font-weight:800;}
+ T{x:0;y:0;height:50px;text:root.inline-heading=="" ? "主页" : root.inline-heading;font-size:31px;font-weight:800;}
  if root.home-tools.length>0:Btn{x:parent.width - 155px;y:8px;width:150px;icon:"plugin";text:root.home-tools.length>1 ? "扩展" : root.home-tools[0].title;fire=>{root.widget("home","");}}
- if root.albums.length==0:Rectangle{
+ if root.albums.length==0 && root.inline-lines==0:Rectangle{
   y:54px;height:parent.height - 145px;
   Rectangle{width:88px;height:88px;y:parent.height*0.37 - 58px;border-radius:22px;background:@linear-gradient(145deg,#ff6981,#ec214a 60%,#d81842);drop-shadow-color:#ec244832;drop-shadow-blur:23px;drop-shadow-offset-y:7px;
    Icon{name:"music";width:46px;height:46px;ink:white;}
@@ -584,21 +721,25 @@ export component Studio inherits Window {
    Btn{x:174px;width:126px;height:36px;border-radius:18px;text:"管理插件";icon:"plugin";fire=>{root.action("page",15);}}
   }
  }
- if root.albums.length>0:EdgeScroll{
+ if root.albums.length>0 || root.inline-lines>0:EdgeScroll{
  edge:31px;content-y <=> root.home-scroll;
  x:0;y:58px;width:100%;height:parent.height - 58px;
 
- content-height:root.home-height + 225px + root.recent-height;
- T{x:0;y:0;height:42px;text:root.skin-heading;font-size:21px;font-weight:700;}
+ content-height:root.feature-size + root.recent-size + root.custom-height + 71px;
+ if root.inline-lines>0:PluginGrid{x:0;y:root.custom-y;width:100%;height:root.custom-height;track:root.current-track;volume:root.volume;position:root.position;panel:true;
+   enter:!root.still;items:root.inline-blocks;lines:root.inline-lines;
+   fire(k,v)=>{root.inline-event(k,v);}
+   adjust(k,n)=>{root.action(k,n);}}
+ if root.feature-size>0px:T{x:0;y:root.featured-y;height:42px;text:root.skin-heading;font-size:21px;font-weight:700;}
  for idx[i] in root.picks:Rectangle{
  property<Tile> a:root.albums[idx];
- property<bool> in-layout:i<root.home-cols;
+ property<bool> in-layout:root.feature-size>0px && i<root.home-cols;
  opacity:self.in-layout ? 1 : 0;
  animate opacity{duration:root.flow-shelf ? 200ms : 0ms;easing:ease-out;}
  visible:self.opacity>0.001;
 
  cache-rendering-hint:root.cache-covers;
- x:round(i*(root.home-tile + 18px)/1px)*1px;y:50px;width:root.home-tile;height:self.width;
+ x:round(i*(root.home-tile + 18px)/1px)*1px;y:root.featured-y + 50px;width:root.home-tile;height:self.width;
  border-radius:root.skin-radius*1px;clip:true;background:#eeeef0;
  property<float> grow:featurehit.has-hover || play.has-hover ? 1.035 : 1;
  animate grow {duration:root.still ? 0ms : 270ms;easing:ease-out;}
@@ -612,9 +753,9 @@ export component Studio inherits Window {
  play:=TouchArea{enabled:parent.in-layout;x:parent.width - 50px;y:12px;width:38px;height:38px;mouse-cursor:pointer;clicked=>{root.action("tile-play",idx);}
  Rectangle{opacity:featurehit.has-hover || play.has-hover ? 1 : 0;animate opacity{duration:160ms;}border-radius:19px;background:#ffffffda;Icon{name:"play";}}}
  }
- T{x:0;y:root.home-height + 77px;height:40px;text:"最近添加";font-size:21px;font-weight:700;}
- Btn{x:root.width - root.side - 166px;y:root.home-height + 81px;text:"查看全部";plain:true;fire=>{root.action("nav",0);}}
- Rectangle{x:0;y:root.home-height + 125px;width:100%;height:root.recent-height;clip:true;cache-rendering-hint:root.cache-covers;
+ if root.recent-size>0px:T{x:0;y:root.recent-y;height:40px;text:"最近添加";font-size:21px;font-weight:700;}
+ if root.recent-size>0px:Btn{x:root.width - root.side - 166px;y:root.recent-y + 4px;text:"查看全部";plain:true;fire=>{root.action("nav",0);}}
+ Rectangle{visible:root.recent-size>0px;x:0;y:root.recent-y + 48px;width:100%;height:root.recent-height;clip:true;cache-rendering-hint:root.cache-covers;
  for a[i] in root.albums:Rectangle{
  // Separate row instances let a cover exit and enter concurrently.
  visible:i<ceil(root.grid-span)*2;
@@ -637,14 +778,21 @@ export component Studio inherits Window {
  }
  }
 
- Rectangle{visible:root.grid || root.table;height:parent.height - (root.chunks>1 ? 94px : 0px);y:0;
+ if (root.grid || root.table) && root.inline-lines>0:PluginGrid{
+   x:0;y:root.content-rank<0 || root.before-content>0px ? 0px : parent.height - root.custom-height - 98px;
+   width:100%;height:root.custom-height;track:root.current-track;volume:root.volume;position:root.position;panel:true;
+   enter:!root.still;items:root.inline-blocks;lines:root.inline-lines;
+   fire(k,v)=>{root.inline-event(k,v);}
+   adjust(k,n)=>{root.action(k,n);}
+ }
+ Rectangle{visible:(root.grid || root.table) && root.content-rank>=0;height:max(0px,parent.height - (root.chunks>1 ? 94px : 0px) - root.custom-height - (root.custom-height>0px && root.before-content==0px ? 98px : 0px));y:root.before-content;
  property<length> offset:root.browser==11 ? 106px : 0px;
  if root.browser==11:Art{x:0;y:1px;width:163px;height:163px;pic:root.hero;}
  if root.browser==11:T{x:185px;y:58px;height:24px;width:parent.width - 200px;color:#ec264b;font-size:17px;text:root.detail-by;}
  if root.browser==11:Btn{x:parent.width - 94px;y:4px;icon:"back";text:"返回";plain:true;fire=>{root.action("back",0);}}
  property<bool> selecting:root.table && root.marks>0;
  property<length> toolbar:root.browser==11 ? 287px : self.selecting ? 340px : root.has-actions ? 358px : 250px;
- T{x:root.browser==11 ? 185px : 0px;y:root.browser==11 ? 11px : 0px;height:46px;width:parent.width - parent.toolbar - 16px;text:root.heading;font-size:28px;font-weight:800;letter-spacing:-0.7px;}
+ T{x:root.browser==11 ? 185px : 0px;y:root.browser==11 ? 11px : 0px;height:46px;width:parent.width - parent.toolbar - 16px;text:root.inline-heading=="" ? root.heading : root.inline-heading;font-size:Skin.title;font-weight:800;letter-spacing:-0.7px;}
  T{x:root.browser==11 ? 186px : 1px;y:root.browser==11 ? 87px : 46px;height:21px;width:parent.width - (root.browser==11 ? 202px : 12px);text:parent.selecting ? "已选择 " + root.marks + " 首歌曲" : root.subtitle;font-size:13px;color:#777780;}
  if !self.selecting:Btn{x:root.browser==11 ? 185px : parent.width - parent.toolbar;y:root.browser==11 ? 129px : 13px;width:101px;text:"播放全部";icon:"play";sz:13px;accent:true;fire=>{root.action("all",0);}}
  if !self.selecting:Btn{x:root.browser==11 ? 295px : parent.width - parent.toolbar + 109px;y:root.browser==11 ? 129px : 13px;width:101px;text:"随机播放";icon:"shuffle";sz:15px;accent:true;fire=>{root.action("random",0);}}
@@ -680,19 +828,14 @@ export component Studio inherits Window {
  }
 
  Rectangle{visible:root.table && root.songs.length>0;x:0;y:82px + parent.offset;width:100%;height:parent.height - parent.offset - (root.chunks>1 ? 120px : 82px);
- for k[i] in ["歌曲","艺人","专辑","时长"]:T{x:[root.marks>0 ? 83px : 56px,(parent.width - 14px) * 0.39,(parent.width - 14px) * 0.60,parent.width - 119px][i];y:0;height:36px;width:110px;font-size:12px;font-weight:600;color:#737378;text:k;}
- tableview:=EdgeScroll{edge:31px;property<float> last:root.scroll-test;changed last=>{self.content-y=-max(0px,self.content-height - self.height)*self.last;}x:0;y:38px;height:parent.height - 38px;width:100%;content-height:102px + root.songs.length*53px;
- for song[i] in root.songs:Rectangle{x:0;y:i*53px;width:root.width - root.side - 76px;height:53px;
+ for k[i] in ["歌曲","艺人","专辑","时长"]:T{x:[root.marks>0 ? 83px : 56px,(parent.width - 14px) * 0.39,(parent.width - 14px) * 0.60,parent.width - 119px][i];y:0;height:36px;width:110px;font-size:12px;font-weight:600;color:Skin.secondary;text:k;}
+ tableview:=EdgeScroll{edge:31px;property<float> last:root.scroll-test;changed last=>{self.content-y=-max(0px,self.content-height - self.height)*self.last;}x:0;y:38px;height:parent.height - 38px;width:100%;content-height:102px + root.songs.length*Skin.row;
+ for song[i] in root.songs:Rectangle{x:0;y:i*Skin.row;width:root.width - root.side - 76px;height:Skin.row;
  // Keep the three nearest rows at either end for smooth scrolling.
  // Off-screen artwork and text need no widgets until they approach the viewport.
  if self.y + tableview.content-y > -212px && self.y + tableview.content-y < tableview.height + 159px:Rectangle{
   property<length> inset:root.marks>0 ? 27px : 0px;
-  Rectangle{x:0;y:1px;width:100%;height:parent.height - 2px;border-radius:9px;
-   background:song.selected ? (hit.has-hover ? #e5e7ec : #eff0f4) : hit.has-hover ? #f2f2f6 : transparent;
-   border-width:song.focused && !song.selected ? 1.2px : 0px;border-color:#a9a9b2;
-   animate background {duration:root.still ? 0ms : 115ms;easing:ease-out;}
-  }
-  if !song.selected && !hit.has-hover:Rectangle{x:56px + parent.inset;y:parent.height - 0.8px;height:0.8px;width:parent.width - self.x - 12px;background:#ececf0;}
+  ListSurface{hovered:hit.has-hover;selected:song.selected;focused:song.focused;still:root.still;inset:56px + parent.inset;}
   Art{x:9px + parent.inset;width:36px;height:36px;pic:song.art;border-radius:6px;}
   if song.active:Rectangle{x:9px + parent.inset;width:36px;height:36px;border-radius:6px;background:#10101477;
    Icon{name:root.playing ? "vol" : "pause";width:16px;height:16px;ink:white;}
@@ -700,7 +843,7 @@ export component Studio inherits Window {
   T{x:56px + parent.inset;width:parent.width * 0.39 - (song.words ? 92px : 66px) - parent.inset;text:song.title;color:song.active ? #df2146 : #202024;font-weight:song.active || song.selected ? 600 : 500;font-size:13px;}
   T{x:parent.width * 0.39;width:parent.width * 0.2;text:song.artist;color:#606068;font-size:13px;}
   T{x:parent.width * 0.6;width:parent.width * 0.4 - 122px;text:song.album;color:#68686d;font-size:13px;}
-  T{x:parent.width - 105px;width:48px;text:song.sub;color:#737378;font-size:12px;}
+  T{x:parent.width - 105px;width:48px;text:song.sub;color:Skin.secondary;font-size:12px;}
   hit:=TouchArea{
    property<int> selection;
    mouse-cursor:pointer;
@@ -762,7 +905,12 @@ export component Studio inherits Window {
   sources=>{root.show-sources();}
  }
  }
- GlassPill{media-coverage:root.art-coverage;flat:root.flat-bar;visible:root.underlay;x:root.dock-x;y:root.dock-y;width:root.dock-w;
+ if root.underlay && root.dock-layout.length>0:GlassPill{
+    x:root.dock-x;y:root.dock-y;width:root.dock-w;media-coverage:root.art-coverage;flat:root.flat-bar || Skin.material=="solid";
+    PluginGrid{x:12px;width:parent.width - 24px;height:100%;compact:true;light:root.over-art;items:root.dock-layout;track:root.current-track;volume:root.volume;position:root.position;
+    fire(k,v)=>{root.plugin-action(k,v);} adjust(k,n)=>{root.action(k,n);}}
+ }
+ GlassPill{media-coverage:root.art-coverage;flat:root.flat-bar;visible:root.underlay && root.dock-layout.length==0;x:root.dock-x;y:root.dock-y;width:root.dock-w;
  Rectangle{border-radius:32px;clip:true;
  TouchArea{}
  Btn{adaptive:!root.over-art && !root.on-paper;light-ink:root.over-art;x:12px;icon:root.mode-icon;bare:true;accessible-label:"播放顺序 · "+root.mode;fire=>{root.action("mode",0);}}
@@ -791,7 +939,12 @@ export component Studio inherits Window {
  if root.field.width>0:Image{source:root.field;image-fit:fill;width:100%;height:100%;opacity:root.blend;}
  if root.field.width==0:Rectangle{background:#333336;opacity:root.blend;}
  if root.panel:TouchArea{clicked=>{root.panel=false;}}
- Rectangle{
+ if root.lyric-lines>0 && root.lyrics-visible:PluginGrid{
+    x:parent.width*0.5;y:parent.height*0.14;width:root.text-w;height:parent.height*0.72;opacity:root.expansion;
+    light:true;lines:root.lyric-lines;items:root.lyrics-layout;track:root.current-track;volume:root.volume;position:root.position;
+    fire(k,v)=>{root.plugin-action(k,v);} adjust(k,n)=>{root.action(k,n);}
+ }
+ if root.lyric-lines==0:Rectangle{
   // Each cue already has a tight coverage mask. Share the easing clock
   // and fade the masks directly instead of flattening the whole column.
   property<float> reveal:root.lyrics-visible && root.verses.length>0 ? root.expansion : 0;
@@ -815,10 +968,14 @@ export component Studio inherits Window {
  height:self.width;
  border-radius:root.deck-w*0.026;background:#ffffff0c;
  drop-shadow-blur:self.width*0.095;drop-shadow-offset-y:self.width*0.035;drop-shadow-color:root.playing ? #00000052 : #00000027;
- if root.large-art.width>0:Art{width:100%;height:100%;pic:root.large-art;border-radius:parent.border-radius;}
- if root.outgoing.width>0 && root.dissolve<1:Art{width:100%;height:100%;pic:root.outgoing;border-radius:parent.border-radius;opacity:1 - root.dissolve;}
- if root.large-art.width==0:Icon{name:"music";width:47%;height:47%;ink:#ffffff26;}
- TouchArea{mouse-cursor:pointer;clicked=>{root.toggle-words();}}
+ if root.cover-lines>0 && root.expansion>0.5:PluginGrid{
+    width:100%;height:100%;light:true;lines:root.cover-lines;items:root.cover-layout;track:root.current-track;volume:root.volume;position:root.position;
+    fire(k,v)=>{root.plugin-action(k,v);} adjust(k,n)=>{root.action(k,n);}
+ }
+ if (root.cover-lines==0 || root.expansion<=0.5) && root.large-art.width>0:Art{width:100%;height:100%;pic:root.large-art;border-radius:parent.border-radius;}
+ if root.cover-lines==0 && root.outgoing.width>0 && root.dissolve<1:Art{width:100%;height:100%;pic:root.outgoing;border-radius:parent.border-radius;opacity:1 - root.dissolve;}
+ if root.cover-lines==0 && root.large-art.width==0:Icon{name:"music";width:47%;height:47%;ink:#ffffff26;}
+ if root.cover-lines==0:TouchArea{mouse-cursor:pointer;clicked=>{root.toggle-words();}}
  }
  Rectangle{x:root.center-x - self.width/2;y:root.meta-y + 20px*(1 - root.expansion);width:root.deck-w;height:root.height*0.18;opacity:root.expansion;
  property<length> msg:clamp(16px,root.height*0.0225,32px);
@@ -977,7 +1134,7 @@ if page==4:Rectangle{
  }
  if root.inspector!="" && root.page==15:Rectangle{
   background:#10101632;TouchArea{clicked=>{root.inspector="";}}
-  Rectangle{width:486px;height:184px + 45px*root.domains.length;border-radius:22px;backdrop-blur:17px;background:#fffffff5;drop-shadow-color:#08082032;drop-shadow-blur:42px;drop-shadow-offset-y:14px;TouchArea{}
+  Rectangle{width:486px;height:184px + 45px*root.domains.length;border-radius:22px;backdrop-blur:17px;background:#fafafbd6;drop-shadow-color:#08082032;drop-shadow-blur:42px;drop-shadow-offset-y:14px;TouchArea{}
     T{x:24px;y:22px;height:31px;width:parent.width - 82px;font-size:19px;font-weight:700;text:root.permission-title;}
     Btn{x:parent.width - 52px;y:20px;icon:"close";fire=>{root.inspector="";}}
     T{x:24px;y:58px;width:parent.width - 48px;height:58px;color:#616169;text:root.permission-text;wrap:word-wrap;}
@@ -1002,7 +1159,7 @@ if page==4:Rectangle{
    property<length> choices:!self.adding || root.editable-lists.length==0 ? 0px : 39px + min(4,root.editable-lists.length)*36px;
    width:424px;height:(self.deleting ? 194px : 218px) + self.choices;
    y:(parent.height - self.height)/2 + (1 - root.modal)*14px;
-   border-radius:22px;background:#fafafcf5;backdrop-blur:16px;border-color:#ffffffc8;border-width:0.8px;
+   border-radius:22px;background:#fafafcd5;backdrop-blur:16px;border-color:#ffffffc8;border-width:0.8px;
    drop-shadow-color:#14142436;drop-shadow-blur:32px;drop-shadow-offset-y:12px;
    TouchArea{}
    T{x:25px;y:20px;width:parent.width - 50px;height:30px;font-size:19px;font-weight:650;
@@ -1065,12 +1222,21 @@ if page==4:Rectangle{
   }
  }
  if root.widget-key!="":Rectangle{
+  property<bool> entered:false;
+  property<float> phase:self.entered || root.still || Skin.motion=="none" ? 1 : 0;
+  animate phase{duration:root.still ? 0ms : Skin.motion-ms*1ms;easing:ease-out;}
+  Timer{interval:1ms;running:!parent.entered;triggered=>{parent.entered=true;}}
   background:#0d0b1a45;TouchArea{clicked=>{root.widget-key="";}}
-  Rectangle{width:root.widget-page ? min(940px,root.width - 68px) : 478px;height:root.widget-page ? root.height - 70px : min(root.height - 48px,258px + root.widget-rows.length*36px + (root.widget-choices.length>1 ? 43px : 0px));
-   border-radius:24px;backdrop-blur:16px;background:#fffffff3;border-width:1px;border-color:#ffffffda;drop-shadow-blur:32px;drop-shadow-color:#16102142;drop-shadow-offset-y:10px;
+  Rectangle{width:root.widget-page ? min(940px,root.width - 68px) : 478px;height:root.widget-page ? root.height - 70px : min(root.height - 48px,258px + root.widget-lines*92px + root.widget-rows.length*36px + (root.widget-choices.length>1 ? 43px : 0px));
+   property<float> travel:Skin.motion=="spring" ? (1 - parent.phase)*Math.cos(parent.phase*245deg) : Skin.motion=="slide" ? 1 - parent.phase : 0;
+   x:(parent.width - self.width)/2;y:(parent.height - self.height)/2 + 22px*self.travel;
+   opacity:parent.phase;
+   border-radius:Skin.plugin-radius;backdrop-blur:Skin.material=="glass" ? 16px : 0px;
+   background:Skin.material=="solid" ? root.skin-canvas : Skin.material=="tint" ? root.skin-canvas.mix(Skin.accent,0.96) : #f8f8fbd6;
+   border-width:1px;border-color:#ffffffda;drop-shadow-blur:Skin.plugin-shadow;drop-shadow-color:#16102142;drop-shadow-offset-y:10px;
    TouchArea{}
-   Icon{x:26px;y:23px;width:19px;height:19px;ink:#e62b4d;name:"plugin";}
-   T{x:54px;y:18px;height:30px;width:300px;text:"界面扩展";font-size:13px;font-weight:600;color:#d82649;}
+   Icon{x:26px;y:23px;width:19px;height:19px;ink:Skin.accent;name:"plugin";}
+   T{x:54px;y:18px;height:30px;width:300px;text:"界面扩展";font-size:13px;font-weight:600;color:Skin.accent;}
    Btn{x:parent.width - 53px;y:17px;icon:"close";fire=>{root.widget-key="";}}
    if root.widget-choices.length>1:ScrollView{x:23px;y:54px;width:parent.width - 46px;height:42px;content-width:root.widget-choices.length*145px;vertical-scrollbar-policy:always-off;
     for which[i] in root.widget-choices:Btn{x:i*145px;y:0;width:136px;chosen:which.key==root.widget-key;text:which.title;fire=>{root.widget(root.widget-target,which.key);}}
@@ -1078,12 +1244,10 @@ if page==4:Rectangle{
    EdgeScroll{x:26px;y:root.widget-choices.length>1 ? 104px : 61px;width:parent.width - 52px;height:parent.height - self.y - 80px;content-height:96px + root.widget-lines*92px + root.widget-rows.length*36px;
     T{x:0;y:0;height:36px;width:100%;font-size:22px;font-weight:700;text:root.widget-title;}
     T{x:0;y:41px;height:50px;vertical-alignment:top;width:100%;color:#676770;wrap:word-wrap;text:root.widget-summary;}
-    for block in root.widget-blocks:Rectangle{
-     x:parent.width*block.col/12;y:86px + block.line*92px;width:max(1px,parent.width*block.span/12 - 10px);height:82px;border-radius:15px;background:Skin.accent.transparentize(94%);clip:true;
-     T{x:16px;y:9px;width:parent.width - 28px;height:24px;color:#6d6879;font-size:13px;text:block.kind=="volume" ? "音量" : block.kind=="progress" ? "播放进度" : block.label;}
-     if block.kind=="metric" || block.kind=="text":T{x:16px;y:33px;width:parent.width - 28px;height:40px;font-size:block.kind=="metric" ? 22px : 14px;font-weight:block.kind=="metric" ? 700 : 500;text:block.value;}
-     if block.kind=="volume" || block.kind=="progress":Bar{continuous:block.kind=="volume";x:19px;y:43px;width:max(1px,parent.width - 38px);ink:Skin.accent;ratio:block.kind=="volume" ? root.volume : root.position;
-      seek(v)=>{if block.kind=="volume"{root.action("volume",round(v*100));}else{root.action("seek",round(v*1000));}}}
+    if root.widget-lines>0:PluginGrid{
+        x:0;y:86px;width:100%;height:root.widget-lines*92px;lines:root.widget-lines;
+        items:root.widget-blocks;panel:true;track:root.current-track;volume:root.volume;position:root.position;
+    fire(k,v)=>{root.plugin-action(k,v);} adjust(k,n)=>{root.action(k,n);}
     }
     for row[i] in root.widget-rows:Rectangle{x:0;y:96px + root.widget-lines*92px + i*36px;height:36px;width:100%;
      Rectangle{y:0;height:1px;background:#dcdce080;}
@@ -1149,6 +1313,33 @@ if page==4:Rectangle{
    T{x:25px;y:86px;height:54px;width:parent.width - 50px;wrap:word-wrap;color:#45454b;text:"只从播放器移除这个集合。磁盘上的歌曲、封面和歌词都会保留，之后可以重新添加。";}
    Btn{x:209px;y:165px;text:"取消";fire=>{root.source-dialog=1;}}
    Btn{x:311px;y:165px;width:122px;text:"移除集合";red:true;fire=>{root.source-dialog=0;root.named("detach",root.detach-path);}}
+  }
+ }
+ if root.source-open:Rectangle {
+  background:#0d112237;
+  TouchArea{clicked=>{root.source-command("close",0,"");}}
+  Rectangle{
+    x:(parent.width - self.width)/2;y:(parent.height - self.height)/2;
+    width:min(574px,parent.width - 40px);height:min(524px,parent.height - 72px);
+    background:#f9f9fb;border-radius:21px;drop-shadow-color:#10173525;drop-shadow-blur:32px;
+    TouchArea{}
+    Btn{x:14px;y:16px;width:60px;text:"返回";fire=>{root.source-command("back",0,"");}}
+    T{x:84px;y:16px;height:32px;width:parent.width - 215px;font-size:18px;font-weight:700;text:root.source-title;}
+    if root.source-connected:Btn{x:parent.width - 135px;y:16px;width:70px;text:"断开";fire=>{root.source-command("logout",0,"");}}
+    Btn{x:parent.width - 51px;y:16px;icon:"close";fire=>{root.source-command("close",0,"");}}
+    T{x:23px;y:57px;height:30px;width:parent.width - 46px;font-size:13px;color:#707078;text:root.source-note;}
+    if root.source-auth:Image{width:220px;height:220px;x:(parent.width - self.width)/2;y:107px;source:root.source-code;image-rendering:pixelated;}
+    if !root.source-auth && root.source-question=="":EdgeScroll{
+     x:13px;y:94px;width:parent.width - 26px;height:parent.height - 150px;content-height:root.source-items.length*51px;
+     for item[i] in root.source-items:Rectangle{
+      y:i*51px;height:49px;width:parent.width - 10px;
+      background:area.has-hover ? Skin.hover : #ffffff;border-radius:10px;
+      T{x:14px;y:item.detail=="" ? 12px : 4px;width:parent.width - 166px;height:24px;font-weight:600;text:item.title;}
+      T{x:14px;y:26px;width:parent.width - 166px;height:19px;font-size:12px;color:#737379;text:item.detail;}
+      area:=TouchArea{enabled:!root.source-busy;mouse-cursor:pointer;clicked=>{root.source-command("select",i,"");}}
+      if item.account:Btn{x:parent.width - 84px;y:9px;width:72px;height:30px;text:"断开";fire=>{root.source-command("disconnect",i,"");}}
+     }
+    }
   }
  }
  if root.chrome:WindowLights {

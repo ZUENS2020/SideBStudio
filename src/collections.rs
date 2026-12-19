@@ -99,7 +99,7 @@ impl Deck {
         }
         self.repair_queue();
         self.refresh();
-        if let Err(e) = self.write("tracks", &self.tracks) {
+        if let Err(e) = self.write("tracks", &self.tracks.local) {
             self.error = e.to_string();
         }
         self.save();
@@ -332,7 +332,7 @@ mod tests {
         let mut d = Deck::load(Connection::open(&db).unwrap());
         assert!(d.s.roots.is_empty() && d.view.is_empty());
         d.add_collections(vec![path(&nested)]);
-        d.install(scan(d.s.roots.clone(), d.tracks.clone()));
+        d.install(scan(d.s.roots.clone(), d.tracks.to_vec()));
         assert_eq!(d.view, [id]);
         d.select(FAV);
         assert_eq!(d.view, [id]);

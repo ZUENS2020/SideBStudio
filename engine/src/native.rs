@@ -1,6 +1,7 @@
 use crate::media::Result;
 use rodio::{Source, source::SeekError};
 use std::time::Duration;
+pub use symphonia::core::io::MediaSource;
 use symphonia::core::{
     audio::SampleBuffer,
     codecs::{CodecParameters, Decoder},

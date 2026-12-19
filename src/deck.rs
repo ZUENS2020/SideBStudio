@@ -35,7 +35,8 @@ pub struct Session {
     pub rules: BTreeMap<String, String>,
 }
 pub struct Deck {
-    pub tracks: Vec<Track>,
+    pub tracks: crate::catalog::Catalog,
+    pub window: crate::source_queue::Window,
     pub s: Session,
     pub view: Vec<usize>,
     pub collections: Vec<Vec<usize>>,
@@ -46,6 +47,7 @@ pub struct Deck {
     pub audio: Option<Audio>,
     pub loader: Option<std::sync::mpsc::Sender<Open>>,
     ticket: u64,
+    transfer: Option<crate::streaming::Cancel>,
     restored_ticket: Option<u64>,
     original_track: Option<usize>,
     pending: Option<(usize, bool)>,
@@ -204,7 +206,7 @@ impl Deck {
             s.roots.push(library);
         }
         for t in &mut tracks {
-            if !supported(t.path.as_ref()) {
+            if t.path.starts_with(crate::provider::PREFIX) || !supported(t.path.as_ref()) {
                 t.offline = true;
             }
         }
@@ -231,7 +233,8 @@ impl Deck {
         let mut d = Self {
             original_track: s.queue.get(s.cursor).copied(),
             restored_ticket: None,
-            tracks,
+            tracks: tracks.into(),
+            window: Default::default(),
             s,
             view: vec![],
             collections: Vec::new(),
@@ -242,6 +245,7 @@ impl Deck {
             audio: None,
             loader: None,
             ticket: 0,
+            transfer: None,
             pending: None,
             gains,
             error: String::new(),
@@ -274,7 +278,26 @@ impl Deck {
         Ok(())
     }
     pub fn save(&mut self) {
-        if let Err(e) = self.write("session", &self.s) {
+        // A remote queue has no meaning after the account session ends.
+        let remote = self
+            .s
+            .queue
+            .first()
+            .is_some_and(|&i| crate::catalog::online(i));
+        let snapshot = remote.then(|| {
+            (
+                std::mem::take(&mut self.s.queue),
+                std::mem::take(&mut self.s.cursor),
+                std::mem::take(&mut self.s.pos),
+            )
+        });
+        let saved = self.write("session", &self.s);
+        if let Some((queue, cursor, pos)) = snapshot {
+            self.s.queue = queue;
+            self.s.cursor = cursor;
+            self.s.pos = pos;
+        }
+        if let Err(e) = saved {
             self.error = e.to_string()
         }
     }
@@ -282,7 +305,7 @@ impl Deck {
         if let Err(e) = self.write("tracks", &t) {
             self.error = e.to_string()
         }
-        self.tracks = t;
+        self.tracks.local = t;
         self.index_collections();
         self.repair_queue();
         self.refresh();
@@ -305,6 +328,9 @@ impl Deck {
         if current != self.current() {
             self.s.pos = 0.;
             self.pending = None;
+            if let Some(previous) = self.transfer.take() {
+                previous.stop();
+            }
             self.audio = None;
         }
         self.bag.clear();
@@ -315,7 +341,7 @@ impl Deck {
             .queue
             .get(self.s.cursor)
             .copied()
-            .filter(|i| *i < self.tracks.len())
+            .filter(|i| self.tracks.get(*i).is_some())
     }
     pub fn preview(&self) -> Option<usize> {
         self.view.get(self.focus).copied()
@@ -413,6 +439,9 @@ impl Deck {
         if k.is_empty() || (k != FAV && LISTS.contains(&k)) {
             return;
         }
+        if self.tracks[i].path.starts_with(crate::provider::PREFIX) {
+            return;
+        }
         let list = self.s.lists.entry(k.into()).or_default();
         if remove {
             list.retain(|x| *x != i)
@@ -444,15 +473,75 @@ impl Deck {
         self.audio
             .as_ref()
             .filter(|_| self.playing())
-            .map(|a| self.offset + a.sink.get_pos().as_secs_f32())
+            .map(|a| self.offset + a.elapsed())
             .unwrap_or(self.s.pos)
+    }
+    pub fn favorite(&self, id: usize) -> bool {
+        let Some(t) = self.tracks.get(id) else {
+            return false;
+        };
+        if let Some((mount, track)) = crate::provider::split(&t.path) {
+            return crate::provider::session(mount).is_some_and(|s| s.liked(track));
+        }
+        self.s.lists.get(FAV).is_some_and(|l| l.contains(&id))
+    }
+    pub fn index_online(&mut self, items: Vec<Track>) -> Vec<usize> {
+        items.into_iter().map(|t| self.tracks.insert(t)).collect()
+    }
+    pub fn prune_online(&mut self) {
+        if !self.tracks.has_remote() {
+            return;
+        }
+        let mounts: std::collections::HashSet<_> = crate::provider::accounts()
+            .into_iter()
+            .map(|(k, _)| k)
+            .collect();
+        let previous = self.current();
+        self.tracks
+            .prune(|path| crate::provider::split(path).is_some_and(|(m, _)| mounts.contains(m)));
+        if previous.is_some_and(|i| self.tracks.get(i).is_none()) {
+            if let Some(previous) = self.transfer.take() {
+                previous.stop();
+            }
+            self.window.clear();
+            self.audio = None;
+            self.pending = None;
+            self.s.pos = 0.;
+        }
+        self.repair_queue();
+        self.refresh();
+    }
+    pub fn play_source(&mut self, items: Vec<Track>, index: usize) -> Result<()> {
+        if index >= items.len()
+            || items
+                .iter()
+                .any(|t| crate::provider::split(&t.path).is_none())
+        {
+            return Err("来源曲目无效".into());
+        }
+        let ids = self.index_online(items);
+        self.start(ids[index], 0.)?;
+        self.window.clear();
+        self.s.queue = ids;
+        if self.kind == "播放队列" {
+            self.refresh()
+        }
+        self.s.cursor = index;
+        self.bag.clear();
+        self.back.clear();
+        self.save();
+        Ok(())
     }
     pub fn play_view(&mut self, i: usize) -> Result<()> {
         if i >= self.view.len() {
             return Ok(());
         }
         self.start(self.view[i], 0.)?;
+        self.window.clear();
         self.s.queue = self.view.clone();
+        if !crate::catalog::online(self.s.queue[i]) && self.tracks.has_remote() {
+            self.tracks.prune(|_| false);
+        }
         self.s.cursor = i;
         self.focus = i;
         self.bag.clear();
@@ -466,7 +555,15 @@ impl Deck {
         // A replay (including repeat-one) gets a fresh attempt. Audio
         // completion and regular UI refreshes must not schedule another.
         self.lyric_online = false;
+        if let Some(previous) = self.transfer.take() {
+            previous.stop();
+        }
+        self.transfer = t
+            .path
+            .starts_with(crate::provider::PREFIX)
+            .then(crate::streaming::Cancel::default);
         let mut req = Open {
+            transfer: self.transfer.clone(),
             ticket: self.ticket,
             id: i,
             pos,
@@ -538,6 +635,9 @@ impl Deck {
         if self.restored_ticket.take() == Some(self.ticket) {
             return Ok(());
         }
+        if crate::catalog::online(i) {
+            return Ok(());
+        }
         self.s.history.retain(|x| *x != i);
         self.s.history.insert(0, i);
         *self.s.counts.entry(i).or_default() += 1;
@@ -547,6 +647,9 @@ impl Deck {
         let n = self.s.queue.len();
         if n == 0 {
             return self.play_view(self.focus);
+        }
+        if self.window.defer(self.s.cursor, n, delta, self.s.mode == 2) {
+            return Ok(());
         }
         let mut j = (self.s.cursor as i32 + delta).rem_euclid(n as i32) as usize;
         if self.s.mode == 2 && n > 1 {
@@ -612,7 +715,9 @@ impl Deck {
         }
     }
     fn end_of_queue(&self) -> bool {
-        self.s.mode == 3 && self.s.cursor.saturating_add(1) >= self.s.queue.len()
+        self.s.mode == 3
+            && !self.window.remaining()
+            && self.s.cursor.saturating_add(1) >= self.s.queue.len()
     }
     pub fn tick(&mut self) -> Result<()> {
         if let Some(a) = &self.audio {
@@ -629,7 +734,7 @@ impl Deck {
                 }
                 return self.skip(1);
             }
-            self.s.pos = self.offset + a.sink.get_pos().as_secs_f32();
+            self.s.pos = self.offset + a.elapsed();
         }
         Ok(())
     }
@@ -726,6 +831,15 @@ impl Deck {
                 self.edit(FAV, rm)
             }
             "add" => {
+                if self
+                    .s
+                    .queue
+                    .first()
+                    .is_some_and(|&id| crate::catalog::online(id))
+                    || self.preview().is_some_and(crate::catalog::online)
+                {
+                    return Err("在线队列与本地歌单分开管理".into());
+                }
                 if let Some(i) = self.preview() {
                     self.s.queue.push(i);
                     self.bag.clear();
@@ -744,6 +858,9 @@ impl Deck {
 }
 impl Drop for Deck {
     fn drop(&mut self) {
+        if let Some(previous) = self.transfer.take() {
+            previous.stop();
+        }
         self.save()
     }
 }
@@ -924,4 +1041,105 @@ mod update_tests {
             assert!(!restored.playing());
         }
     }
+}
+
+#[test]
+fn remote_favorites_never_fall_back_to_local_favorites() {
+    let mut d = Deck::load(Connection::open_in_memory().unwrap());
+    d.tracks = vec![
+        Track {
+            path: "song.mp3".into(),
+            ..Default::default()
+        },
+        Track {
+            path: "sideb-source:test/123/456".into(),
+            ..Default::default()
+        },
+    ]
+    .into();
+    d.view = vec![0, 1];
+    d.edit(FAV, false);
+    d.focus = 1;
+    d.edit(FAV, false);
+    assert_eq!(d.s.lists[FAV], [0]);
+    assert!(d.favorite(0));
+    assert!(!d.favorite(1));
+    assert!(scan(vec![], d.tracks.to_vec())[1].offline);
+}
+
+#[test]
+fn switching_source_tracks_ignores_stale_loads_and_keeps_queue_order() {
+    let mut deck = Deck::load(Connection::open_in_memory().unwrap());
+    let (tx, rx) = std::sync::mpsc::channel();
+    deck.loader = Some(tx);
+    let tracks = |mount: &str| {
+        (1..=3)
+            .map(|id| Track {
+                path: format!("sideb-source:test/{mount}/{id}"),
+                ..Default::default()
+            })
+            .collect()
+    };
+    deck.play_source(tracks("one"), 1).unwrap();
+    let stale = rx.recv().unwrap();
+    assert_eq!(stale.path, "sideb-source:test/one/2");
+    deck.skip(1).unwrap();
+    assert_eq!(rx.recv().unwrap().path, "sideb-source:test/one/3");
+    deck.skip(-1).unwrap();
+    let latest = rx.recv().unwrap();
+    assert_eq!(latest.id, stale.id);
+    deck.accept_audio(Ready {
+        id: stale.id,
+        ticket: stale.ticket,
+        pos: 0.,
+        audio: Err("stale".into()),
+        warning: String::new(),
+    });
+    assert_ne!(deck.error, "stale");
+    assert_eq!(deck.pending, Some((latest.id, true)));
+    deck.play_source(tracks("two"), 0).unwrap();
+    assert_eq!(rx.recv().unwrap().path, "sideb-source:test/two/1");
+    assert_eq!(deck.s.queue.len(), 3);
+    assert!(
+        deck.s
+            .queue
+            .iter()
+            .all(|i| deck.tracks[*i].path.starts_with("sideb-source:test/two/"))
+    );
+}
+
+#[test]
+fn cloud_queue_does_not_rewrite_or_pollute_local_library() {
+    let mut d = Deck::load(Connection::open_in_memory().unwrap());
+    let (tx, _rx) = std::sync::mpsc::channel();
+    d.loader = Some(tx);
+    d.install(vec![Track {
+        path: "local.wav".into(),
+        ..Default::default()
+    }]);
+    d.db.execute_batch("CREATE TRIGGER protect BEFORE INSERT ON kv WHEN NEW.k='tracks' BEGIN SELECT RAISE(FAIL,'local rewrite'); END;").unwrap();
+    d.play_source(
+        vec![Track {
+            path: "sideb-source:test/a/1".into(),
+            ..Default::default()
+        }],
+        0,
+    )
+    .unwrap();
+    d.refresh();
+    assert_eq!(d.view, [0]);
+    assert_eq!(d.tracks.len(), 1);
+    assert!(d.current().is_some());
+    let saved: String =
+        d.db.query_row("SELECT v FROM kv WHERE k='session'", [], |r| r.get(0))
+            .unwrap();
+    assert!(
+        serde_json::from_str::<Session>(&saved)
+            .unwrap()
+            .queue
+            .is_empty()
+    );
+    d.prune_online();
+    assert!(d.s.queue.is_empty());
+    assert!(d.pending.is_none());
 }

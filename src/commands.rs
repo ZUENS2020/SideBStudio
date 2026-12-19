@@ -105,6 +105,10 @@ pub(super) fn editor(u: &Studio, a: &mut App, op: &str) {
 }
 
 pub(super) fn choose(u: &Studio, a: &mut App, op: &str, ids: Vec<usize>) {
+    if ids.iter().any(|&id| side_b::catalog::online(id)) {
+        a.d.error = "请在音乐来源内选择目标歌单".into();
+        return;
+    }
     // The view, queue and index order can all change while the picker is open.
     a.playlist_paths = ids
         .iter()

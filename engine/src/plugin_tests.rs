@@ -406,3 +406,41 @@ fn host_floor_and_versioned_worker_selection() {
     let invalid = f.pack(&consumer, true, &[(worker_name(), b"data")]);
     assert!(f.store.inspect(&invalid).is_err());
 }
+
+#[test]
+fn music_provider_is_scoped_and_not_a_lyrics_provider() {
+    let mut fixture = Fixture::new();
+    let code = b"return {rows:[]}";
+    let mut m:Manifest=serde_json::from_value(serde_json::json!({
+        "api":2,"kind":"provider","name":"Test","id":"example-music","description":"test","version":"1.0.0",
+        "requires":["javascript"],"files":{"main.js":sha(code)},"domains":["example.org"],
+        "provider":{"protocol":1,"auth":"qr","actions":["favorite"]}
+    })).unwrap();
+    let mut valid = |m: &Manifest| {
+        let path = fixture.pack(m, false, &[("main.js", code)]);
+        fixture.store.inspect(&path).is_ok()
+    };
+    assert!(valid(&m));
+    assert!(!m.kind.provides(Kind::Lyrics));
+    let mut groups = BTreeMap::from([
+        ("auth".to_owned(), m.domains.clone()),
+        ("catalog".into(), m.domains.clone()),
+        ("write".into(), vec![]),
+        ("media".into(), vec![]),
+    ]);
+    m.provider.as_mut().unwrap().network = Some(groups.clone());
+    assert!(valid(&m));
+    groups.insert("media".into(), vec!["other.org".into()]);
+    m.provider.as_mut().unwrap().network = Some(groups);
+    assert!(!valid(&m));
+    m.provider.as_mut().unwrap().network = None;
+    m.provider.as_mut().unwrap().auth = "browser".into();
+    assert!(!valid(&m));
+    m.provider.as_mut().unwrap().auth = "webview".into();
+    assert!(!valid(&m));
+    m.provider.as_mut().unwrap().auth = "qr".into();
+    m.provider.as_mut().unwrap().actions.push("favorite".into());
+    assert!(!valid(&m));
+    m.provider = None;
+    assert!(!valid(&m));
+}

@@ -1,3 +1,4 @@
+mod online;
 mod output;
 use crate::media::*;
 use output::OutputStage;
@@ -5,7 +6,7 @@ use rodio::{DeviceSinkBuilder, MixerDeviceSink as OutputStream, Player as Sink, 
 use std::{
     sync::{
         Arc,
-        atomic::{AtomicI32, AtomicU32, Ordering},
+        atomic::{AtomicI32, AtomicU32, AtomicU64, Ordering},
     },
     time::Duration,
 };
@@ -109,6 +110,7 @@ impl<S: Source<Item = f32>> Source for Eq<S> {
 }
 pub struct Audio {
     pub sink: Sink,
+    gap: Option<Arc<AtomicU64>>,
     volume: Arc<AtomicU32>,
     pub level: Arc<AtomicU32>,
     _stream: OutputStream,
@@ -195,6 +197,13 @@ fn distinguish_matching_speaker_names() {
     assert_eq!(items[2].label, "扬声器 · 2");
 }
 impl Audio {
+    pub(crate) fn elapsed(&self) -> f32 {
+        let silence = self.gap.as_ref().map_or(0, |g| g.load(Ordering::Relaxed));
+        self.sink
+            .get_pos()
+            .saturating_sub(Duration::from_nanos(silence))
+            .as_secs_f32()
+    }
     pub(crate) fn set_volume(&self, volume: f32) {
         self.volume
             .store(volume.clamp(0., 1.).to_bits(), Ordering::Relaxed);
@@ -207,8 +216,17 @@ impl Audio {
         gains: Gains,
         effect: Option<&str>,
         device: &str,
+        transfer: Option<&crate::streaming::Cancel>,
     ) -> Result<Self> {
-        let d = decoder(path)?;
+        let mut gap = None;
+        let d: Box<dyn rodio::Source<Item = f32> + Send> = if let Some(cancel) = transfer {
+            let clock = Arc::new(AtomicU64::new(0));
+            gap = Some(clock.clone());
+            let src = crate::streaming::open(path, cancel.clone())?;
+            Box::new(online::Online::new(src, clock)?)
+        } else {
+            decoder(path)?
+        };
         let chosen = if device.is_empty() {
             None
         } else {
@@ -255,6 +273,7 @@ impl Audio {
         }
         Ok(Self {
             sink,
+            gap,
             volume,
             level,
             _stream: stream,
@@ -276,6 +295,7 @@ fn flat_and_boost() {
 }
 
 pub struct Open {
+    pub(crate) transfer: Option<crate::streaming::Cancel>,
     pub ticket: u64,
     pub id: usize,
     pub pos: f32,
@@ -305,6 +325,7 @@ impl Open {
                 self.gains.clone(),
                 effect,
                 &self.device,
+                self.transfer.as_ref(),
             )
         };
         let mut warning = String::new();

@@ -1,4 +1,4 @@
-import { Skin, T, Icon, Btn } from "controls.slint";
+import { GlassSurface, Skin, T, Icon, Btn } from "controls.slint";
 
 export component Tick inherits Rectangle {
  in property<bool> checked;
@@ -35,7 +35,8 @@ export component Nav inherits Rectangle {
  in property<string> badge;
  callback fire();
  accessible-role:button;accessible-label:root.title;accessible-action-default=>{root.fire();}
- height:36px;border-radius:10px;animate background{duration:145ms;}background:highlight ? #ffffffdc : active ? #2020340f : hit.has-hover ? #1c203309 : transparent;
+ height:36px;border-radius:18px;animate background{duration:145ms;}background:highlight ? #ffffffdc : hit.pressed ? #20203219 : hit.has-hover ? #1c20330d : transparent;
+ if root.active:GlassSurface{width:100%;height:100%;raised:true;tint:#ffffff80;pressed:hit.pressed;hovered:hit.has-hover;opaque:#e1e2e7;}
  border-width:highlight ? 1.35px : 0px;border-color:#eb3152;
  Icon{x:13px;name:root.icon;ink:root.active || root.highlight ? Skin.accent : #36363a;width:18px;height:18px;}
  T{x:43px;width:parent.width - (root.badge=="" ? 50px : 92px);text:root.title;color:root.active ? Skin.accent : #212126;font-weight:root.active ? 600 : 400;}
@@ -44,7 +45,8 @@ export component Nav inherits Rectangle {
 }
 
 export component Field inherits Rectangle {
- height:33px;background:#ffffffbc;border-radius:16px;border-width:1px;border-color:input.has-focus ? #ec3155 : #dedee1;
+ height:33px;
+ GlassSurface{width:100%;height:100%;focused:input.has-focus;tint:#ffffff74;opaque:#f9f9fb;raised:true;}
  in property<string> hint;
  in property<bool> search;
  in-out property<string> text <=> input.text;
@@ -68,7 +70,8 @@ export component Bar inherits Rectangle {
  height:16px;
  Rectangle {height:4px;border-radius:2px;background:root.light ? #ffffff4a : #dcdce0;}
  Rectangle {x:0;height:4px;border-radius:2px;width:parent.width * root.display;background:root.light ? #ffffffef : root.ink;}
- Rectangle {x:parent.width * root.display - 5px;width:10px;height:10px;property<float> grow:drag.pressed ? 1.35 : drag.has-hover ? 1.2 : 1;transform-scale-x:grow*100%;transform-scale-y:grow*100%;animate grow{duration:140ms;easing:ease-out;}border-radius:self.width/2;background:white;border-width:1px;border-color:root.light ? #ffffff92 : #c9c9cd;}
+ Rectangle {x:parent.width * root.display - 5px;width:10px;height:10px;property<float> grow:drag.pressed ? 1.35 : drag.has-hover ? 1.2 : 1;transform-scale-x:grow*100%;transform-scale-y:grow*100%;animate grow{duration:140ms;easing:ease-out;}border-radius:self.width/2;background:white;border-width:0.65px;border-color:root.light ? #ffffff92 : #24243828;
+   if drag.has-hover || drag.pressed:Rectangle{border-radius:self.height/2;background:@linear-gradient(145deg,#ffffff,#f9faff);drop-shadow-blur:3px;drop-shadow-offset-y:1px;drop-shadow-color:#00000028;}}
  drag:=TouchArea {
    mouse-cursor:pointer;
    moved=>{if self.pressed && root.continuous {root.seek(root.display);}}

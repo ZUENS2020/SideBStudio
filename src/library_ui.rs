@@ -330,7 +330,7 @@ pub fn rebuild(u: &Studio, a: &mut App) {
         crate::glass::tint(u);
     }
     crate::listen::request(u);
-    u.set_now_fav(actual.is_some_and(|id| d.s.lists.get(FAV).is_some_and(|g| g.contains(&id))));
+    u.set_now_fav(actual.is_some_and(|id| d.favorite(id)));
     #[cfg(windows)]
     crate::taskbar::sync(u);
     if pg == 2 || crate::preferences::is_pane(pg) {
@@ -439,7 +439,7 @@ pub fn rebuild(u: &Studio, a: &mut App) {
         shelf.chunk = shelf.chunk.min(length.saturating_sub(1) / LIMIT);
         let enabled = cfg!(test) || side_b::lyrics::enabled();
         let current = d.current();
-        let favorites = d.s.lists.get(FAV);
+
         for (i, &id) in d
             .view
             .iter()
@@ -461,7 +461,7 @@ pub fn rebuild(u: &Studio, a: &mut App) {
                 selected: a.files.marked.contains(&id),
                 focused: shelf.keyboard_focus && i == d.focus && a.files.marked.is_empty(),
                 active: current == Some(id),
-                fav: favorites.is_some_and(|l| l.contains(&id)),
+                fav: d.favorite(id),
                 sub: clock(t.seconds).into(),
             })
         }
@@ -561,13 +561,18 @@ pub fn click(u: &Studio, a: &mut App, k: &str, n: i32) -> media::Result<()> {
                 }
             }
         }
-        "like" | "like-now" => {
-            let selected = if k == "like" {
+        "like" | "like-now" | "fav" => {
+            let selected = if k == "fav" {
+                d.preview()
+            } else if k == "like" {
                 d.view.get(i).copied()
             } else {
-                d.current_or_preview()
+                d.current()
             };
             if let Some(id) = selected {
+                if let Some((mount, key)) = side_b::provider::split(&d.tracks[id].path) {
+                    return crate::sources::favorite(u, mount, key);
+                }
                 let fav = d.s.lists.entry(FAV.into()).or_default();
                 if fav.contains(&id) {
                     fav.retain(|v| *v != id)

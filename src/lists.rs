@@ -16,6 +16,17 @@ impl Deck {
         {
             return Err("该名称已存在".into());
         }
+        if matches!(k, "insert" | "copy" | "batch")
+            && (self.view.iter().any(|&id| crate::catalog::online(id))
+                || k == "insert"
+                    && self
+                        .s
+                        .queue
+                        .first()
+                        .is_some_and(|&id| crate::catalog::online(id)))
+        {
+            return Err("在线队列与本地歌单分开管理".into());
+        }
         match k {
             "smart" => {
                 if self.query.trim().is_empty() {
@@ -92,6 +103,13 @@ impl Deck {
     }
     pub fn export(&self, path: &Path) -> Result<()> {
         use std::io::Write;
+        if self
+            .view
+            .iter()
+            .any(|&i| self.tracks[i].path.starts_with(crate::provider::PREFIX))
+        {
+            return Err("列表包含在线曲目，请选择本地歌曲导出 M3U".into());
+        }
         let mut f = std::fs::OpenOptions::new()
             .create_new(true)
             .write(true)

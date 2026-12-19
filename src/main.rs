@@ -19,6 +19,7 @@ mod resize_win;
 #[cfg(windows)]
 mod shader_cache;
 mod shortcuts;
+mod sources;
 #[cfg(windows)]
 mod taskbar;
 mod updates;
@@ -57,9 +58,9 @@ struct App {
     reclaim: Timer,
 }
 impl App {
-    fn new() -> Self {
+    fn new(d: Deck) -> Self {
         Self {
-            d: Deck::new(),
+            d,
             shelf: Default::default(),
             files: Default::default(),
             playlist_paths: Vec::new(),
@@ -81,7 +82,7 @@ impl App {
 }
 
 thread_local! {
-    static APP: RefCell<App> = RefCell::new(App::new());
+    static APP: RefCell<App> = RefCell::new(App::new(Deck::new()));
 }
 
 fn progress(u: &Studio, d: &Deck) {
@@ -117,6 +118,7 @@ fn reclaim_unused_heap() {
 }
 
 fn sync(u: &Studio, a: &mut App) {
+    sources::prefetch(u, &mut a.d);
     if u.get_page() != 2 {
         u.set_browser(u.get_page());
     }
@@ -127,6 +129,16 @@ fn sync(u: &Studio, a: &mut App) {
     }
     source_ui::update(u, a);
     let d = &a.d;
+    let online = d
+        .current()
+        .and_then(|i| d.tracks.get(i))
+        .and_then(|t| side_b::provider::split(&t.path));
+    u.set_source_playing(
+        online
+            .map(|(m, k)| format!("{m}/{k}"))
+            .unwrap_or_default()
+            .into(),
+    );
     u.set_group(d.kind.as_str().into());
     u.set_count(
         format!(
@@ -181,14 +193,18 @@ fn sync(u: &Studio, a: &mut App) {
             .unwrap_or("未在播放")
             .into(),
     );
+    if u.get_inline_lines() > 0
+        || u.get_widget_lines() > 0
+        || u.get_dock_layout().row_count() > 0
+        || u.get_cover_lines() > 0
+        || u.get_lyric_lines() > 0
+    {
+        hooks::live_metadata(u, d);
+    }
     u.set_actual_sub(actual.map(label).unwrap_or_default().into());
     u.set_current(view.map(|t| t.title.as_str()).unwrap_or("Side B").into());
     u.set_artist(view.map(label).unwrap_or_default().into());
-    u.set_favorite(
-        d.s.lists
-            .get(FAV)
-            .is_some_and(|l| d.preview().is_some_and(|i| l.contains(&i))),
-    );
+    u.set_favorite(d.preview().is_some_and(|i| d.favorite(i)));
     progress(u, d);
     library_ui::rebuild(u, a);
     listen::sync(u, &mut a.d);
@@ -579,12 +595,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let pending = essentials::prepare();
     let (loader, requests) = std::sync::mpsc::channel::<side_b::audio::Open>();
     let (window, ui) = std::sync::mpsc::sync_channel::<slint::Weak<Studio>>(1);
+    // Reuse the existing loader while Slint creates the window. The deck has
+    // no audio output yet. Only the UI thread touches it after this handoff.
+    #[cfg(windows)]
+    let (prepared, library) = std::sync::mpsc::sync_channel(1);
     std::thread::spawn(move || {
         // Read manifests while the graphics backend initializes. The registry's
         // OnceLock also handles the UI reaching it first. No workers are launched.
         #[cfg(windows)]
         shader_cache::prime();
         drop(plugins::current());
+        #[cfg(windows)]
+        if prepared.send(Deck::new()).is_err() {
+            return;
+        }
         let Ok(w) = ui.recv() else { return };
         drop(ui);
         while let Ok(request) = requests.recv() {
@@ -646,6 +670,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         });
     }
+    #[cfg(windows)]
+    APP.set(App::new(
+        library.recv().map_err(|_| "曲库加载线程初始化失败")?,
+    ));
     window
         .send(u.as_weak())
         .map_err(|_| "音频加载线程初始化失败")?;
@@ -653,6 +681,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     APP.with_borrow_mut(|a| a.d.loader = Some(loader));
     extensions::refresh_features(&u);
     extensions::bind(&u);
+    sources::bind(&u);
     essentials::start(&u, pending);
     updates::bind(&u);
     hooks::bind(&u);
@@ -1120,6 +1149,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     updates::handoff::signal_ready();
     let result = slint::run_event_loop_until_quit();
+    side_b::provider::shutdown();
     APP.with_borrow_mut(|a| {
         a.watch = None;
         a.d.audio = None;

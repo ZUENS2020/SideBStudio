@@ -1,0 +1,38 @@
+{
+  "api": 2,
+  "description": "Isolated view test using two public MDN audio samples",
+  "domains": [
+    "example.org",
+    "mdn.github.io"
+  ],
+  "id": "mock-music",
+  "kind": "provider",
+  "name": "Mock",
+  "placements": [{
+    "target": "page-source", "id": "now", "title": "来源播放信息",
+    "layout": {
+      "order": ["custom", "content"],
+      "blocks": [
+        {"kind":"text","col":0,"row":0,"span":7,"bind":"title","label":"正在播放"},
+        {"kind":"progress","col":7,"row":0,"span":5,"label":"进度"}
+      ]
+    }
+  }],
+  "provider": {
+    "actions": [
+      "favorite"
+    ],
+    "auth": "none",
+    "network": {
+      "auth": ["example.org"],
+      "catalog": ["example.org", "mdn.github.io"],
+      "write": ["example.org"],
+      "media": ["mdn.github.io"]
+    },
+    "protocol": 1
+  },
+  "requires": [
+    "javascript"
+  ],
+  "version": "1.0.0"
+}

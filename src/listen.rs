@@ -132,6 +132,9 @@ fn stamp(time: f32) -> slint::SharedString {
     format!("{}:{:02}", t / 60, t % 60).into()
 }
 pub fn time_labels(u: &Studio, d: &Deck, time: f32, duration: f32) {
+    if crate::hooks::needs_line() && u.get_page() != 4 {
+        mini_clock(u, d);
+    }
     let previous = u.get_duration_s();
     let old = u.get_position() * previous;
     u.set_duration_s(duration);
@@ -756,7 +759,7 @@ pub fn frame(u: &Studio, d: &Deck) -> bool {
             crate::validation::layer("flow", begin.elapsed());
         }
         let captions = u.get_has_lyrics() && u.get_show_words() && !u.get_panel();
-        let busy = if captions {
+        let busy = if captions && u.get_lyric_lines() == 0 {
             v.reader.paint(u, d, p + d.s.lyric_offset as f32 / 1000.)
         } else {
             v.reader.redraw = true;

@@ -83,7 +83,7 @@ pub(super) fn rescan(u: &Studio, a: &mut App) {
     a.scanning = true;
     let w = u.as_weak();
     let roots = a.d.s.roots.clone();
-    let old = a.d.tracks.clone();
+    let old = a.d.tracks.to_vec();
     std::thread::spawn(move || {
         let data = scan(roots, old);
         let _ = w.upgrade_in_event_loop(move |u| {
@@ -98,7 +98,7 @@ fn finish_scan(u: &Studio, a: &mut App, data: Vec<media::Track>) {
         rescan(u, a);
         return;
     }
-    if a.d.tracks != data {
+    if a.d.tracks.local != data {
         a.shelf.reset_art();
     }
     a.d.install(data);
@@ -313,6 +313,7 @@ pub(super) fn accept(d: &mut Deck, p: &Playback) -> bool {
     if let Some(cursor) = d.s.queue.iter().position(|&n| n == index) {
         d.s.cursor = cursor;
     } else {
+        d.window.clear();
         d.s.queue = d.view.clone();
         d.s.cursor = d.s.queue.iter().position(|&n| n == index).unwrap_or(0);
     }

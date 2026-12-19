@@ -1,0 +1,50 @@
+import { Skin, T, Icon, Btn, ListSurface } from "controls.slint";
+import { EdgeScroll } from "edge-scroll.slint";
+
+export struct SourceItem {account:bool,key:string, album:string, title:string, detail:string, heart:bool, liked:bool, add:bool, remove:bool, rename:bool,delete:bool, unsubscribe:bool, create:bool, track:bool}
+
+component Column inherits T {
+    y:0; height:36px; font-size:12px; font-weight:600; color:Skin.secondary;
+}
+export component SourceTable inherits Rectangle {
+    in property<[SourceItem]> items;
+    in property<string> active-path;
+    in property<string> mount;
+    in property<bool> playing;
+    in property<bool> still;
+    in property<int> offset;
+    callback action(string,int);
+    property<bool> tracks:items.length>0 && items[0].track;
+    property<bool> wide:self.width>=710px;
+    property<length> artist-x:self.width * (wide ? 0.39 : 0.52);
+    property<length> album-x:self.width * 0.60;
+
+    Column{x:56px;text:root.tracks ? "歌曲" : "歌单";}
+    if tracks:Column{x:root.artist-x;text:"艺人";}
+    if tracks && wide:Column{x:root.album-x;text:"专辑";}
+    scroll:=EdgeScroll{
+        edge:31px;y:38px;height:max(0px,parent.height - 50px);
+        content-height:root.items.length * Skin.row + 22px;
+        for item[i] in root.items:Rectangle{
+            x:0;y:i * Skin.row;height:Skin.row;width:root.width - 14px;
+            if self.y + scroll.content-y > -3 * Skin.row && self.y + scroll.content-y < scroll.height + 2 * Skin.row:Rectangle{
+                property<bool> current:item.track && root.active-path==root.mount + "/" + item.key;
+                property<length> end:parent.width - 108px;
+                ListSurface{hovered:hit.has-hover;still:root.still;}
+                if self.current:Icon{x:18px;ink:Skin.accent;name:root.playing ? "vol" : "pause";}
+                if !self.current && item.track:T{x:4px;width:44px;horizontal-alignment:center;text:root.offset + i + 1;color:Skin.secondary;font-size:12px;}
+                if !item.track:Icon{x:18px;name:"list";ink:Skin.secondary;}
+                T{x:56px;width:max(0px,root.artist-x - 68px);text:item.title;color:parent.current ? Skin.accent : Skin.ink;font-weight:550;}
+                T{x:root.artist-x;width:max(0px,(root.wide && item.track ? root.album-x : parent.end) - self.x - 10px);text:item.detail;font-size:13px;color:Skin.secondary;}
+                if root.wide && item.track:T{x:root.album-x;width:max(0px,parent.end - self.x - 8px);text:item.album;color:Skin.secondary;font-size:13px;}
+                hit:=TouchArea{mouse-cursor:pointer;clicked=>{root.action("select",i);}}
+                if item.track && item.heart:Btn{x:parent.width - 64px;icon:"heart";sz:15px;plain:item.liked;muted:!item.liked;accessible-label:item.liked ? "取消喜欢" : "喜欢";fire=>{root.action("favorite",i);}}
+                if item.track && item.add:Btn{x:parent.width - 32px;icon:"plus";muted:true;accessible-label:"加入歌单";fire=>{root.action("pick",i);}}
+                if item.track && item.remove:Btn{x:parent.width - 96px;icon:"minus";muted:true;accessible-label:"移出歌单";fire=>{root.action("remove",i);}}
+                if !item.track && item.rename:Btn{x:parent.width - 96px;icon:"edit";muted:true;accessible-label:"重命名";fire=>{root.action("rename",i);}}
+                if !item.track && item.delete:Btn{x:parent.width - 64px;icon:"close";muted:true;accessible-label:"删除歌单";fire=>{root.action("delete",i);}}
+                if !item.track && item.unsubscribe:Btn{x:parent.width - 32px;icon:"minus";muted:true;accessible-label:"取消收藏";fire=>{root.action("subscribe",i);}}
+            }
+        }
+    }
+}

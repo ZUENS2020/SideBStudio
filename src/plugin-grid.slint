@@ -1,0 +1,97 @@
+import { GlassSurface, Skin, Btn, T } from "controls.slint";
+import { Art, Bar, Field } from "player-controls.slint";
+component InlineMenu inherits Rectangle {
+    in property<[string]> model;
+    in property<string> current-value;
+    callback selected(string);
+    height:32px;
+    Btn{width:100%;text:root.current-value+"  ⌄";fire=>{picker.show();}}
+    picker:=PopupWindow{
+        close-policy:close-on-click-outside;
+        x:0;y:root.height + 3px;width:max(120px,root.width);height:root.model.length*34px + 10px;
+        GlassSurface{lens:true;tint:#f7f7f9d9;rim:10px;border-radius:15px;
+            for name[i] in root.model:Btn{x:5px;y:5px + i*34px;width:parent.width - 10px;chosen:name==root.current-value;
+                plain:true;text:name;fire=>{picker.close();root.selected(name);}}
+        }
+    }
+}
+
+export struct UiBlock {
+    col:int, line:int, span:int, kind:string, label:string, value:string,
+    bind:string, action:string, options:[string]
+}
+export struct LiveTrack {
+    title:string, artist:string, album:string, playing:bool, elapsed:string,
+    remaining:string, lyric:string, translation:string, art:image
+}
+
+// The host owns pointer capture, text input, animation and all high-frequency bindings.
+export component PluginGrid inherits Rectangle {
+    in property<[UiBlock]> items;
+    in property<LiveTrack> track;
+    in property<float> volume;
+    in property<float> position;
+    in property<bool> compact;
+    in property<bool> light;
+    in property<bool> panel;
+    in property<bool> enter;
+    property<bool> ready:false;
+    Timer{interval:1ms;running:root.enter && !root.ready;triggered=>{root.ready=true;}}
+    property<float> phase:!root.enter || root.ready || Skin.motion=="none" ? 1 : 0;
+    animate phase{duration:root.enter ? Skin.motion-ms*1ms : 0ms;easing:ease-out;}
+    property<length> travel:Skin.motion=="spring" ? (1 - phase)*Math.cos(phase*245deg)*12px : Skin.motion=="slide" ? (1 - phase)*12px : 0px;
+    opacity:phase;
+    in property<int> lines:1;
+    callback fire(string,string);
+    callback adjust(string,int);
+    clip:true;
+    property<length> step:self.height/max(1,root.lines);
+    property<length> gap:min(Skin.plugin-gap,self.step*0.18);
+    for b in root.items:Rectangle {
+        x:root.width*b.col/12 + root.gap/2;
+        y:root.step*b.line + root.gap/2 + root.travel;
+        width:max(1px,root.width*b.span/12 - root.gap);
+        height:max(1px,root.step - root.gap);
+        border-radius:min(Skin.plugin-radius,self.height/2);
+        background:!root.panel ? transparent : Skin.material=="solid" ? #f3f3f7 : Skin.material=="tint" ? Skin.accent.transparentize(93%) : #ffffff5a;
+        backdrop-blur:root.panel && Skin.material=="glass" ? 9px : 0px;
+        border-width:root.panel && Skin.material=="glass" ? 1px : 0px;border-color:#dcdce488;
+        clip:true;
+        property<length> pad:min(self.width/10,root.compact ? 4px : 15px);
+        property<length> inner:max(1px,self.width - self.pad*2);
+        property<color> ink:root.light ? white : Skin.ink;
+        property<string> display:b.bind=="title" ? root.track.title : b.bind=="artist" ? root.track.artist
+            : b.bind=="album" ? root.track.album : b.bind=="elapsed" ? root.track.elapsed
+            : b.bind=="remaining" ? root.track.remaining : b.bind=="lyric" ? root.track.lyric
+            : b.bind=="translation" ? root.track.translation : b.bind=="playing" ? (root.track.playing ? "播放中" : "已暂停")
+            : b.bind=="volume" ? round(root.volume*100)+"%" : b.value;
+        property<bool> caption:!root.compact && b.label!="" && (b.kind=="text" || b.kind=="metric" || b.kind=="menu" || b.kind=="slider" || b.kind=="progress" || b.kind=="volume");
+        if self.caption:T{x:parent.pad;y:parent.height*0.09;width:parent.inner;height:parent.height*0.28;text:b.label;color:parent.ink.transparentize(36%);font-size:12px;}
+        if b.kind=="text" || b.kind=="metric":T {
+            x:parent.pad; y:parent.caption ? parent.height*0.33 : 0px;
+            width:parent.inner;height:parent.height - self.y;
+            font-size:b.kind=="metric" ? clamp(14px,self.height*0.42,32px) : 14px;
+            font-weight:b.kind=="metric" ? 700 : 500;
+            text:parent.display; color:parent.ink;
+            wrap:root.light && !root.compact ? word-wrap : no-wrap;
+        }
+        if b.kind=="art":Art{width:min(parent.width,parent.height);height:self.width;pic:root.track.art;border-radius:Skin.plugin-radius;}
+        if b.kind=="button" || b.kind=="switch":Btn{
+            width:max(1px,parent.width - 6px);height:min(34px,parent.height);
+            plain:!root.panel;white:root.light;red:b.kind=="switch" && b.value=="true";
+            text:b.kind=="switch" ? b.label+(b.value=="true" ? " · 开" : " · 关") : b.label;
+            icon:b.label!="" ? "" : b.action=="toggle" ? (root.track.playing ? "pause" : "play") : b.action=="previous" ? "prev" : b.action=="like-now" ? "heart" : b.action=="listen" ? "lyrics" : b.action;
+            accessible-label:b.label!="" ? b.label : b.action;
+            fire=>{root.fire(b.action,b.kind=="switch" ? (b.value=="true" ? "false" : "true") : b.value);}
+        }
+        if b.kind=="input":Field{x:parent.pad;width:parent.inner;text:b.value;hint:b.label;search:true;accepted=>{root.fire(b.action,self.text);}}
+        if b.kind=="menu":InlineMenu{x:parent.pad;y:(parent.height - self.height)/2 + (parent.caption ? 12px : 0px);width:parent.inner;
+            model:b.options;current-value:b.value;selected(v)=>{root.fire(b.action,v);}}
+        if b.kind=="volume" || b.kind=="progress" || b.kind=="slider":Bar{
+            x:parent.pad;y:(parent.height - self.height)/2 + (parent.caption ? 10px : 0px);width:parent.inner;
+            continuous:b.kind=="volume";light:root.light;ink:Skin.accent;
+            ratio:b.kind=="volume" ? root.volume : b.kind=="progress" ? root.position : b.value.to-float()/100;
+            seek(v)=>{if b.kind=="slider"{root.fire(b.action,""+round(v*100));}else if b.kind=="volume"{root.adjust("volume",round(v*100));}else{root.adjust("seek",round(v*1000));}}
+        }
+    }
+}

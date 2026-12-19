@@ -624,6 +624,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "aws-lc-rs"
+version = "1.20.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2dbbdc8722ddc7f6da71858a981715a41419aec33c97fee383567cece1b67ba8"
+dependencies = [
+ "aws-lc-sys",
+ "zeroize",
+]
+
+[[package]]
+name = "aws-lc-sys"
+version = "0.48.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "82ec955e13eec806cd038e664fd67b891ed5df90d973b525ce6b61464f0e2563"
+dependencies = [
+ "cc",
+ "cmake",
+ "dunce",
+ "pkg-config",
+]
+
+[[package]]
 name = "base64"
 version = "0.22.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1164,6 +1186,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "197fd99cb113a8d5d9b6376f3aa817f32c1078f2343b714fff7d2ca44fdf67d5"
 dependencies = [
  "hashbrown 0.16.1",
+]
+
+[[package]]
+name = "cmake"
+version = "0.1.58"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c0f78a02292a74a88ac736019ab962ece0bc380e3f977bf72e376c5d78ff0678"
+dependencies = [
+ "cc",
 ]
 
 [[package]]
@@ -4914,7 +4945,7 @@ dependencies = [
 [[package]]
 name = "lyric-api"
 version = "1.0.0"
-source = "git+https://github.com/ZUENS2020/SideB-SDK.git?rev=fc3aea3c933ea6e3847f026e75d4b9288361dd00#fc3aea3c933ea6e3847f026e75d4b9288361dd00"
+source = "git+https://github.com/ZUENS2020/SideB-SDK.git?rev=40531294126313f4fcb915a5de72c4f8487e3789#40531294126313f4fcb915a5de72c4f8487e3789"
 dependencies = [
  "serde",
 ]
@@ -4922,7 +4953,7 @@ dependencies = [
 [[package]]
 name = "lyric-format"
 version = "1.0.0"
-source = "git+https://github.com/ZUENS2020/SideB-SDK.git?rev=fc3aea3c933ea6e3847f026e75d4b9288361dd00#fc3aea3c933ea6e3847f026e75d4b9288361dd00"
+source = "git+https://github.com/ZUENS2020/SideB-SDK.git?rev=40531294126313f4fcb915a5de72c4f8487e3789#40531294126313f4fcb915a5de72c4f8487e3789"
 dependencies = [
  "encoding_rs",
  "lyric-api",
@@ -6564,6 +6595,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "qrcode"
+version = "0.14.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d68782463e408eb1e668cf6152704bd856c78c5b6417adaee3203d8f4c1fc9ec"
+
+[[package]]
 name = "quick-error"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7197,6 +7234,8 @@ version = "0.23.49"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4f50569e424c72a5b49c9f321ca3ecde65f8eb362d4e4c97d651575eb6bec11f"
 dependencies = [
+ "aws-lc-rs",
+ "log",
  "once_cell",
  "ring",
  "rustls-pki-types",
@@ -7242,6 +7281,7 @@ version = "0.103.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e3a0760a887c14823fca5a1c970b01d47c328c696c0c64829d1df50e8f853fd5"
 dependencies = [
+ "aws-lc-rs",
  "ring",
  "rustls-pki-types",
  "untrusted",
@@ -7595,7 +7635,7 @@ checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
 
 [[package]]
 name = "side-b"
-version = "2.0.8"
+version = "2.0.9"
 dependencies = [
  "embed-resource",
  "global-hotkey",
@@ -7608,6 +7648,7 @@ dependencies = [
  "lyric-format",
  "notify",
  "parley",
+ "qrcode",
  "rand 0.9.5",
  "resvg 0.49.0",
  "rfd",
@@ -7622,12 +7663,13 @@ dependencies = [
  "swash",
  "tempfile",
  "tray-icon",
+ "ureq",
  "windows 0.62.2",
 ]
 
 [[package]]
 name = "sideb-engine"
-version = "2.0.8"
+version = "2.0.9"
 dependencies = [
  "dirs 6.0.0",
  "image",
@@ -7647,7 +7689,7 @@ dependencies = [
 [[package]]
 name = "sideb-media-api"
 version = "1.0.0"
-source = "git+https://github.com/ZUENS2020/SideB-SDK.git?rev=fc3aea3c933ea6e3847f026e75d4b9288361dd00#fc3aea3c933ea6e3847f026e75d4b9288361dd00"
+source = "git+https://github.com/ZUENS2020/SideB-SDK.git?rev=40531294126313f4fcb915a5de72c4f8487e3789#40531294126313f4fcb915a5de72c4f8487e3789"
 dependencies = [
  "serde",
 ]
@@ -9179,6 +9221,34 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6d49784317cd0d1ee7ec5c716dd598ec5b4483ea832a2dced265471cc0f690ae"
 
 [[package]]
+name = "ureq"
+version = "3.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d14ef2a0a9a4a8ae4425f87bf7e33a29dcbb7ccfa382d5becaae62dca7e588a4"
+dependencies = [
+ "base64 0.23.1",
+ "log",
+ "percent-encoding",
+ "rustls",
+ "rustls-pki-types",
+ "ureq-proto",
+ "utf8-zero",
+ "webpki-roots",
+]
+
+[[package]]
+name = "ureq-proto"
+version = "0.7.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cab9375d563e483ef4fa1268fbd7c0fefc0e39598920872e1e7eff4f05210b57"
+dependencies = [
+ "base64 0.23.1",
+ "http",
+ "httparse",
+ "log",
+]
+
+[[package]]
 name = "url"
 version = "2.5.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -9257,6 +9327,12 @@ name = "utf-8"
 version = "0.7.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "09cc8ee72d2a9becf2f2febe0205bbed8fc6615b7cb429ad062dc7b7ddd036a9"
+
+[[package]]
+name = "utf8-zero"
+version = "0.8.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b8c0a043c9540bae7c578c88f91dda8bd82e59ae27c21baca69c8b191aaf5a6e"
 
 [[package]]
 name = "utf8_iter"
@@ -9696,6 +9772,15 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "url",
  "web-sys",
+]
+
+[[package]]
+name = "webpki-roots"
+version = "1.0.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7265c9301c16a8711c992c2d8da90ee77ef54b1ed51482d6dfeb00dc756b1297"
+dependencies = [
+ "rustls-pki-types",
 ]
 
 [[package]]

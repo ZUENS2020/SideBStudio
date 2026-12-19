@@ -152,6 +152,7 @@ pub fn resolve(
     };
     if !forced
         && best.as_ref().is_none_or(|b| b.sheet.plain)
+        && !path.starts_with(crate::provider::PREFIX)
         && let Some(token) = online
         && let Some((bundle, name)) = online::get(track, token, &mut notice)
     {

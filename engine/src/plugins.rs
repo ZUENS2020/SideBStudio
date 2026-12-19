@@ -14,6 +14,8 @@ use std::{
 };
 #[path = "capabilities.rs"]
 pub mod capabilities;
+#[path = "layout.rs"]
+pub mod layout;
 pub use capabilities::{Available, Kind};
 #[path = "compatibility.rs"]
 mod compatibility;
@@ -24,6 +26,8 @@ const PACKAGE_MAX: u64 = 160 * 1024 * 1024;
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Placement {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layout: Option<Box<layout::Page>>,
     pub target: String,
     pub id: String,
     pub title: String,
@@ -42,6 +46,10 @@ pub const EVENTS: &[&str] = &[
 #[derive(Clone, Debug, Serialize, Deserialize, Default, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Appearance {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub navigation: Option<Box<layout::Navigation>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub style: Option<Box<layout::Style>>,
     #[serde(default)]
     pub accent: Option<u32>,
     #[serde(default)]
@@ -59,7 +67,20 @@ pub struct Appearance {
 }
 #[derive(Clone, Debug, Serialize, Deserialize, Default, PartialEq)]
 #[serde(deny_unknown_fields)]
+pub struct MusicProvider {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vfs: Option<Box<layout::Vfs>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub network: Option<BTreeMap<String, Vec<String>>>,
+    pub protocol: u8,
+    pub auth: String,
+    pub actions: Vec<String>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize, Default, PartialEq)]
+#[serde(deny_unknown_fields)]
 pub struct Manifest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider: Option<Box<MusicProvider>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_commit: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -204,7 +225,7 @@ impl Manifest {
     pub fn script(&self) -> bool {
         matches!(
             self.kind,
-            Kind::JsCommand | Kind::JsLyrics | Kind::JsUi | Kind::JsProvider
+            Kind::JsCommand | Kind::JsLyrics | Kind::JsUi | Kind::JsProvider | Kind::Provider
         )
     }
     fn parse(raw: &[u8], pins: &BTreeSet<String>) -> Result<Self> {
@@ -256,6 +277,10 @@ impl Manifest {
         }
         if let Some(a) = &m.appearance
             && (m.kind != Kind::JsUi
+                || a.navigation
+                    .as_ref()
+                    .is_some_and(|n| !n.valid(&m.placements))
+                || a.style.as_ref().is_some_and(|s| !s.valid())
                 || a.sidebar_width.is_some_and(|v| !(197..=260).contains(&v))
                 || a.tile_width.is_some_and(|v| !(165..=285).contains(&v))
                 || a.radius.is_some_and(|v| v > 36)
@@ -269,14 +294,40 @@ impl Manifest {
         {
             return Err("界面主题参数超出范围".into());
         }
-        if m.kind == Kind::JsUi {
+        if m.kind == Kind::JsUi || (m.kind == Kind::Provider && !m.placements.is_empty()) {
+            if m.kind == Kind::Provider
+                && (!m.hooks.is_empty()
+                    || m.placements
+                        .iter()
+                        .any(|p| !matches!(p.target.as_str(), "sidebar" | "home" | "page-source")))
+            {
+                return Err("音乐来源仅支持主页、侧栏入口或自己的来源页".into());
+            }
             let mut ids = BTreeSet::new();
-            if m.placements.is_empty()
+            if (m.placements.is_empty()
+                && m.appearance.as_ref().is_none_or(|a| a.navigation.is_none()))
                 || m.placements.len() > 8
                 || m.placements.iter().any(|p| {
+                    if let Some(page) = p.layout.as_deref() {
+                        if !page.valid(&p.target)
+                            || m.placements.iter().filter(|e| e.target == p.target).count() != 1
+                        {
+                            return true;
+                        }
+                    } else if p.target.starts_with("page-") {
+                        return true;
+                    }
                     !matches!(
                         p.target.as_str(),
                         "sidebar"
+                            | "page-home"
+                            | "page-source"
+                            | "page-library"
+                            | "page-artists"
+                            | "page-albums"
+                            | "page-recent"
+                            | "page-songs"
+                            | "page-album"
                             | "track"
                             | "player"
                             | "settings"
@@ -304,7 +355,7 @@ impl Manifest {
             return Err("在线歌词来源必须声明域名".into());
         }
         if !m.domains.is_empty()
-            && (!matches!(m.kind, Kind::JsCommand | Kind::JsProvider)
+            && (!matches!(m.kind, Kind::JsCommand | Kind::JsProvider | Kind::Provider)
                 || m.domains.len() > 8
                 || m.domains.iter().any(|name| !domain_name(name))
                 || m.domains.iter().collect::<BTreeSet<_>>().len() != m.domains.len())
@@ -783,8 +834,10 @@ impl Store {
             .into_iter()
             .find(|p| p.info.id == id)
             .ok_or("插件未安装")?;
-        if !matches!(plugin.info.kind, Kind::JsCommand | Kind::JsProvider)
-            || !plugin.info.domains.iter().any(|s| s == domain)
+        if !matches!(
+            plugin.info.kind,
+            Kind::JsCommand | Kind::JsProvider | Kind::Provider
+        ) || !plugin.info.domains.iter().any(|s| s == domain)
         {
             return Err("插件未声明这个域名".into());
         }

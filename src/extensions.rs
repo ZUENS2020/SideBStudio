@@ -64,7 +64,8 @@ fn group(kind: Kind) -> (u8, &'static str, &'static str) {
         Kind::Javascript | Kind::JsCommand => (4, "脚本", "plugin"),
         Kind::Effects => (5, "音效", "eq"),
         Kind::JsUi => (6, "界面", "grid"),
-        Kind::Invalid => (7, "插件", "plugin"),
+        Kind::Provider => (7, "音乐来源", "folder"),
+        Kind::Invalid => (8, "插件", "plugin"),
     }
 }
 // Only upgrade an unambiguous, previously enabled provider on explicit click.
@@ -322,7 +323,9 @@ fn access(u: &Studio, id: &str, all: &[Plugin]) {
             .collect::<Vec<_>>();
         u.set_domains(ModelRc::new(VecModel::from(items)));
         u.set_permission_title(format!("{} · 联网权限", p.info.name).into());
-        u.set_permission_text(if p.info.kind==Kind::JsProvider{
+        u.set_permission_text(if p.info.kind==Kind::Provider{
+            "账号域名用于扫码、读取音乐及提交你在此来源的编辑。媒体域名及其子域仅用于音频播放。只授权你信任的来源。"
+        }else if p.info.kind==Kind::JsProvider{
             "允许后，缺少本地时间轴时会自动向所选域名发送曲名、歌手、专辑和时长。不会发送音频文件或本地路径。"
         }else{"允许后，手动运行脚本时可向所选域名发送歌曲信息。每次运行最多一次 HTTPS 请求。"}.into());
         u.set_inspector(id.into())
@@ -342,12 +345,18 @@ fn changed(before: &[Plugin], after: &[Plugin], affects: fn(Kind) -> bool) -> bo
 }
 pub fn refresh_features(u: &Studio) {
     crate::hooks::configure(u);
+    u.set_has_providers(plugins::has(Kind::Provider));
+    crate::sources::refresh_sidebar(u);
     u.set_can_read(side_b::lyrics::enabled());
     u.set_can_script(plugins::has(Kind::JsCommand));
     u.set_can_effect(plugins::has(Kind::Effects));
 }
 pub fn manage(u: &Studio, op: String, id: String, host: String, paths: Option<Vec<PathBuf>>) {
     if u.get_installing() {
+        return;
+    }
+    if op == "connect" {
+        crate::sources::open(u, &id);
         return;
     }
     if op == "access" {
@@ -403,6 +412,13 @@ pub fn manage(u: &Studio, op: String, id: String, host: String, paths: Option<Ve
             Offers::new()
         };
 
+        for old in before.iter().filter(|p| p.info.kind == Kind::Provider) {
+            if (op == "revoke" && old.info.id == id)
+                || !all.iter().any(|p| p.active() && p.info == old.info)
+            {
+                side_b::provider::revoke(&old.info.id);
+            }
+        }
         let audio = changed(&before, &all, |k| k == Kind::Decoder);
         let lyrics = changed(&before, &all, Kind::affects_lyrics)
             || matches!(op.as_str(), "grant" | "revoke" | "install");
@@ -488,7 +504,8 @@ pub fn bind(u: &Studio) {
                     2 => matches!(p.category.as_str(), "歌词" | "在线歌词" | "翻译"),
                     3 => p.category == "界面",
                     4 => p.category == "脚本",
-                    5 => p.repair,
+                    5 => p.category == "音乐来源",
+                    6 => p.repair,
                     _ => true,
                 };
                 matches
@@ -522,6 +539,9 @@ fn watch_plugins(weak: slint::Weak<Studio>) {
         return;
     }
     let (send, recv) = std::sync::mpsc::sync_channel(1);
+    // Reconcile once after registration. Changes made between the initial
+    // manifest scan and this deferred watcher would otherwise be missed.
+    let _ = send.try_send(());
     let Ok(mut watcher) = notify::recommended_watcher(move |ev: notify::Result<notify::Event>| {
         if let Ok(e) = ev
             && matches!(

@@ -1,6 +1,64 @@
-export global Skin { in-out property<color> accent:#e52346; }
+export global Skin {
+    in-out property<bool> ambient-light:false;
+    in-out property<length> plugin-gap:10px;
+    in-out property<length> plugin-radius:15px;
+    in-out property<length> plugin-shadow:32px;
+    in-out property<string> material:"glass";
+    in-out property<string> motion:"slide";
+    in-out property<int> motion-ms:210;
+    in-out property<color> accent:#e52346;
+    out property<color> ink:#202023;
+    out property<color> secondary:#737378;
+    out property<color> separator:#ececf0;
+    out property<color> hover:#f2f2f6;
+    out property<color> selected:#eff0f4;
+    out property<color> pressed:#e5e7ec;
+    out property<length> row:53px;
+    out property<length> corner:9px;
+    out property<length> title:28px;
+    out property<duration> fade:115ms;
+}
+// One optical layer per floating surface. Nested controls only tint the shared lens.
+export component GlassSurface inherits Rectangle {
+    in property<bool> focused;
+    in property<bool> pressed;
+    in property<bool> hovered;
+    in property<bool> lens:Skin.ambient-light;
+    in property<bool> raised;
+    in property<length> rim:7px;
+    in property<color> tint:#ffffff62;
+    in property<color> opaque:#f4f4f7;
+    property<bool> refract:root.lens && Skin.material=="glass";
+    border-radius:min(self.height/2,18px);
+    backdrop-blur:root.refract ? root.rim : 0px;
+    background:root.pressed ? #1a193322 : root.hovered ? #ffffff98 : Skin.material=="glass" ? root.tint : root.opaque;
+    border-width:root.focused ? 1.2px : 0.65px;
+    border-color:root.focused ? Skin.accent : @linear-gradient(144deg,#ffffffee,#ffffff17 32%,#26263a19 70%,#ffffffd0);
+    drop-shadow-blur:root.raised && (root.refract || root.hovered || root.focused) ? 9px : 0px;
+    drop-shadow-offset-y:root.raised ? 2px : 0px;
+    drop-shadow-color:root.raised && (root.refract || root.hovered || root.focused) ? #12112c1c : transparent;
+    animate background {duration:Skin.fade;easing:ease-out;}
+}
+
+export component ListSurface inherits Rectangle {
+    in property<bool> hovered;
+    in property<bool> selected;
+    in property<bool> focused;
+    in property<bool> still;
+    in property<length> inset:56px;
+    Rectangle {
+        y:1px; height:parent.height - 2px; border-radius:Skin.corner;
+        background:root.selected ? (root.hovered ? Skin.pressed : Skin.selected) : root.hovered ? Skin.hover : transparent;
+        border-width:root.focused && !root.selected ? 1.2px : 0px; border-color:#a9a9b2;
+        animate background {duration:root.still ? 0ms : Skin.fade;easing:ease-out;}
+    }
+    if !root.selected && !root.hovered:Rectangle {
+        x:root.inset; y:parent.height - 0.8px; height:0.8px;
+        width:max(0px,parent.width - self.x - 12px); background:Skin.separator;
+    }
+}
 export component T inherits Text {
- color:#202023; font-size:14px; vertical-alignment:center;overflow:elide;
+ color:Skin.ink; font-size:14px; vertical-alignment:center;overflow:elide;
 }
 export component Icon inherits Image {
  in property<string> name;
@@ -74,6 +132,11 @@ export component Btn inherits Rectangle {
  animate magnification {duration:hit.pressed ? 75ms : 148ms;easing:cubic-bezier(0.2,0.7,0.28,1);}
  background:root.bare ? transparent : root.red ? (hit.pressed ? #c91b3d : hit.has-hover ? Skin.accent.darker(0.1) : Skin.accent) : root.chosen ? #e9e9ee : hit.pressed ? (root.white ? #ffffff34 : #20203320) : hit.has-hover ? (root.white ? #ffffff21 : #1e203312) : root.plain || root.text=="" ? transparent : #efeff2;
  animate background{duration:115ms;easing:ease-out;}
+ if !root.bare && !root.plain && root.text!="" && (hit.has-hover || root.chosen || root.red) && Skin.material=="glass":Rectangle{
+   border-radius:root.height/2;border-width:0.75px;
+   border-color:@linear-gradient(140deg,#ffffffa6,#ffffff10 32%,#26243813 68%,#ffffff9c);
+   background:@linear-gradient(130deg,hit.has-hover ? #ffffff39 : #ffffff1c,transparent 44%,#15122805);
+ }
  if icon!="":Icon{
   x:root.text=="" ? (parent.width - self.width)/2 : 12px;
   y:(parent.height - self.height)/2;

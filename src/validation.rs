@@ -1,8 +1,10 @@
 //! Optional real-window probes. Only compiled with --features view-tests.
-//! Caller supplies a temporary SIDEB_HOME with a muted, local queue.
+//! Use an isolated SIDEB_HOME. The provider probe plays public test audio.
 mod folders;
 mod material;
+mod native_panel;
 mod panes;
+mod provider;
 mod window;
 use super::*;
 use std::{io::Write, process::Stdio, rc::Rc, time::Instant};
@@ -490,8 +492,20 @@ fn scenario(u: &Studio) {
         .and_then(|x| x.parse().ok())
         .unwrap_or(960u32);
     assert!((930..=5120).contains(&w) && (610..=2880).contains(&h));
-    APP.with_borrow_mut(|a| a.d.volume(0.));
     u.window().set_size(slint::PhysicalSize::new(w, h));
+    if mode == "mounted-directory" {
+        after(u, 350, provider::directory);
+        return;
+    }
+    if mode == "native-panel" {
+        after(u, 1850, native_panel::run);
+        return;
+    }
+    if mode == "provider" {
+        after(u, 300, provider::run);
+        return;
+    }
+    APP.with_borrow_mut(|a| a.d.volume(0.));
     #[cfg(windows)]
     if std::env::var_os("SIDEB_DESKTOP_METER").is_some() {
         use slint::winit_030::{WinitWindowAccessor, winit::window::WindowLevel};

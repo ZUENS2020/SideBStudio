@@ -14,6 +14,7 @@ pub enum Kind {
     Translation,
     Effects,
     Javascript,
+    Provider,
     JsProvider,
     JsCommand,
     JsUi,
@@ -30,6 +31,7 @@ impl Kind {
             Self::Translation => "译文对齐",
             Self::Effects => "音效宿主",
             Self::Javascript => "JavaScript 引擎",
+            Self::Provider => "音乐来源",
             Self::JsProvider => "在线歌词",
             Self::JsCommand => "脚本命令",
             Self::JsUi => "界面扩展",
@@ -108,6 +110,47 @@ impl Source {
     }
 }
 pub(super) fn validate(m: &Manifest) -> bool {
+    if let Some(spec) = &m.provider {
+        return m.kind == Kind::Provider
+            && m.sources.is_empty()
+            && spec.vfs.as_ref().is_none_or(|v| v.valid())
+            && (if spec.vfs.as_ref().is_some_and(|v| v.backend == "directory") {
+                m.domains.is_empty()
+                    && spec.network.is_none()
+                    && spec.auth == "none"
+                    && spec.actions.is_empty()
+            } else {
+                !m.domains.is_empty()
+            })
+            && spec.network.as_ref().is_none_or(|groups| {
+                let roles = ["auth", "catalog", "write", "media"];
+                groups.len() == roles.len()
+                    && roles.iter().all(|role| {
+                        groups.get(*role).is_some_and(|hosts| {
+                            hosts.len() <= m.domains.len()
+                                && hosts
+                                    .iter()
+                                    .enumerate()
+                                    .all(|(i, d)| m.domains.contains(d) && !hosts[..i].contains(d))
+                        })
+                    })
+                    && !groups["auth"].is_empty()
+                    && m.domains
+                        .iter()
+                        .all(|d| groups.values().any(|hosts| hosts.contains(d)))
+            })
+            && spec.protocol == 1
+            && matches!(spec.auth.as_str(), "qr" | "none")
+            && spec.actions.len() <= 16
+            && spec
+                .actions
+                .iter()
+                .enumerate()
+                .all(|(i, a)| valid_id(a) && !spec.actions[..i].contains(a));
+    }
+    if m.kind == Kind::Provider {
+        return false;
+    }
     if m.kind != Kind::JsProvider {
         return m.sources.is_empty();
     }
