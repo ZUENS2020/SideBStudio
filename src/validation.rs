@@ -2,6 +2,7 @@
 //! Use an isolated SIDEB_HOME. The provider probe plays public test audio.
 mod appearance;
 mod composition;
+mod disconnect;
 mod folders;
 mod material;
 mod native_panel;
@@ -498,6 +499,10 @@ fn scenario(u: &Studio) {
         .unwrap_or(960u32);
     assert!((930..=5120).contains(&w) && (610..=2880).contains(&h));
     u.window().set_size(slint::PhysicalSize::new(w, h));
+    if mode == "disconnect" {
+        disconnect::run(u);
+        return;
+    }
     if mode == "resize" {
         after(u, 450, resize::run);
         return;

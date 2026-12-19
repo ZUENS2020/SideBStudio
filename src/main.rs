@@ -987,7 +987,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let w = u.as_weak();
     timer.start(TimerMode::Repeated, Duration::from_millis(300), move || {
         APP.with_borrow_mut(|a| {
-            if a.d.playing() {
+            if a.d.pause_on_disconnect() {
+                sync(&w.unwrap(), a);
+            } else if a.d.playing() {
                 let before = a.d.current();
                 if let Err(e) = a.d.tick() {
                     a.d.error = e.to_string()

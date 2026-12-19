@@ -496,7 +496,7 @@ export component Preferences inherits Rectangle {
                 if root.can-effect:Row{y:173px;divider:true;label:"VST3 音效";link:true;trailing:250px;value:root.chosen=="" ? "关闭" : root.chosen;fire=>{root.action("page",7);}}
             }
             Section{y:232px + parent.below;text:"音频输出";}
-            Hint{y:257px + parent.below;text:root.output-missing ? "所选设备当前不可用，将使用系统默认输出。" : "切换设备后，下次开始播放时生效。";}
+            Hint{y:257px + parent.below;text:root.output-missing ? "所选设备不可用，请重新连接或选择其他输出。" : "切换设备后，下次开始播放时生效。";}
             Group{y:289px + parent.below;height:(root.devices.length+1)*48px;
                 Choice{y:0px;name:"系统默认输出";icon:"vol";first:true;checked:root.device=="";pick=>{root.named("device","");}}
                 for item[i] in root.devices:Choice{

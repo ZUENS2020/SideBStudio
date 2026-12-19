@@ -1,5 +1,8 @@
+#[cfg(windows)]
+mod endpoint;
 mod online;
 mod output;
+mod transport;
 use crate::media::*;
 use output::OutputStage;
 use rodio::{DeviceSinkBuilder, MixerDeviceSink as OutputStream, Player as Sink, Source};
@@ -10,6 +13,7 @@ use std::{
     },
     time::Duration,
 };
+use transport::{Transport, Watchdog};
 pub type Gains = Arc<[AtomicI32; 10]>;
 #[derive(Default, Clone, Copy)]
 struct Peak {
@@ -111,7 +115,8 @@ impl<S: Source<Item = f32>> Source for Eq<S> {
 pub struct Audio {
     pub sink: Sink,
     gap: Option<Arc<AtomicU64>>,
-    volume: Arc<AtomicU32>,
+    control: Arc<Transport>,
+    watchdog: Watchdog,
     pub level: Arc<AtomicU32>,
     _stream: OutputStream,
 }
@@ -197,15 +202,46 @@ fn distinguish_matching_speaker_names() {
     assert_eq!(items[2].label, "扬声器 · 2");
 }
 impl Audio {
-    pub(crate) fn elapsed(&self) -> f32 {
+    pub(crate) fn position(&self) -> f32 {
+        if let Some(target) = self.control.pending() {
+            return target;
+        }
         let silence = self.gap.as_ref().map_or(0, |g| g.load(Ordering::Relaxed));
-        self.sink
-            .get_pos()
-            .saturating_sub(Duration::from_nanos(silence))
-            .as_secs_f32()
+        let pos = f32::from_bits(self.control.position.load(Ordering::Relaxed));
+        (pos - Duration::from_nanos(silence).as_secs_f32()).max(0.)
+    }
+
+    #[cfg(feature = "view-tests")]
+    pub fn simulate_disconnect(&self) {
+        self.control
+            .stream_error(rodio::cpal::StreamError::DeviceNotAvailable);
+    }
+
+    pub(crate) fn disconnected(&self) -> bool {
+        self.control.disconnected()
+    }
+
+    pub(crate) fn check_progress(&mut self) {
+        if self.sink.is_paused() {
+            self.watchdog = Watchdog::default();
+        } else if self.watchdog.stalled(
+            self.control.position.load(Ordering::Relaxed),
+            std::time::Instant::now(),
+        ) {
+            self.control.disconnect();
+        }
+    }
+
+    pub(crate) fn seek(&self, pos: f32) {
+        self.control.seek(pos);
+    }
+
+    pub(crate) fn seek_failed(&self) -> bool {
+        self.control.seek_failed.swap(false, Ordering::Acquire)
     }
     pub(crate) fn set_volume(&self, volume: f32) {
-        self.volume
+        self.control
+            .volume
             .store(volume.clamp(0., 1.).to_bits(), Ordering::Relaxed);
     }
 
@@ -227,26 +263,31 @@ impl Audio {
         } else {
             decoder(path)?
         };
+        let host = default_host();
         let chosen = if device.is_empty() {
-            None
+            host.default_output_device()
         } else {
-            default_host().output_devices()?.find(|x| {
+            host.output_devices()?.find(|x| {
                 if device.starts_with("cpal:") {
                     output_key(x, "") == device
                 } else {
                     x.description().is_ok_and(|d| d.name() == device)
                 }
             })
-        };
-        let mut stream = if let Some(o) = chosen {
-            DeviceSinkBuilder::from_device(o)?.open_sink_or_fallback()?
-        } else {
-            DeviceSinkBuilder::open_default_sink()?
-        };
+        }
+        .ok_or("音频输出不可用，请连接设备或在设置中选择其他输出")?;
+        // A configuration fallback on this endpoint is safe. Switching to a
+        // different speaker without an explicit user action is not.
+        let control = Arc::new(Transport::new(vol, pos));
+        #[cfg(windows)]
+        endpoint::watch(&chosen, device.is_empty(), &control);
+        let errors = control.clone();
+        let mut stream = DeviceSinkBuilder::from_device(chosen)?
+            .with_error_callback(move |err| errors.stream_error(err))
+            .open_sink_or_fallback()?;
         stream.log_on_drop(false);
         let sink = Sink::connect_new(stream.mixer());
         sink.pause();
-        let volume = Arc::new(AtomicU32::new(vol.to_bits()));
         let rate = stream.config().sample_rate();
         let level = Arc::new(AtomicU32::new(0));
         let mut src = Eq {
@@ -266,15 +307,16 @@ impl Audio {
             sink.append(OutputStage::new(
                 crate::fx::Filter::new(src, name)?,
                 rate,
-                volume.clone(),
+                control.clone(),
             ))
         } else {
-            sink.append(OutputStage::new(src, rate, volume.clone()));
+            sink.append(OutputStage::new(src, rate, control.clone()));
         }
         Ok(Self {
             sink,
             gap,
-            volume,
+            control,
+            watchdog: Watchdog::default(),
             level,
             _stream: stream,
         })
@@ -345,4 +387,98 @@ impl Open {
             warning,
         }
     }
+}
+
+// Run against a generated local fixture. Only the test stream is muted.
+// Inject the same error as WASAPI without changing a system endpoint.
+#[cfg(test)]
+#[test]
+#[ignore = "requires an audio endpoint and SIDEB_AUDIO_FIXTURE"]
+fn disconnect_during_playback_and_seek() -> Result<()> {
+    use crate::deck::{Deck, Session};
+    use rodio::cpal::StreamError;
+    use std::thread::sleep;
+
+    let path = std::env::var("SIDEB_AUDIO_FIXTURE")?;
+    let mut deck = Deck::load(rusqlite::Connection::open_in_memory()?);
+    deck.install(vec![
+        track(&path),
+        Track {
+            path: "next.mp3".into(),
+            ..Default::default()
+        },
+    ]);
+    deck.s.queue = vec![0, 1];
+    deck.s.cursor = 0;
+    deck.s.volume = 0.;
+    deck.s.mode = 1;
+
+    let wait = |deck: &mut Deck| -> Result<()> {
+        let start = deck.s.pos;
+        for _ in 0..80 {
+            sleep(Duration::from_millis(25));
+            deck.tick()?;
+            if deck.s.pos > start + 0.15 {
+                return Ok(());
+            }
+        }
+        Err("playback failed to advance".into())
+    };
+    deck.toggle()?;
+    wait(&mut deck)?;
+    let first = deck.s.pos;
+    let control = deck.audio.as_ref().unwrap().control.clone();
+    control.stream_error(StreamError::DeviceNotAvailable);
+    sleep(Duration::from_millis(100));
+    deck.tick()?;
+    assert!(!deck.playing() && deck.audio.is_none());
+    assert!(deck.s.pos >= first && deck.s.pos < first + 0.2);
+    assert_eq!(deck.current(), Some(0));
+    let json: String = deck
+        .db
+        .query_row("SELECT v FROM kv WHERE k='session'", [], |row| row.get(0))?;
+    let saved: Session = serde_json::from_str(&json)?;
+    assert_eq!(saved.pos, deck.s.pos);
+    assert_eq!(saved.queue, deck.s.queue);
+    deck.toggle()?;
+    control.stream_error(StreamError::StreamInvalidated);
+    wait(&mut deck)?;
+    assert!(deck.playing());
+    assert_eq!(deck.s.counts.get(&0), Some(&1));
+
+    // Queue a seek while the old callback can no longer deliver a reply.
+    #[cfg(windows)]
+    endpoint::simulate_route_change()?;
+    #[cfg(not(windows))]
+    deck.audio.as_ref().unwrap().control.disconnect();
+    sleep(Duration::from_millis(100));
+    deck.seek(0.4)?;
+    let goal = deck.tracks[0].seconds * 0.4;
+    assert!(!deck.playing());
+    assert_eq!(deck.s.pos, goal);
+    deck.toggle()?;
+    wait(&mut deck)?;
+    assert!((deck.s.pos - goal).abs() < 0.6);
+    deck.toggle()?;
+    deck.seek(0.5)?;
+    assert!(!deck.playing());
+    let target = deck.s.pos;
+    deck.toggle()?;
+    wait(&mut deck)?;
+    assert!((deck.s.pos - target).abs() < 0.6);
+    assert_eq!(deck.s.counts.get(&0), Some(&1));
+    // An endpoint explicitly chosen by ID must not fall through to speakers.
+    deck.toggle()?;
+    deck.audio.as_ref().unwrap().control.disconnect();
+    assert!(deck.pause_on_disconnect());
+    let saved_position = deck.s.pos;
+    deck.s.device = "cpal:missing-test-endpoint".into();
+    assert!(deck.toggle().is_err());
+    assert!(!deck.playing());
+    assert_eq!(deck.s.pos, saved_position);
+    deck.s.device.clear();
+    deck.toggle()?;
+    wait(&mut deck)?;
+    assert_eq!(deck.s.counts.get(&0), Some(&1));
+    Ok(())
 }

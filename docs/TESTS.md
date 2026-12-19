@@ -18,6 +18,20 @@ python tools/verify_release.py
 - Windows x64 使用 Visual C++ 与 Windows SDK。完整构建请在 PowerShell 里用 `./tools/build.ps1`，会校验并下载锁定的官方插件，生成安装包。跳过可选宿主时用 `-WithoutSandbox`，单独执行 Python 打包与集成测试命令时给它们都加上 `--without-sandbox`。
 - `python tools/package.py --source` 额外用 `git archive HEAD` 创建源码包。应先提交源码。主程序、插件、SDK 和源代码独立归档，`SHA256SUMS.txt` 记录发行文件摘要。应用打包和解包检查均拒绝含有测试标记开关的二进制文件。程序目录中用户自己的 Data 不进发行包。
 
+## 音频输出断开
+
+单元测试覆盖输出设备通知、短暂欠载、停滞检测、重采样时钟和连续定位。下面两项实机检查需要 Windows 有可用的音频输出。只将测试进程的音量设为零，使用生成的演示曲目。
+
+~~~powershell
+python tools/showcase/fixtures.py
+$env:SIDEB_AUDIO_FIXTURE = (Resolve-Path -LiteralPath 'out/showcase/After Hours/01 Afterglow.mp3').Path
+cargo test --release --locked --lib audio::disconnect_during_playback_and_seek -- --ignored
+cargo build --release --locked --features view-tests --bin side-b
+python tools/isolated.py tools/check_disconnect.py target/release/side-b.exe
+~~~
+
+第一项在真实音频流上模拟设备丢失，并通过已注册的 Windows 回调模拟默认输出切换。第二项在独立桌面的 2560 × 1440 窗口中播放，向测试音频流报告断开，再检查自动暂停、进度保持、拖动、续播及播放次数。两项都不会切换系统音频设备。测试窗口旁需有 ANGLE 运行库，见[演示和复测](../tools/showcase/README.md)。
+
 ## 动态背景与歌词缓存
 
 用 `cargo test --release --locked --bin side-b -- listen:: --nocapture` 检查背景时钟、路径切换和歌词缓存。计时只覆盖准备一帧所需的 CPU 工作，Skia 绘制、GPU 执行和桌面合成都要另外测量。歌词测试还会将压紧的三层字形逐行还原，与原始像素比较。

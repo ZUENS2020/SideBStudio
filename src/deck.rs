@@ -4,7 +4,6 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, HashMap},
     sync::atomic::Ordering,
-    time::Duration,
 };
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -53,7 +52,7 @@ pub struct Deck {
     pending: Option<(usize, bool)>,
     pub gains: Gains,
     pub error: String,
-    pub offset: f32,
+    interrupted: Option<usize>,
     pub db: Connection,
     pub sheet: crate::lyrics::Sheet,
     pub lyric_id: Option<usize>,
@@ -249,7 +248,7 @@ impl Deck {
             pending: None,
             gains,
             error: String::new(),
-            offset: 0.,
+            interrupted: None,
             db,
             sheet: Default::default(),
             lyric_id: None,
@@ -326,6 +325,7 @@ impl Deck {
             .retain(|&i| self.tracks.get(i).is_some_and(|t| !t.offline));
         self.s.cursor = before.min(self.s.queue.len().saturating_sub(1));
         if current != self.current() {
+            self.interrupted = None;
             self.s.pos = 0.;
             self.pending = None;
             if let Some(previous) = self.transfer.take() {
@@ -473,7 +473,7 @@ impl Deck {
         self.audio
             .as_ref()
             .filter(|_| self.playing())
-            .map(|a| self.offset + a.elapsed())
+            .map(Audio::position)
             .unwrap_or(self.s.pos)
     }
     pub fn favorite(&self, id: usize) -> bool {
@@ -583,7 +583,6 @@ impl Deck {
                 self.pending = None;
                 return Err("音频工作线程已退出".into());
             }
-            self.offset = pos;
             self.s.pos = pos;
             self.clear_old_lyrics(i);
             return Ok(());
@@ -624,13 +623,16 @@ impl Deck {
         if !warning.is_empty() {
             self.effect = None;
         }
-        if play {
+        if play && !audio.disconnected() {
             audio.sink.play();
         }
         self.audio = Some(audio);
         self.clear_old_lyrics(i);
-        self.offset = pos;
         self.s.pos = pos;
+        if self.pause_on_disconnect() {
+            return Ok(());
+        }
+        self.interrupted = None;
         self.error = warning;
         if self.restored_ticket.take() == Some(self.ticket) {
             return Ok(());
@@ -691,7 +693,29 @@ impl Deck {
         self.restored_ticket = Some(self.ticket.wrapping_add(1));
         self.start(i, self.s.pos)
     }
+    // Invalid streams can still own a driver thread. Pause and save on the
+    // deck thread, but never join that thread from a window event.
+    pub fn pause_on_disconnect(&mut self) -> bool {
+        let Some(audio) = self.audio.take_if(|a| a.disconnected()) else {
+            return false;
+        };
+        audio.sink.pause();
+        self.s.pos = audio.position();
+        self.interrupted = self.current();
+        if let Some(transfer) = self.transfer.take() {
+            transfer.stop();
+        }
+        std::thread::spawn(move || drop(audio));
+        self.error = "音频输出已断开，播放已暂停".into();
+        self.save();
+        true
+    }
+
     pub fn toggle(&mut self) -> Result<()> {
+        let was_playing = self.playing();
+        if self.pause_on_disconnect() && was_playing {
+            return Ok(());
+        }
         if !self.playing() {
             self.lyric_online = false;
         }
@@ -699,16 +723,21 @@ impl Deck {
             *play = !*play;
             return Ok(());
         }
-        if let Some(a) = &self.audio {
+        if let Some(a) = &mut self.audio {
             if a.sink.is_paused() {
+                a.check_progress();
                 a.sink.play()
             } else {
-                self.s.pos = self.playback_time();
                 a.sink.pause();
+                self.s.pos = a.position();
                 self.save()
             }
             Ok(())
         } else if let Some(i) = self.current() {
+            if self.interrupted == Some(i) {
+                // Reopening this endpoint continues the same history entry.
+                self.restored_ticket = Some(self.ticket.wrapping_add(1));
+            }
             self.start(i, self.s.pos)
         } else {
             self.play_view(self.focus)
@@ -720,35 +749,49 @@ impl Deck {
             && self.s.cursor.saturating_add(1) >= self.s.queue.len()
     }
     pub fn tick(&mut self) -> Result<()> {
-        if let Some(a) = &self.audio {
-            if a.sink.empty() {
-                self.audio = None;
-                self.s.pos = 0.;
-                if self.end_of_queue() {
-                    self.offset = 0.;
-                    self.save();
-                    return Ok(());
-                }
-                if self.s.mode == 1 {
-                    return self.toggle();
-                }
-                return self.skip(1);
-            }
-            self.s.pos = self.offset + a.elapsed();
+        let Some(audio) = self.audio.as_mut() else {
+            return Ok(());
+        };
+        audio.check_progress();
+        // A disconnected source can drain its sink. Never treat that as an
+        // ordinary end of track, even in repeat-one or shuffle mode.
+        let ended = audio.sink.empty();
+        if audio.disconnected() {
+            self.pause_on_disconnect();
+            return Ok(());
         }
-        Ok(())
+        if !ended {
+            self.s.pos = audio.position();
+            if audio.seek_failed() {
+                return Err("当前音频无法跳转到指定位置".into());
+            }
+            return Ok(());
+        }
+        self.audio = None;
+        self.s.pos = 0.;
+        if self.end_of_queue() {
+            self.save();
+            return Ok(());
+        }
+        if self.s.mode == 1 {
+            return self.toggle();
+        }
+        self.skip(1)
     }
     pub fn seek(&mut self, ratio: f32) -> Result<()> {
         if let Some(i) = self.current() {
             let pos = ratio.clamp(0., 0.999) * self.tracks[i].seconds;
+            if !pos.is_finite() || pos < 0. {
+                return Err("无效的播放位置".into());
+            }
             if let Some((_, play)) = self.pending {
                 self.start(i, pos)?;
                 self.pending = Some((i, play));
                 return Ok(());
             }
+            self.pause_on_disconnect();
             if let Some(a) = &self.audio {
-                a.sink.try_seek(Duration::from_secs_f32(pos))?;
-                self.offset = 0.
+                a.seek(pos);
             }
             self.s.pos = pos;
         }

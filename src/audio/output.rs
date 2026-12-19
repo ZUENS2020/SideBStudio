@@ -1,17 +1,17 @@
 //! Last stage before Rodio's mixer. Keep floating-point headroom until after
 //! volume and convert music to the device rate with a windowed-sinc filter.
+use super::transport::Transport;
 use rodio::{ChannelCount, SampleRate, Source, source::SeekError};
 use std::{
-    sync::{
-        Arc,
-        atomic::{AtomicU32, Ordering},
-    },
+    sync::{Arc, atomic::Ordering},
     time::Duration,
 };
 
 pub(super) struct OutputStage<S> {
     src: S,
-    volume: Arc<AtomicU32>,
+    control: Arc<Transport>,
+    origin: f64,
+    frames: u64,
     rate: SampleRate,
     converter: Option<Converter>,
     gain: f32,
@@ -19,7 +19,7 @@ pub(super) struct OutputStage<S> {
 }
 
 impl<S: Source> OutputStage<S> {
-    pub(super) fn new(src: S, device: SampleRate, volume: Arc<AtomicU32>) -> Self {
+    pub(super) fn new(src: S, device: SampleRate, control: Arc<Transport>) -> Self {
         let rate = if src.channels().get() <= 2 {
             device
         } else {
@@ -29,12 +29,32 @@ impl<S: Source> OutputStage<S> {
             .then(|| Converter::new(src.sample_rate().get(), rate.get()));
         Self {
             src,
-            volume,
+            origin: f32::from_bits(control.position.load(Ordering::Relaxed)) as f64,
+            frames: 0,
+            control,
             rate,
             converter,
             gain: 0.,
             channel: 0,
         }
+    }
+
+    // Runs between complete frames. An absent device can never strand a
+    // caller of Player::try_seek waiting for a reply from a stopped stream.
+    fn service(&mut self) -> bool {
+        if self.control.disconnected() {
+            return false;
+        }
+        if let Some(pos) = self.control.pending() {
+            let ok = self.try_seek(Duration::from_secs_f32(pos)).is_ok();
+            self.control.finish_seek(pos, ok);
+        } else {
+            let seconds = self.origin + self.frames as f64 / f64::from(self.rate.get());
+            self.control
+                .position
+                .store((seconds as f32).to_bits(), Ordering::Relaxed);
+        }
+        true
     }
 }
 
@@ -43,7 +63,11 @@ impl<S: Source> Iterator for OutputStage<S> {
     fn next(&mut self) -> Option<f32> {
         let channels = self.src.channels().get() as usize;
         if self.channel == 0 {
-            self.gain = f32::from_bits(self.volume.load(Ordering::Relaxed));
+            if self.frames.is_multiple_of(128) && !self.service() {
+                return None;
+            }
+            self.frames += 1;
+            self.gain = f32::from_bits(self.control.volume.load(Ordering::Relaxed));
             if let Some(c) = &mut self.converter {
                 c.frame(&mut self.src, channels)?;
             }
@@ -80,6 +104,8 @@ impl<S: Source> Source for OutputStage<S> {
     }
     fn try_seek(&mut self, pos: Duration) -> Result<(), SeekError> {
         self.src.try_seek(pos)?;
+        self.origin = pos.as_secs_f64();
+        self.frames = 0;
         self.channel = 0;
         if let Some(c) = &mut self.converter {
             c.reset();
@@ -214,7 +240,7 @@ mod tests {
         OutputStage::new(
             src,
             output.try_into().unwrap(),
-            Arc::new(AtomicU32::new(gain.to_bits())),
+            Arc::new(Transport::new(gain, 0.)),
         )
     }
     #[test]
@@ -222,9 +248,36 @@ mod tests {
         let mut s = stage(vec![1.5, -1.5, 1.5, -1.5], 2, 48000, 48000, 0.25);
         assert!(s.converter.is_none());
         assert_eq!(s.next(), Some(0.375));
-        s.volume.store(1f32.to_bits(), Ordering::Relaxed);
+        s.control.volume.store(1f32.to_bits(), Ordering::Relaxed);
         assert_eq!(s.collect::<Vec<_>>(), [-0.375, 1., -1.]);
     }
+    #[test]
+    fn a_stopped_device_never_consumes_or_blocks_a_seek() {
+        let mut output = stage(vec![0.25; 96000], 2, 48000, 48000, 1.);
+        let control = output.control.clone();
+        control.seek(0.25);
+        control.seek(0.5);
+        assert_eq!(output.next(), Some(0.25));
+        assert_eq!(control.pending(), None);
+        assert_eq!(
+            f32::from_bits(control.position.load(Ordering::Relaxed)),
+            0.5
+        );
+        control.disconnect();
+        control.seek(0.75);
+        assert!(output.by_ref().take(256).count() < 256);
+        assert_eq!(control.pending(), Some(0.75));
+    }
+
+    #[test]
+    fn device_clock_advances_in_source_time_after_resampled_seek() {
+        let mut output = stage(vec![0.25; 88200], 2, 44100, 48000, 1.);
+        output.control.seek(0.25);
+        assert_eq!(output.by_ref().take(24000).count(), 24000);
+        let seconds = f32::from_bits(output.control.position.load(Ordering::Relaxed));
+        assert!((0.497..=0.5).contains(&seconds));
+    }
+
     #[test]
     fn duration_channel_separation_and_seek() {
         let input: Vec<f32> = (0..4410).flat_map(|_| [0.25, 0.]).collect();
