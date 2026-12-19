@@ -1,4 +1,4 @@
-[![Side B 2.1.0 · Windows x64 开源本地音乐播放器](docs/media/side-b.png)](https://github.com/ZUENS2020/SideBStudio/releases/latest)
+[![Side B 2.1.1 · Windows x64 开源本地音乐播放器](docs/media/side-b.png)](https://github.com/ZUENS2020/SideBStudio/releases/latest)
 
 <p align="center">
   <a href="https://github.com/ZUENS2020/SideBStudio/releases/latest"><strong>下载 Windows 版</strong></a> · <a href="#安装插件"><strong>安装插件</strong></a> · <a href="#插件能做什么">插件能力</a> · <a href="#播放性能">播放性能</a>
