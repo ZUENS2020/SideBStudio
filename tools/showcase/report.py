@@ -1,4 +1,4 @@
-"""Validate the published captures and regenerate both README performance tables."""
+"""Validate the published samples and rebuild the chart and measurement tables."""
 
 import csv
 import re
@@ -6,8 +6,10 @@ from itertools import groupby
 from pathlib import Path
 from statistics import mean, median
 
-BASE = Path("docs/performance/v2.1.0")
-BUILD = "fb57b91302521537b72f190fbcb6ce29d3f14030abe73edadd5e67b2f232e176"
+import chart
+
+BASE = Path("docs/performance/v2.1.1")
+BUILD = "d9cd05131a51442f76951cd53e5573d92c81836b2d903bcfd3984a7c2cacde5a"
 METRICS = {
     "private_ws_MiB": "私有工作集 · MiB",
     "rss_MiB": "总工作集 · MiB",
@@ -60,7 +62,7 @@ def table(header, rows):
 def replace(path, name, content):
     text = path.read_text(encoding="utf8")
     before, body = text.split(f"<!-- {name} -->\n")
-    _, after = body.split(f"\n<!-- /{name} -->")
+    _, after = body.split(f"<!-- /{name} -->")
     updated = f"{before}<!-- {name} -->\n{content}\n<!-- /{name} -->{after}"
     if updated != text:
         path.write_text(updated, encoding="utf8")
@@ -78,7 +80,7 @@ def profile(label, steady, fps, back):
 
 
 def main():
-    runs, samples, steady, rates = [], [], [], []
+    runs, samples, steady, rates, traces = [], [], [], [], []
     labels = {"home": "首页播放", "playing": "展开与播放", "return": "收起与返回首页"}
     for i in range(1, 5):
         name = f"default-{i}" if i <= 3 else "extensions"
@@ -90,6 +92,7 @@ def main():
             samples.extend(rows)
             steady.extend(tail)
             rates.extend(fps)
+            traces.append(values(rows, "private_ws_MiB"))
     resources = {label: values(steady, key) for key, label in METRICS.items()}
     resources["渲染帧率 · FPS"] = rates
     stats = table(
@@ -148,16 +151,20 @@ def main():
     replace(report, "startup", table(["配置", "可见中位数", "可见范围", "响应中位数"], startup))
 
     top = profile("", steady, rates, [r for r in samples if r["phase"] == "return"])
-    line = [f"{top[1]} FPS", top[2], top[3], f"{top[4]} MiB", f"{startup[1][1]} ms"]
+    metrics = [f"{top[1]} FPS", f"{top[4]} MiB", top[2], top[3]]
+    summary = chart.render(metrics, traces)
+    chart.render(metrics, traces, mobile=True)
     replace(
         Path("README.md"),
         "qhd",
-        table(
-            ["渲染帧率", "CPU", "GPU 最忙引擎", "私有工作集", "启动至窗口可见"],
-            [[f"**{value}**" for value in line]],
-        ),
+        '<a href="docs/performance/README.md"><picture>\n'
+        '  <source media="(max-width: 600px)" srcset="docs/media/playback-mobile.svg">\n'
+        f'  <img src="docs/media/playback.svg" width="100%" alt="{summary}">\n'
+        '</picture></a>\n\n'
+        f'已有曲库预热后，启动到窗口可见的中位数为 **{startup[1][1]} ms**。'
+        f'启用 7 个插件时为 **{startup[2][1]} ms**。',
     )
-    print(" / ".join(line))
+    print(summary)
 
 
 if __name__ == "__main__":

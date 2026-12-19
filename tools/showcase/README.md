@@ -1,6 +1,6 @@
-# 复测与录屏 · Side B 2.1.0
+# 复测与录屏 · Side B 2.1.1
 
-[播放性能](../../docs/performance/README.md)　·　[原始数据](../../docs/performance/v2.1.0/)　·　[演示曲库生成器](fixtures.py)
+[播放性能](../../docs/performance/README.md)　·　[原始数据](../../docs/performance/v2.1.1/)　·　[演示曲库生成器](fixtures.py)
 
 在 Windows 11 22H2 或更高版本的仓库根目录打开 PowerShell。需要 Python 3.11+、FFmpeg（含 libx264rgb、libwebp_anim）、系统字体和可用的音频输出设备。以下命令在项目目录下创建临时测试环境。再次运行请换一个空输出目录。
 
@@ -9,9 +9,9 @@
 ~~~powershell
 python -m pip install numpy Pillow psutil pywin32 pycaw
 python tools/showcase/fixtures.py
-$root = 'out/showcase/2.1.0'
-$zip = 'out/showcase/SideB-v2.1.0-Windows-x86_64.zip'
-curl.exe -fL 'https://github.com/ZUENS2020/SideBStudio/releases/download/v2.1.0/SideB-v2.1.0-Windows-x86_64.zip' -o $zip
+$root = 'out/showcase/2.1.1'
+$zip = 'out/showcase/SideB-v2.1.1-Windows-x86_64.zip'
+curl.exe -fL 'https://github.com/ZUENS2020/SideBStudio/releases/download/v2.1.1/SideB-v2.1.1-Windows-x86_64.zip' -o $zip
 python tools/showcase/prepare.py $zip $root
 $stage = "$root/release"
 $declarative = "$root/extras"
@@ -42,7 +42,7 @@ python tools/showcase/startup.py $stage $declarative "$raw/startup"
 
 ## 截图与动效
 
-录屏需要 Windows 合成真实窗口，在普通桌面运行。脚本将临时播放器放在底层，使用 `PrintWindow` 单独捕获客户区。控制坐标对应 2.1.0 在 100% 缩放下的界面，市场列表顺序变化时需核对所选插件。`extensions` 只切换临时目录里的夜色插件。
+录屏需要 Windows 合成真实窗口，在普通桌面运行。脚本将临时播放器放在底层，使用 `PrintWindow` 单独捕获客户区。控制坐标对应 2.1.1 在 100% 缩放下的界面，市场列表顺序变化时需核对所选插件。`extensions` 只切换临时目录里的夜色插件。
 
 ~~~powershell
 $shots = "$root/captures"
@@ -51,7 +51,7 @@ python tools/showcase/record.py $stage $shots market
 python tools/showcase/record.py $stage $shots extensions --extras $declarative
 ~~~
 
-先查看生成的 PNG 与 MKV，确认画面中只有演示内容。以下命令会覆盖首页引用的图片。横幅用本机 Chrome 无头渲染 [banner.html](banner.html)，播放页取自实机截图。动图使用 FFmpeg 导出 768 × 480、30 FPS 循环 WebP。
+先查看生成的 PNG 与 MKV，确认画面中只有演示内容。以下命令会覆盖首页引用的图片。横幅用本机 Chrome 无头渲染 [banner.html](banner.html)，播放页取自实机截图。桌面与手机各用一份横幅。FFmpeg 只在横幅的窗口区域内合成实机录屏，保留 30 FPS 采集时序。切歌和主题演示使用 896 × 560 循环 WebP。
 
 ~~~powershell
 python -m pip install playwright
@@ -60,7 +60,7 @@ python tools/showcase/media.py $shots
 
 ## 复算仓库里的数据
 
-在根目录执行 `python tools/showcase/report.py`，脚本仅使用标准库。程序会核对已提交记录中的可执行文件摘要、阶段长度、音频状态和启动轮次，更新 README 标记内的表格。发布新数据时需要同步更新版本目录、包摘要和测试环境说明。
+在根目录执行 `python tools/showcase/report.py`，脚本仅使用标准库。程序会核对已提交记录中的可执行文件摘要、阶段长度、音频状态和启动轮次，更新性能报告中的表格，并为 README 生成两种尺寸的 SVG。图中三条线分别取自基础配置三轮完整记录的 `private_ws_MiB` 列，按每秒 5 个样本绘制。发布新数据时需要同步更新版本目录、包摘要和测试环境说明。
 
 ## 比较两个播放栏布局
 

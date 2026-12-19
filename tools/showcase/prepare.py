@@ -10,7 +10,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import essentials
 
-ZIP_SHA = "a2030d311dcd9d5a1e98b1794c5173746145c1d5bc379374bc629f92da60004e"
+ZIP_SHA = "2254bcd4c86ed28365ef36a1fba613b4b3e9e1c5411bc9fc5ff533cdb0603cf0"
 INDEX_SHA = "80a38e6df18abd66bb4c8e9cd84425efb90f22a029da42bb4f3ea0977ffbe0b5"
 EXTRAS = {"favorites-first", "folder-mount", "quick-controls", "night-mode"}
 WINDOWS = "windows-x86_64"
@@ -18,11 +18,11 @@ WINDOWS = "windows-x86_64"
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("portable", type=Path, help="SideB-v2.1.0-Windows-x86_64.zip")
+    parser.add_argument("portable", type=Path, help="SideB-v2.1.1-Windows-x86_64.zip")
     parser.add_argument("output", type=Path, help="New directory for release/ and extras/")
     args = parser.parse_args()
     if essentials.sha(args.portable.read_bytes()) != ZIP_SHA:
-        parser.error("Expected the original Side B 2.1.0 portable zip")
+        parser.error("Expected the original Side B 2.1.1 portable zip")
     args.output.mkdir(parents=True, exist_ok=False)
     stage = args.output / "release"
     packages = stage / "Plugins"

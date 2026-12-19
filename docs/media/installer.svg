@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="158" height="46" viewBox="0 0 158 46" role="img">
+  <title>下载 Windows x64 安装包</title>
+  <rect width="158" height="46" rx="23" fill="#cf0b36"/>
+  <path d="M34 13v13m-6-6 6 6 6-6m-14 8v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="94" y="29" text-anchor="middle" fill="#fff" font-family="Microsoft YaHei, PingFang SC, sans-serif" font-size="16" font-weight="bold">下载安装包</text>
+</svg>

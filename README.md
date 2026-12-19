@@ -1,103 +1,124 @@
-[![Side B 2.1.1 · Windows x64 开源本地音乐播放器](docs/media/side-b.png)](https://github.com/ZUENS2020/SideBStudio/releases/latest)
-
 <p align="center">
-  <a href="https://github.com/ZUENS2020/SideBStudio/releases/latest"><strong>下载 Windows 版</strong></a> · <a href="#安装插件"><strong>安装插件</strong></a> · <a href="#插件能做什么">插件能力</a> · <a href="#播放性能">播放性能</a>
+  <a href="https://github.com/ZUENS2020/SideBStudio/releases/latest">
+    <picture>
+      <source media="(max-width: 600px) and (prefers-reduced-motion: reduce)" srcset="docs/media/side-b-mobile.png">
+      <source media="(prefers-reduced-motion: reduce)" srcset="docs/media/side-b.png">
+      <source media="(max-width: 600px)" srcset="docs/media/side-b-mobile.webp">
+      <img src="docs/media/side-b.webp" width="100%" alt="Side B · Windows 开源本地音乐播放器。点开专辑封面，曲库平滑展开为双语歌词播放页">
+    </picture>
+  </a>
 </p>
 
-Side B 是一款用 Rust 和 Slint 开发的 Windows 本地音乐播放器。添加音乐文件夹后，就能按专辑、艺人或目录浏览，也能把不同文件夹里的歌放进同一张播放列表。
+<p align="center">
+  <a href="https://github.com/ZUENS2020/SideBStudio/releases/download/v2.1.1/SideB-v2.1.1-Setup-x64.exe"><img src="docs/media/installer.svg" width="158" alt="下载 Windows x64 安装包"></a>
+  &nbsp;
+  <a href="https://github.com/ZUENS2020/SideBStudio/releases/download/v2.1.1/SideB-v2.1.1-Windows-x86_64.zip"><img src="docs/media/portable.svg" width="112" alt="下载 Windows x64 便携版"></a>
+</p>
 
-> [!IMPORTANT]
-> **播放 NCM、在线匹配歌词需要额外安装插件。** 打开 **设置 → 插件 → 插件市场**，找到需要的插件，点 **获取**。在线歌词还要在该插件的 **联网权限** 中勾选来源。
+<p align="center">
+  <a href="https://github.com/ZUENS2020/SideBStudio/releases/latest">v2.1.1</a>　·　<a href="#安装插件">安装插件</a>　·　<a href="#播放性能">播放性能</a>　·　<a href="docs/GUIDE.md">使用手册</a>
+</p>
+
+**Side B** 是用 Rust 和 Slint 开发的 Windows 本地音乐播放器。添加几个音乐文件夹，就能在同一份曲库里听歌、搜索和整理歌单。离线也能用。
+
+**MP3、FLAC、WAV 可以直接播放。** 如果你听 NCM，或想自动匹配在线歌词，请先[安装对应插件](#安装插件)。
 
 ## 沉浸播放
 
-从底部播放栏展开封面，背景跟随专辑色彩变化。[原文与译文](docs/media/lyrics.png)同步滚动，点一句歌词就能跳到对应位置。
+点开底栏的封面，背景跟着专辑换色。原文和译文一起滚动，点一句歌词就从那里开始听。鼠标移开后，音量和队列控件会自动淡出。
 
 <p align="center">
-  <a href="docs/media/playback.webp"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/media/lyrics.png"><img src="docs/media/playback.webp" width="49%" alt="展开播放页，双语歌词随音乐滚动，再收回播放栏"></picture></a>
-  <a href="docs/media/switch.webp"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/media/slow-orbit.png"><img src="docs/media/switch.webp" width="49%" alt="连续切歌时封面和背景色的过渡"></picture></a>
-</p>
-
-### 曲库与播放队列
-
-<p align="center">
-  <a href="docs/media/home.png"><img src="docs/media/home.png" width="49%" alt="Side B 2.1.0 资料库首页"></a>
-  <a href="docs/media/up-next.png"><img src="docs/media/up-next.png" width="49%" alt="在播放页查看队列，调整接下来播放的歌曲"></a>
+  <a href="docs/media/slow-orbit.png"><picture>
+    <source media="(prefers-reduced-motion: reduce)" srcset="docs/media/slow-orbit.png">
+    <img src="docs/media/switch.webp" width="88%" alt="连续切换四首歌，封面、歌词和背景从日落暖色过渡到蓝紫色">
+  </picture></a>
 </p>
 
 <p align="center">
-  <a href="docs/media/mini.png"><img src="docs/media/mini.png" width="540" alt="带置顶、音量和单行歌词的迷你播放器"></a><br>
-  迷你播放器可以置顶。点「原 / 译」切换单行歌词。
+  <a href="docs/media/home.png">浏览曲库</a>　·　<a href="docs/media/lyrics.png">双语歌词</a>　·　<a href="docs/media/up-next.png">播放队列</a>
 </p>
 
-## 安装插件
+### 只留一行歌词
 
-MP3、FLAC、WAV 等常见格式可以直接播放。首次启动时，Side B 会在后台下载 **本地歌词、双语译文、JavaScript 引擎**。已有用户可在插件市场补装或更新，升级主程序会保留原有插件。
+切到迷你播放器，点图钉就能把它留在其他窗口上方。点「原 / 译」切换原文和译文。拔下耳机时，Side B 会自动暂停并记住进度，接回后点播放继续。
 
-| 功能 | 安装与设置 |
-| --- | --- |
-| NCM | 启用 **NCM 音频**，重新打开歌曲 |
-| 在线歌词 | 安装 **聚合歌词** 和 **JavaScript 引擎**。给聚合歌词授权网易云音乐或 LRCLIB，再打开歌曲 |
-| 本地双语 | 启用 **本地歌词** 和 **双语译文**。把 `歌名.lrc` 和 `歌名.t.lrc` 放在歌曲旁，播放器会按时间轴对齐已有译文 |
-| 转码 | 启用 **FFmpeg 转码**，确保系统能找到 `ffmpeg` 和 `ffprobe` |
-| 音效 | 启用 **VST3 效果器**，将兼容的 64 位 `.vst3` 放入播放器数据目录的 `effects` 文件夹 |
-
-<details>
-<summary><strong>查看插件详情、离线安装和升级方法</strong></summary>
-
-![聚合歌词的获取按钮、来源、依赖和联网域名](docs/media/plugin.png)
-
-- **从文件安装**　在「设置 → 插件」选择本地 `.sbp` 包，然后手动启用。插件声明的联网域名仍需单独授权。
-- **从 2.0 升级**　打开「插件市场 → 可更新」，把 JavaScript 引擎更新至 2.1.0，连续调用就能复用脚本进程。
-- **从 1.x 升级**　到市场重新安装需要的 API 2 插件，曲库和缓存可以保留。
-
-[安装与排查](docs/GUIDE.md#按需添加功能)　·　[在线歌词设置](docs/GUIDE.md#自动匹配歌词)
-
-</details>
-
-## 插件能做什么
-
-同一个首页可以组合多个插件。这里用 **收藏优先** 把常用入口移到侧栏上方，用 **快捷播放** 在精选专辑下增加队列、喜欢和播放顺序按钮。播放时开关 **夜色**，界面会立即切换。
-
-<p align="center">
-  <a href="docs/media/extensions.png"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/media/extensions.png"><img src="docs/media/theme.webp" width="82%" alt="播放不中断，切换夜色主题，保留侧栏顺序与首页的三个快捷按钮"></picture></a>
-</p>
-
-| 扩展项 | 2.1.0 支持的操作 |
-| --- | --- |
-| 界面 | 重排侧栏和页面区块，增加原生控件和歌曲列。播放栏、封面、歌词、颜色和间距可分别调整 |
-| 命令 | 同一条命令可用于按钮、右键菜单、快捷键和歌曲双击，也能根据当前曲目、队列或歌词行决定是否可用 |
-| 来源 | 市场里的 **只读目录** 能在侧栏浏览本地目录或已挂载的网络盘，按需播放，无需导入曲库 |
-| 播放 | 接入时间轴和译文来源，扩展音频读取、转码和 VST3 效果处理 |
-
-**出现布局冲突时**，到「设置 → 插件 → 界面优先项」为对应区域选择来源。缺少依赖、版本不符或插件互斥时，插件页会说明原因。界面和命令支持热重载，音频处理的变更在重新打开歌曲时生效。
-
-<details>
-<summary><strong>开发插件 · 从一个按钮到一个音乐来源</strong></summary>
-
-- **只改界面**　用一份 `plugin.json` 就能[给主页增加队列按钮](https://github.com/ZUENS2020/SideB-SDK/blob/4844fa4e499a7caabddb827fa4b8b0d8a37c2a35/sdk/composition.md)。纯声明包无需启动 JS 引擎。布局使用播放器提供的原生组件、扩展位置和命令，不能向窗口注入任意 HTML 或执行系统命令。
-- **需要交互**　[界面脚本](https://github.com/ZUENS2020/SideB-SDK/blob/4844fa4e499a7caabddb827fa4b8b0d8a37c2a35/sdk/ui.md)可以响应事件、更新面板和调用已开放的操作。JS 引擎按需启动，每次请求使用独立上下文，进程可复用，空闲约 5 秒后退出。
-- **接入音乐服务**　[音乐来源接口](https://github.com/ZUENS2020/SideB-SDK/blob/4844fa4e499a7caabddb827fa4b8b0d8a37c2a35/sdk/music.md)允许插件把账号下的目录、歌单和歌曲映射到侧栏，按需解析音频。喜欢、创建歌单和增删曲目等写入由来源声明并实现，操作只作用于对应账号。**聚合歌词只提供歌词**，安装它不会接入该平台的账号或歌单。
-- **发布与兼容**　API 2 可以声明最低主程序版本、所需能力、指定插件的版本范围和冲突项。市场索引指向作者仓库的固定提交，下载时校验包摘要与清单。[查看组合与依赖规则](docs/architecture/composition.md)
-
-</details>
+<p align="center"><img src="docs/media/mini.png" width="540" alt="迷你播放器显示单行歌词、置顶按钮、播放进度和音量"></p>
 
 ## 播放性能
 
-[Side B 2.1.0](https://github.com/ZUENS2020/SideBStudio/releases/tag/v2.1.0)　·　Windows 11　·　2560 × 1440　·　i9-12900H　·　RTX 3070 Ti Laptop　·　32 GB
+**2560 × 1440，动态背景与双语歌词同时开启。** 三轮实测，每轮播放 60 秒。曲线记录从首页、展开播放页到返回首页的全过程，数字取每轮最后 30 秒的播放数据。
 
 <!-- qhd -->
-| 渲染帧率 | CPU | GPU 最忙引擎 | 私有工作集 | 启动至窗口可见 |
-|---|---:|---:|---:|---:|
-| **120.00 FPS** | **0.77%** | **0.19%** | **55.12 MiB** | **632 ms** |
+<a href="docs/performance/README.md"><picture>
+  <source media="(max-width: 600px)" srcset="docs/media/playback-mobile.svg">
+  <img src="docs/media/playback.svg" width="100%" alt="平均渲染帧率 120.00 FPS，私有工作集中位数 54.86 MiB，平均 CPU 0.73%，平均 GPU  ·  最忙引擎 0.22%">
+</picture></a>
+
+已有曲库预热后，启动到窗口可见的中位数为 **528 ms**。启用 7 个插件时为 **536 ms**。
 <!-- /qhd -->
 
-开启三个基础插件、动态背景和双语歌词。播放三轮，每轮 60 秒，合并每轮最后 30 秒的采样。帧率、CPU 和 GPU 取平均值，内存取中位数。启动时间为已有曲库预热后 12 次的中位数。
+[测试环境与原始数据](docs/performance/README.md)　·　[复测步骤](tools/showcase/README.md)　·　[渲染优化](docs/performance/optimization.md)
 
-[查看总工作集、切页峰值、插件负载与原始数据](docs/performance/README.md)　·　[复测与录屏方法](tools/showcase/README.md)
+## 用搜索建一张歌单
+
+想找出常听的 FLAC？把下面这行粘进搜索框，在菜单里选「保存为智能播放列表」。下次打开时，播放满三次的 FLAC 会自动出现在里面。
+
+```text
+ext:flac & plays>=3
+```
+
+换成 `!has:lyrics` 可以找出缺少歌词的歌。普通播放列表也支持跨文件夹多选，只记录歌曲位置。移除文件夹集合会保留磁盘上的原文件。
+
+## 安装插件
+
+打开 **设置 → 插件 → 插件市场**，选择插件，点 **获取**。首次启动时，Side B 会在后台下载 **本地歌词、双语译文、JavaScript 引擎**。下载中断会在下次启动时重试。
+
+- **播放 NCM**　获取 **NCM 音频**，重新打开歌曲。
+- **自动匹配歌词**　获取 **聚合歌词**，确认 JavaScript 引擎已启用。打开聚合歌词的「联网权限」，勾选网易云音乐或 LRCLIB。缺少本地时间轴时，播放歌曲会触发匹配。
+- **显示已有译文**　把 `歌名.lrc` 和 `歌名.t.lrc` 放在歌曲旁，保持两份文件的时间戳一致。双语译文插件会对齐已有文本。
+
+<details>
+<summary><strong>查看插件市场实机界面、离线安装和升级方法</strong></summary>
+
+![聚合歌词详情，包含获取按钮、歌词来源、依赖和联网域名](docs/media/plugin.png)
+
+- **从文件安装**　在「设置 → 插件」选择本地 `.sbp` 包，然后手动启用。联网权限按插件、按域名单独授予。
+- **转码与音效**　使用 **FFmpeg 转码** 需确保系统能找到 `ffmpeg` 和 `ffprobe`。启用 **VST3 效果器** 后，将兼容的 64 位 `.vst3` 放进[数据目录](docs/GUIDE.md#数据与升级)下的 `effects`。
+- **从 2.0 升级**　打开「插件市场 → 可更新」，将 JavaScript 引擎升级到 2.1.0。升级播放器会保留原有插件。
+- **从 1.x 升级**　到市场重新安装需要的 API 2 插件，曲库和缓存可以保留。
+
+[安装与排查](docs/GUIDE.md#按需添加功能)　·　[歌词格式与缓存](docs/GUIDE.md#自动匹配歌词)
+
+</details>
+
+## 自定义播放器
+
+下面这个首页同时启用了三个界面插件。**收藏优先** 把常用入口移到侧栏上方，**快捷播放** 在精选专辑下加入三个按钮。开关 **夜色** 时，布局保留，音乐继续播放。
+
+<p align="center">
+  <a href="docs/media/extensions.png"><picture>
+    <source media="(prefers-reduced-motion: reduce)" srcset="docs/media/extensions.png">
+    <img src="docs/media/theme.webp" width="88%" alt="播放中热切换夜色主题，保留侧栏顺序和队列、喜欢、播放顺序三个按钮">
+  </picture></a>
+</p>
+
+- **音乐来源**　用 **只读目录** 把本地目录或已挂载的网络盘放到侧栏，点开目录直接听，无需先导入曲库。
+- **界面组合**　侧栏、播放栏、封面和歌词可分开调整。多个插件修改同一区域时，在「设置 → 插件 → 界面优先项」选择。
+- **快捷操作**　按钮、右键菜单、快捷键和歌曲双击可以执行同一条命令。界面与命令支持热重载，解码器和音效在重新打开歌曲时生效。
+
+<details>
+<summary><strong>开发插件 · 从一个队列按钮到一个音乐来源</strong></summary>
+
+只用一个 [`plugin.json`](https://github.com/ZUENS2020/SideB-SDK/blob/4844fa4e499a7caabddb827fa4b8b0d8a37c2a35/sdk/composition.md) 就能在主页加一个原生按钮，用 `Ctrl+Shift+Y` 打开队列。纯声明式插件无需启动脚本引擎。
+
+- [界面脚本](https://github.com/ZUENS2020/SideB-SDK/blob/4844fa4e499a7caabddb827fa4b8b0d8a37c2a35/sdk/ui.md)可以响应事件、更新原生组件并调用开放的命令。JavaScript 引擎按需启动，每次请求使用独立上下文，进程空闲约 5 秒后退出。
+- [音乐来源接口](https://github.com/ZUENS2020/SideB-SDK/blob/4844fa4e499a7caabddb827fa4b8b0d8a37c2a35/sdk/music.md)支持将账号下的目录、歌单和曲目映射到侧栏，按需解析音频。喜欢、建歌单和增删曲目由来源插件声明并实现，操作只作用于对应账号。聚合歌词只提供歌词，不会接入平台歌单。
+- [插件 API 2](docs/architecture/composition.md) 可声明最低播放器版本、所需能力、依赖范围与冲突项。市场索引指向作者仓库的固定提交，播放器下载时校验包摘要与清单。
+
+</details>
 
 ---
 
-[使用手册](docs/GUIDE.md)　·　[更新记录](CHANGELOG.md)　·　[插件市场](https://github.com/ZUENS2020/SideB-Plugins)　·　[官方插件](https://github.com/ZUENS2020/SideB-Official-Plugins)　·　[插件 SDK](https://github.com/ZUENS2020/SideB-SDK)　·　[构建与测试](docs/TESTS.md)　·　[发布流程](docs/RELEASE.md)
+[更新记录](CHANGELOG.md)　·　[插件市场](https://github.com/ZUENS2020/SideB-Plugins)　·　[官方插件](https://github.com/ZUENS2020/SideB-Official-Plugins)　·　[插件 SDK](https://github.com/ZUENS2020/SideB-SDK)　·　[构建与测试](docs/TESTS.md)　·　[发布流程](docs/RELEASE.md)
 
-原创代码采用 [AGPL-3.0-only](LICENSE)。第三方组件、素材和外部项目保留各自许可。
+原创代码采用 [AGPL-3.0-only](LICENSE)。第三方组件与素材保留各自许可。
