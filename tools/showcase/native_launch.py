@@ -9,28 +9,33 @@ import argparse
 import csv
 import hashlib
 import json
-from pathlib import Path
-from statistics import median
 import tempfile
 import time
+from pathlib import Path
+from statistics import median
 
-from qhd import HEIGHT, WIDTH, desktop, launch_isolated, private_working_set
+from qhd import (
+    HEIGHT,
+    WIDTH,
+    desktop,
+    launch_isolated,
+    private_working_set,
+    provision_extras,
+)
 
 MANIFESTS = ("javascript", "lyrics", "translation")
 CACHE = "startup-gpu-v1.bin"
 
 
-def sample(s, target, stage, shader_cache):
+def sample(s, target, stage, shader_cache, *, plugins=None, extras=None):
     s.STAGE = stage
     with tempfile.TemporaryDirectory() as tmp:
         home = Path(tmp)
-        s.provision(home, stage, ("javascript",))
         if shader_cache:
             (home / CACHE).write_bytes(shader_cache)
-        (home / "shortcuts.json").write_text(json.dumps({
-            "global": False, "media": False, "bindings": [""] * 18,
-        }))
-        app = launch_isolated(s, home, target)
+        if extras:
+            provision_extras(home, extras)
+        app = launch_isolated(s, home, target, plugins=plugins)
 
         def elapsed():
             return round(1000 * (time.perf_counter() - app.started), 3)
@@ -51,9 +56,18 @@ def sample(s, target, stage, shader_cache):
             time.sleep(1.5)
             assert app.is_running() and not app.children()
             assert any(Path(i.path).name.lower() == "libglesv2.dll" for i in app.memory_maps())
-            result = dict(spawn=spawned, visible=visible, responsive=responsive, qhd=resized,
-                          cpu_ms=(cpu.user + cpu.system) * 1000,
-                          private_MiB=private_working_set(app.pid) / 2**20)
+            expected = set(s.DEFAULTS if plugins is None else plugins)
+            if extras:
+                expected.update(p.stem for p in extras.glob('*.sbp'))
+            assert expected == {p.parent.name for p in home.glob('Plugins/*/plugin.json')}
+            result = {
+                "spawn": spawned,
+                "visible": visible,
+                "responsive": responsive,
+                "qhd": resized,
+                "cpu_ms": (cpu.user + cpu.system) * 1000,
+                "private_MiB": private_working_set(app.pid) / 2**20,
+            }
             return result, (home / CACHE).read_bytes()
         finally:
             if app.is_running():

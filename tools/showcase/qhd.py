@@ -4,9 +4,9 @@ import csv
 import ctypes
 import hashlib
 import json
+import os
 import re
 import statistics
-import os
 import tempfile
 import time
 from pathlib import Path
@@ -59,10 +59,9 @@ def desktop():
     return "winsta0\\" + name
 
 
-def provision_extras(s, home, folder):
-    """Only local declarative samples, plus the already verified interpreter."""
+def provision_extras(home, folder):
+    """Only local declarative samples. session.launch installs the signed defaults."""
     from zipfile import ZipFile
-    s.provision(home, s.STAGE, ("javascript",))
     extras = sorted(folder.glob("*.sbp"))
     assert extras
     for path in extras:
@@ -72,7 +71,7 @@ def provision_extras(s, home, folder):
             meta = json.loads(raw)
             assert meta["declarative"] and not meta["files"] and re.fullmatch(r"[a-z][a-z0-9-]{0,63}", meta["id"])
             target = home / "Plugins" / meta["id"]
-            target.mkdir()
+            target.mkdir(parents=True)
             (target / "plugin.json").write_bytes(raw)
     print("Additional plugins:", [p.stem for p in extras])
 
@@ -86,7 +85,7 @@ def control_centers(layout):
     return (left + 93, HEIGHT - 47), (left + 266, HEIGHT - 54)
 
 
-def launch_isolated(session, home, target, log=None):
+def launch_isolated(session, home, target, log=None, *, plugins=None):
     """Pass the private desktop explicitly to CreateProcess, including a clean profile."""
     import msvcrt
     import subprocess
@@ -116,7 +115,7 @@ def launch_isolated(session, home, target, log=None):
                 os.set_handle_inheritable(si.hStdError, False)
         return Isolated(pid)
 
-    return session.launch(home, spawn=spawn)
+    return session.launch(home, spawn=spawn, plugins=session.DEFAULTS if plugins is None else plugins)
 
 
 def run():
@@ -126,9 +125,11 @@ def run():
     parser.add_argument("--check", action="store_true", help="Fail on a sample >= 80 MiB or sustained rendering below 120 FPS")
     parser.add_argument("--check-private", action="store_true",
                         help="Check private WS: steady median <60, return peak <80, all <100 MiB")
+    parser.add_argument("--verify-audio", action="store_true",
+                        help="Check this process's Windows audio session after each phase")
     parser.add_argument("--layout", choices=("2.0.9", "2.1"), default="2.1",
                         help="Pick the playback bar geometry for the executable under test")
-    parser.add_argument("--extras", type=Path, help="Additional local data-only .sbp packages plus the signed JS engine")
+    parser.add_argument("--extras", type=Path, help="Additional local data-only .sbp packages")
     parser.add_argument("--transitions", action="store_true",
                         help="Repeat three 18 s play and 7 s return cycles in one process")
     parser.add_argument("--fps-tolerance", type=int, choices=(0, 1, 2), default=0,
@@ -153,7 +154,7 @@ def run():
 
         home = Path(tmp)
         if args.extras:
-            provision_extras(s, home, args.extras)
+            provision_extras(home, args.extras)
         proc = launch_isolated(s, home, target, log)
         try:
             h = s.window(proc)
@@ -183,11 +184,18 @@ def run():
                     log.write((phase+"\n").encode())
                     sample(m, proc, writer, phase, seconds)
                     f.flush()
+                    if args.verify_audio:
+                        if not m.active({proc.pid}):
+                            raise RuntimeError(f"Windows audio session inactive after {phase}")
+                        log.write(b"audio session active\n")
         finally:
             if proc.is_running():
                 proc.terminate()
                 proc.wait(8)
 
+    trace = (args.output / "frames.txt").read_text(encoding="utf-8")
+    if "audio stream error" in trace:
+        raise SystemExit("Interrupted audio stream. Discard this run.")
     if args.transitions:
         check_transitions(args.output, tolerance=args.fps_tolerance)
     if args.check_private:

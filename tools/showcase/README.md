@@ -1,26 +1,66 @@
-# 复现 2K 播放测试
+# 复测与录屏 · Side B 2.1.0
 
-在 Windows 仓库根目录运行，需 Python 3.11+、numpy、Pillow、psutil、pywin32、pycaw、FFmpeg 及 Windows 字体。请从本机 Side B 安装目录或对应的 Windows 便携包取得 ANGLE 运行库。示例使用默认安装目录。以下流程创建独立 Win32 桌面，不会切换当前桌面。使用演示曲库和临时配置，不操作真实曲库。
+[播放性能](../../docs/performance/README.md)　·　[原始数据](../../docs/performance/v2.1.0/)　·　[演示曲库生成器](fixtures.py)
+
+在 Windows 11 22H2 或更高版本的仓库根目录打开 PowerShell。需要 Python 3.11+、FFmpeg（含 libx264rgb、libwebp_anim）、系统字体和可用的音频输出设备。以下命令在项目目录下创建临时测试环境。再次运行请换一个空输出目录。
+
+## 准备发布包
 
 ~~~powershell
+python -m pip install numpy Pillow psutil pywin32 pycaw
 python tools/showcase/fixtures.py
-New-Item -ItemType Directory -Path out/qhd/release/Plugins -Force | Out-Null
-cargo build --release --locked --bin side-b
-Copy-Item -LiteralPath target/release/side-b.exe -Destination out/qhd/release/SideB.exe
-Copy-Item -LiteralPath "$env:LOCALAPPDATA/Programs/SideB/libEGL.dll","$env:LOCALAPPDATA/Programs/SideB/libGLESv2.dll" -Destination out/qhd/release
-python -c "import sys,pathlib; sys.path.insert(0,'tools'); import essentials; essentials.materialize('windows-x86_64', pathlib.Path('out/qhd/release'))"
-python tools/showcase/qhd.py out/qhd/release out/qhd/results
+$root = 'out/showcase/2.1.0'
+$zip = 'out/showcase/SideB-v2.1.0-Windows-x86_64.zip'
+curl.exe -fL 'https://github.com/ZUENS2020/SideBStudio/releases/download/v2.1.0/SideB-v2.1.0-Windows-x86_64.zip' -o $zip
+python tools/showcase/prepare.py $zip $root
+$stage = "$root/release"
+$declarative = "$root/extras"
 ~~~
 
-Windows 11 22H2 及以上可使用 `--check-private` 核对任务管理器默认内存口径。脚本从 [PROCESS_MEMORY_COUNTERS_EX2](https://learn.microsoft.com/en-us/windows/win32/api/psapi/ns-psapi-process_memory_counters_ex2) 读取进程树的 PrivateWorkingSetSize，写入 `private_ws_MiB`。三个阶段都应低于 100 MiB，播放后 30 秒中位数须低于 60 MiB，末段平均至少 120 FPS。返回首页时在常规采样之间约每 8 毫秒读取一次已知进程的专用工作集，区间峰值记入 `interval_peak_MiB`，要求低于 80 MiB。总工作集另记在 `rss_MiB`。
+[prepare.py](prepare.py) 校验正式版 ZIP，只提取程序、图形库、便携标记与签名目录。三款基础插件按[锁定清单](../essentials.lock.json)准备，四款声明式扩展取自同一版市场索引的固定提交。所有包都校验 SHA-256。需要给本地开发构建补齐图形库时，可将 `$stage/libEGL.dll` 和 `$stage/libGLESv2.dll` 复制到程序旁。
 
-要单独测试连续切换，使用 `--transitions`，不要同时指定其他验收选项。测试先在首页播放 8 秒，随后在同一进程重复三次展开播放 18 秒、返回首页 7 秒的操作。检查每次播放末尾 10 个每秒渲染帧数的均值及所有阶段的 Windows 专用工作集。每轮使用不同的输出目录，避免覆盖原始记录。
+## 播放与启动
 
-在测试命令末尾追加 `--check` 可执行严格验收。脚本检查三段共 390 次采样，任一次进程树私有工作集达到 80 MiB，或播放最后 30 个每秒渲染帧数的均值低于 120，都会以非零状态退出。每 200 毫秒采样一次，仍可能漏掉更短的峰值。对照 build.sha256 可以确认测试用的可执行文件。
+下面的命令在独立的 Win32 桌面运行。每次使用临时 `SIDEB_HOME`，预建 12 首歌曲的资料库，关闭测试窗口的全局快捷键。测试工具只将演示进程的音量设为零，保持实际解码和输出。录屏、编译和性能采集应分开运行。
 
-qhd.py 仅适用于已经校验的程序和插件目录。用 2560 × 1440 客户区和默认的 120 FPS 上限，依次测首页、动态播放、返回首页。确认 frames.txt 报告 Skia OpenGL，核对播放段帧率与时间，检查 samples.csv 的阶段和行数。数据代表隔离桌面渲染，不能直接推断显示器呈现帧率。
+~~~powershell
+$raw = "$root/results"
+$checks = @('--check-private', '--verify-audio', '--fps-tolerance', '2')
+foreach ($i in 1..3) {
+    python tools/showcase/qhd.py $stage "$raw/default-$i" @checks
+    if ($LASTEXITCODE) { throw "第 $i 轮需要检查日志" }
+}
+python tools/showcase/qhd.py $stage "$raw/transitions" --transitions --verify-audio --fps-tolerance 2
+python tools/showcase/qhd.py $stage "$raw/extensions" --extras $declarative @checks
+python tools/showcase/startup.py $stage $declarative "$raw/startup"
+~~~
 
-默认保留严格的 120 FPS 检查。若接受 1 至 2 帧的计数波动，可明确传入 `--fps-tolerance 1` 或 `--fps-tolerance 2`。参数仅调整日志检查的下限，输出仍保留实测帧率，播放器的渲染设置保持不变。
+- `qhd.py` 强制核对客户区尺寸和 ANGLE。首页开始播放 8 秒，展开播放页 60 秒，再返回 10 秒。`--transitions` 改为连续三轮展开 18 秒、返回 7 秒。
+- `--verify-audio` 在各阶段结束时检查测试进程的音频会话。日志出现输出中断或会话不活跃时需要重新采集。独立桌面没有资源管理器任务栏，可能记录 `Taskbar controls` 提示。
+- `--check-private` 核对 Windows 私有工作集，要求常规采样小于 100 MiB、播放末尾 30 秒中位数小于 60 MiB、返回峰值小于 80 MiB。`--fps-tolerance 2` 允许稳定段均值比 120 低 2 FPS，渲染上限和输出数据保持原值。
+- `startup.py` 按无插件、三个基础插件、七个插件分别预热一次。之后每组运行 12 次，轮换启动顺序，检查已安装清单和子进程，在 `runs.csv` 中保留预热记录。
+
+## 截图与动效
+
+录屏需要 Windows 合成真实窗口，在普通桌面运行。脚本将临时播放器放在底层，使用 `PrintWindow` 单独捕获客户区。控制坐标对应 2.1.0 在 100% 缩放下的界面，市场列表顺序变化时需核对所选插件。`extensions` 只切换临时目录里的夜色插件。
+
+~~~powershell
+$shots = "$root/captures"
+python tools/showcase/record.py $stage $shots player
+python tools/showcase/record.py $stage $shots market
+python tools/showcase/record.py $stage $shots extensions --extras $declarative
+~~~
+
+先查看生成的 PNG 与 MKV，确认画面中只有演示内容。以下命令会覆盖首页引用的图片。横幅用本机 Chrome 无头渲染 [banner.html](banner.html)，播放页取自实机截图。动图使用 FFmpeg 导出 768 × 480、30 FPS 循环 WebP。
+
+~~~powershell
+python -m pip install playwright
+python tools/showcase/media.py $shots
+~~~
+
+## 复算仓库里的数据
+
+在根目录执行 `python tools/showcase/report.py`，脚本仅使用标准库。程序会核对已提交记录中的可执行文件摘要、阶段长度、音频状态和启动轮次，更新 README 标记内的表格。发布新数据时需要同步更新版本目录、包摘要和测试环境说明。
 
 ## 比较两个播放栏布局
 
@@ -53,15 +93,3 @@ python tools/showcase/reload.py out/qhd/release "$declarative/night-mode.sbp" ou
 ~~~
 
 脚本在独立桌面播放第一首演示曲。只有依赖可用时，单击主页的测试按钮才会切换播放顺序。它依次检查初始、停用、恢复、版本不符、版本恢复、冲突和解除冲突。每次读取临时曲库保存的队列和播放模式，最后暂停并核对进度与经过时间。此检查能发现切歌和进度重置，不测量音频缓冲区。
-
-## 更新测试数据
-
-把本轮的 samples.csv 和 frames.txt 放入 docs/performance，运行 python tools/showcase/report.py。同步调整 README 的版本号、测试日期和机器信息。脚本会保留完整的转场记录，并单独汇总播放段最后 30 秒。旧版 startup.py 和 measure.py 不用于这份报告。
-
-## 实录素材
-
-README 的动图取自 0.6.5 的 After Hours 演示。record.py 会启动可见窗口，坐标按当时的 100% 缩放布局编写。原始 main.mp4 中 2.85 至 7.55 秒是播放页展开，6.00 至 10.55 秒是歌词同步，10.55 至 15.25 秒是队列切换。网页动画按 24 FPS 编码，仅用于预览。
-
-## 窗口尺寸回归检查
-
-先生成上述测试曲库，在 Windows 100% 缩放、至少 1650 × 940 可用空间下运行 `python tools/showcase/resize_check.py <测试程序目录>`。目录需包含 SideB.exe、插件目录和对应清单。脚本只调整独立测试窗口，测量首页推荐区下沿的垂直步长，并在拖动左上边的等效窗口尺寸序列中检查右下边界与窗口按钮。测量的是程序客户区与窗口矩形，不含显示器或桌面合成延时。

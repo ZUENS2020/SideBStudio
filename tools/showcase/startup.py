@@ -1,42 +1,57 @@
-"""Warm relaunch to four recognizable covers. Uses a prepopulated 12-song profile."""
+"""Time the release with 0, 3 and 7 installed plugins on an isolated Windows desktop."""
 
+import argparse
 import csv
-import tempfile
-import time
+import hashlib
 from pathlib import Path
+from statistics import median
 
-import numpy as np
-from session import ROOT, g, launch, pixels, window
-
-
-def sample(h):
-    assert g.GetClientRect(h)[2:] == (1180, 758)
-    img = np.frombuffer(pixels(h), np.uint8).reshape(758, 1180, 4)
-    return np.stack(
-        [img[155:320:6, x + 10 : x + 190 : 6, :3] for x in [255, 480, 705, 930]]
-    ).astype(float)
+from native_launch import sample
+from qhd import desktop
 
 
-with (ROOT / "startup.csv").open("w", newline="") as file:
-    writer = csv.writer(file)
-    writer.writerow(["run", "four_covers_ms"])
-    for i in range(8):
-        with tempfile.TemporaryDirectory() as d:
-            p = launch(Path(d))
-            try:
-                h = window(p)
-                if i == 0:
-                    time.sleep(2)
-                    ref = sample(h)
-                    assert ref.std() > 30
-                else:
-                    while not (abs(sample(h) - ref).mean(axis=(1, 2, 3)) < 10).all():
-                        assert time.perf_counter() - p.started < 8
-                        time.sleep(0.008)
-                    writer.writerow(
-                        [i, round(1000 * (time.perf_counter() - p.started), 1)]
-                    )
-            finally:
-                p.terminate()
-                p.wait()
-            time.sleep(0.45)
+def main():
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("stage", type=Path)
+    cli.add_argument("extras", type=Path)
+    cli.add_argument("output", type=Path)
+    args = cli.parse_args()
+    target = desktop()
+    import session as s
+
+    stage = args.stage.resolve()
+    assert len(list(s.LIB.glob("*.mp3"))) == 12
+    assert len(list(args.extras.glob("*.sbp"))) == 4
+    variants = ["empty", "default", "extensions"]
+    shaders = dict.fromkeys(variants)
+    rows = []
+    args.output.mkdir(parents=True, exist_ok=False)
+    digest = hashlib.sha256((stage / "SideB.exe").read_bytes()).hexdigest()
+    (args.output / "build.sha256").write_text(digest + "\n")
+    with (args.output / "runs.csv").open("w", newline="") as f:
+        for run in range(13):
+            # Keep warm-up rows. Each configuration occupies each position four times.
+            offset = run % len(variants)
+            for variant in variants[offset:] + variants[:offset]:
+                data, shaders[variant] = sample(
+                    s,
+                    target,
+                    stage,
+                    shaders[variant],
+                    plugins=() if variant == "empty" else s.DEFAULTS,
+                    extras=args.extras if variant == "extensions" else None,
+                )
+                row = dict(variant=variant, run=run, **data)
+                if not rows:
+                    writer = csv.DictWriter(f, fieldnames=row)
+                    writer.writeheader()
+                writer.writerow(row)
+                f.flush()
+                rows.append(row)
+    for variant in variants:
+        times = [r["visible"] for r in rows if r["variant"] == variant and r["run"]]
+        print(variant, "median visible (ms)", median(times))
+
+
+if __name__ == "__main__":
+    main()

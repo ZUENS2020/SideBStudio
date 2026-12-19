@@ -6,9 +6,7 @@ import os
 import sqlite3
 import subprocess
 import sys
-import tempfile
 import time
-import zipfile
 from pathlib import Path
 
 import win32gui as g
@@ -20,16 +18,14 @@ from test_profile import provision
 
 ctypes.windll.user32.SetProcessDPIAware()
 STAGE = ROOT / "release" / "SideB"
+DEFAULTS = ("lyrics", "translation", "javascript")
 
 
-def extract(folder):
-    for name in ["SideB-Windows-x86_64.zip", "SideB-Windows-x86_64-Plugins.zip"]:
-        with zipfile.ZipFile(Path(folder) / name) as z:
-            z.extractall(STAGE if "-Plugins" in name else STAGE.parent)
-
-
-def launch(home, bench=False, *, spawn=None):
-    cat = provision(home, STAGE, ("lyrics", "translation"))
+def launch(home, bench=False, *, spawn=None, plugins=DEFAULTS):
+    shortcuts = home / "shortcuts.json"
+    if not shortcuts.exists():
+        shortcuts.write_text(json.dumps({"global": False, "media": False, "bindings": [""] * 18}))
+    cat = provision(home, STAGE, plugins)
     files = [ROOT / "benchmark/Afterglow.mp3"] if bench else sorted(LIB.glob("*.mp3"))
     data = [
         {"path": str(f), "title": t, "artist": a, "album": t, "seconds": 100.0}
@@ -111,21 +107,3 @@ def shot(h, name):
 
     _, _, w, v = g.GetClientRect(h)
     Image.frombuffer("RGB", (w, v), pixels(h), "raw", "BGRX", 0, 1).save(ROOT / name)
-
-
-if __name__ == "__main__":
-    extract(sys.argv[1])
-    with tempfile.TemporaryDirectory() as d:
-        p = launch(Path(d))
-        try:
-            h = window(p)
-            time.sleep(3)
-            shot(h, "check.png")
-            click(h, 380, 700)
-            time.sleep(0.6)
-            click(h, 563, 693)
-            time.sleep(1.6)
-            shot(h, "lyrics.png")
-        finally:
-            p.terminate()
-            p.wait()

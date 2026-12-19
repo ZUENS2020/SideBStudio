@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<title>Side B 2.1.0</title>
+<style>
+  * { box-sizing: border-box }
+  body { margin: 0; width: 960px; height: 430px; position: relative; overflow: hidden;
+    background: linear-gradient(114deg,#fff 11%,#f4f8fa 54%,#e1ecf0);
+    color: #151c25; font-family: Arial, "Microsoft YaHei", sans-serif }
+  svg { position: absolute; inset: 0 }
+  header { position: absolute; left: 48px; top: 65px }
+  header img { display: block; width: 70px; height: 70px }
+  h1 { margin: 23px 0 0 -5px; font-size: 104px; letter-spacing: -6px; line-height: 1.02 }
+  h2 { margin: 18px 0 0; font-size: 30px; letter-spacing: 0.5px; line-height: 1.25 }
+  p { margin: 28px 0 0; display: flex; align-items: center; gap: 13px;
+    font-weight: 700; font-size: 20px; color: #4e6070 }
+  p::before { content: ""; width: 41px; height: 4px; background: #f5213f }
+  span { padding: 4px 10px; background: #e6edf1; border-radius: 20px; font-size: 16px }
+  main { position: absolute; left: 375px; top: 45px; width: 544px; height: 340px;
+    border-radius: 10px; overflow: hidden; box-shadow: 0 16px 36px #23445842,0 1px 4px #233c5026 }
+  main img { width: 100%; display: block }
+</style>
+<svg viewBox="0 0 960 430" aria-hidden="true">
+  <defs>
+    <linearGradient id="blue" x2="0" y2="1">
+      <stop stop-color="#c5dce6"/><stop offset="1" stop-color="#f7fafb"/>
+    </linearGradient>
+    <pattern id="windows" width="9" height="9" patternUnits="userSpaceOnUse">
+      <path d="M0 0v9" stroke="#d1dfe7" stroke-width="2"/>
+    </pattern>
+  </defs>
+  <path fill="#afc9d6" d="M515 0H760V340H394Z"/>
+  <path fill="url(#blue)" d="M536 0H738V335H415Z"/>
+  <path fill="#fefefe" d="M771 0H960V405H771Z"/>
+  <path fill="url(#windows)" d="M808 18H960V260H808Z"/>
+  <path fill="#ee213d" d="M771 18H800V340H771Z"/>
+  <path fill="#98b4c3" d="M960 98L836 178V396H960Z"/>
+  <path fill="#dce7ed" d="M155 430L560 280H960V430Z"/>
+  <path fill="#eff4f7" d="M194 430L560 280H725L795 430Z"/>
+  <path fill="none" stroke="#c8d9e1" stroke-width=".8" d="M560 280L418 430M217 421H796M303 387H783M565 280L643 430"/>
+  <path fill="#91acbd" d="M712 343H960V430H757Z"/>
+  <path fill="#fff" d="M691 387H891L899 391H691ZM698 397H909L918 402H698ZM706 408H927L939 414H706ZM713 421H946L960 428H713Z"/>
+</svg>
+<header>
+  <img src="../../src/icons/app.svg" alt="">
+  <h1>Side B</h1>
+  <h2>开源本地音乐播放器</h2>
+  <p>Windows x64 <span>2.1.0</span></p>
+</header>
+<main><img src="../../docs/media/lyrics.png" alt="Afterglow 双语歌词播放页"></main>
+</html>

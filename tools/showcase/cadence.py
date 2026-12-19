@@ -6,17 +6,17 @@ thread. This measures app frame pacing, not physical monitor presentation.
 import argparse
 import csv
 import hashlib
-from itertools import pairwise
 import json
-from math import ceil
-from pathlib import Path
 import shutil
-from statistics import median
 import subprocess
 import tempfile
+from itertools import pairwise
+from math import ceil
+from pathlib import Path
+from statistics import median
 
-from qhd import WIDTH, HEIGHT, provision_extras
 import session
+from qhd import HEIGHT, WIDTH, provision_extras
 
 
 def summarize(folder: Path):
@@ -29,15 +29,15 @@ def summarize(folder: Path):
     stamps = [t for t, kind, _ in records if kind == "draw" and start <= t < end]
     assert len(stamps) >= 2 and stamps[-1] - stamps[0] >= 11_900_000, "missing playback"
     gaps = sorted((t1 - t0) / 1000 for t0, t1 in pairwise(stamps))
-    return dict(
-        frames=len(stamps),
-        fps=(len(stamps) - 1) * 1_000_000 / (stamps[-1] - stamps[0]),
-        median_ms=median(gaps),
-        p95_ms=gaps[ceil(.95 * len(gaps)) - 1],
-        p99_ms=gaps[ceil(.99 * len(gaps)) - 1],
-        worst_ms=max(gaps),
-        over_16ms=sum(t > 16 for t in gaps),
-    )
+    return {
+        "frames": len(stamps),
+        "fps": (len(stamps) - 1) * 1_000_000 / (stamps[-1] - stamps[0]),
+        "median_ms": median(gaps),
+        "p95_ms": gaps[ceil(.95 * len(gaps)) - 1],
+        "p99_ms": gaps[ceil(.99 * len(gaps)) - 1],
+        "worst_ms": max(gaps),
+        "over_16ms": sum(t > 16 for t in gaps),
+    }
 
 
 def measure(executable: Path, dest: Path, extras):
@@ -45,7 +45,7 @@ def measure(executable: Path, dest: Path, extras):
     with tempfile.TemporaryDirectory() as tmp:
         home = Path(tmp)
         if extras:
-            provision_extras(session, home, extras)
+            provision_extras(home, extras)
 
         def spawn(_cmd, cwd, env):
             env.update(SIDEB_W=str(WIDTH), SIDEB_H=str(HEIGHT), SIDEB_PROBE="perf", SIDEB_QA_LONG="1")

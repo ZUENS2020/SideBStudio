@@ -1,0 +1,109 @@
+Slint: Build config: release; Backend: Skia renderer (skia backend opengl; surface: 32 bpp)
+Taskbar controls: 尚未实现 (0x80004001)
+Taskbar controls: 尚未实现 (0x80004001)
+average frames per second: 13
+Taskbar controls: 尚未实现 (0x80004001)
+average frames per second: 21
+home
+average frames per second: 46
+Taskbar controls: 尚未实现 (0x80004001)
+average frames per second: 4
+average frames per second: 3
+average frames per second: 4
+average frames per second: 3
+Taskbar controls: 尚未实现 (0x80004001)
+average frames per second: 3
+average frames per second: 3
+average frames per second: 4
+average frames per second: 3
+audio session active
+playing
+average frames per second: 66
+average frames per second: 120
+average frames per second: 120
+average frames per second: 120
+average frames per second: 120
+average frames per second: 120
+average frames per second: 120
+average frames per second: 120
+average frames per second: 120
+average frames per second: 120
+average frames per second: 120
+average frames per second: 120
+average frames per second: 120
+average frames per second: 120
+average frames per second: 120
+average frames per second: 120
+average frames per second: 120
+average frames per second: 120
+audio session active
+average frames per second: 120
+return
+average frames per second: 58
+average frames per second: 4
+average frames per second: 3
+average frames per second: 3
+average frames per second: 4
+average frames per second: 3
+average frames per second: 3
+audio session active
+playing
+average frames per second: 71
+average frames per second: 120
+average frames per second: 120
+average frames per second: 120
+average frames per second: 120
+average frames per second: 120
+average frames per second: 120
+average frames per second: 120
+average frames per second: 120
+average frames per second: 120
+average frames per second: 120
+average frames per second: 120
+average frames per second: 120
+average frames per second: 120
+average frames per second: 120
+average frames per second: 120
+average frames per second: 119
+average frames per second: 120
+audio session active
+average frames per second: 120
+return
+average frames per second: 72
+average frames per second: 3
+average frames per second: 4
+average frames per second: 3
+average frames per second: 3
+average frames per second: 4
+average frames per second: 3
+audio session active
+playing
+average frames per second: 53
+average frames per second: 120
+average frames per second: 120
+average frames per second: 120
+average frames per second: 120
+average frames per second: 120
+average frames per second: 120
+average frames per second: 120
+average frames per second: 120
+average frames per second: 120
+average frames per second: 120
+average frames per second: 120
+average frames per second: 120
+average frames per second: 120
+average frames per second: 120
+average frames per second: 120
+average frames per second: 120
+average frames per second: 120
+audio session active
+average frames per second: 120
+return
+average frames per second: 81
+average frames per second: 3
+average frames per second: 3
+average frames per second: 4
+average frames per second: 3
+average frames per second: 3
+average frames per second: 4
+audio session active
