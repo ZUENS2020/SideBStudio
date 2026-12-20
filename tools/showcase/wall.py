@@ -12,9 +12,7 @@ from contextlib import closing
 from itertools import pairwise
 from pathlib import Path
 from statistics import median
-
-import session
-from qhd import HEIGHT, WIDTH, private_working_set
+from typing import NamedTuple
 
 
 def stress_library(home):
@@ -42,7 +40,8 @@ def stress_library(home):
         )
 
 
-def pacing(folder):
+def motion_samples(folder):
+    """Return drawing rate and sorted frame intervals for each gesture."""
     stamps = []
     with (folder / "draws.csv").open() as file:
         for t, event, _ in csv.reader(file):
@@ -55,11 +54,25 @@ def pacing(folder):
                 assert len(stamps) > 1, "No motion samples"
                 gaps = sorted((b - a) / 1000 for a, b in pairwise(stamps))
                 fps = len(gaps) * 1_000_000 / (stamps[-1] - stamps[0])
-                print(f"{name} | {fps:.1f} draws/s | p95 {gaps[int(len(gaps)*.95)]:.2f} ms"
-                      f" | p99 {gaps[int(len(gaps)*.99)]:.2f} ms | max {gaps[-1]:.2f} ms")
+                yield name, fps, gaps
 
 
-def zoom_pacing(folder):
+def pacing(folder):
+    for name, fps, gaps in motion_samples(folder):
+        print(f"{name} | {fps:.1f} draws/s | p95 {gaps[int(len(gaps)*.95)]:.2f} ms"
+              f" | p99 {gaps[int(len(gaps)*.99)]:.2f} ms | max {gaps[-1]:.2f} ms")
+
+
+class ZoomSample(NamedTuple):
+    ticks: int
+    before: int
+    final: int
+    ready_ms: float
+    after_ms: float
+    undersized: int
+
+
+def zoom_samples(folder):
     """How long the artwork under the pointer remains below display resolution."""
     with (folder / "draws.csv").open() as file:
         wheels = []
@@ -81,14 +94,26 @@ def zoom_pacing(folder):
                 needed = min(frames[-1][2], final)
                 sharp = next(t for t, px, _ in frames if px >= needed)
                 soft = sum(px < min(final, width) for _, px, width in frames)
-                print(f"zoom | {len(wheels)} ticks | {before} -> {final} px"
-                      f" | ready {(sharp - wheels[0])/1000:.1f} ms from first tick"
-                      f" | {max(0, sharp - wheels[-1])/1000:.1f} ms after last"
-                      f" | {soft} undersized frames")
+                yield ZoomSample(
+                    len(wheels), before, final,
+                    (sharp - wheels[0]) / 1000,
+                    max(0, sharp - wheels[-1]) / 1000, soft,
+                )
                 wheels.clear()
 
 
+def zoom_pacing(folder):
+    for sample in zoom_samples(folder):
+        print(f"zoom | {sample.ticks} ticks | {sample.before} -> {sample.final} px"
+              f" | ready {sample.ready_ms:.1f} ms from first tick"
+              f" | {sample.after_ms:.1f} ms after last"
+              f" | {sample.undersized} undersized frames")
+
+
 def run(exe, mode, home, output):
+    import session
+    from qhd import HEIGHT, WIDTH, private_working_set
+
     (home / "test-ui.flag").touch()
 
     def spawn(_cmd, cwd, env):
@@ -159,6 +184,8 @@ def run(exe, mode, home, output):
 
 
 def main():
+    import session
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("executable", type=Path)
     parser.add_argument("--stage", type=Path, default=session.STAGE)

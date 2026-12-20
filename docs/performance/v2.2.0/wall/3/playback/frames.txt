@@ -1,0 +1,46 @@
+Slint: Build config: release; Backend: Skia renderer (skia backend opengl; surface: 32 bpp)
+Taskbar controls: 尚未实现 (0x80004001)
+Taskbar controls: 尚未实现 (0x80004001)
+average frames per second: 4
+Taskbar controls: 尚未实现 (0x80004001)
+average frames per second: 21
+home
+average frames per second: 44
+Taskbar controls: 尚未实现 (0x80004001)
+average frames per second: 5
+average frames per second: 3
+average frames per second: 3
+average frames per second: 4
+Taskbar controls: 尚未实现 (0x80004001)
+average frames per second: 3
+average frames per second: 3
+average frames per second: 4
+average frames per second: 3
+audio session active
+wall
+average frames per second: 15
+average frames per second: 4
+average frames per second: 3
+average frames per second: 3
+average frames per second: 4
+average frames per second: 3
+average frames per second: 3
+average frames per second: 4
+average frames per second: 3
+average frames per second: 3
+average frames per second: 4
+average frames per second: 3
+audio session active
+return
+average frames per second: 23
+average frames per second: 4
+average frames per second: 4
+average frames per second: 3
+average frames per second: 4
+average frames per second: 3
+average frames per second: 3
+average frames per second: 4
+average frames per second: 3
+average frames per second: 3
+average frames per second: 4
+audio session active

@@ -16,9 +16,9 @@ def encode(*args):
     subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y", *args], check=True)
 
 
-def webp(path):
+def webp(path, *, quality=81):
     return [
-        "-an", "-c:v", "libwebp_anim", "-quality", "81", "-compression_level", "5",
+        "-an", "-c:v", "libwebp_anim", "-quality", str(quality), "-compression_level", "5",
         "-loop", "0", path,
     ]
 
@@ -53,13 +53,30 @@ def cover(browser, source, output, stem, width, height, scale):
         )
 
 
+def cover_wall(session, out):
+    """Cut at the return to Home so the loop shows the library only once."""
+    encode(
+        "-i", session / "film/film.mp4", "-t", "9.55",
+        "-vf", "fps=24,scale=800:450:flags=lanczos,format=bgra",
+        *webp(out / "wall.webp", quality=72),
+    )
+    encode(
+        "-i", session / "hover/hover.png", "-frames:v", "1",
+        "-vf", "scale=1920:1080:flags=lanczos", "-c:v", "libwebp",
+        "-quality", "93", "-compression_level", "6", out / "wall-still.webp",
+    )
+
+
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("source", type=Path, help="Reviewed demo session captured by record.py")
+    cli.add_argument("--wall", type=Path, help="Output of wall.py --modes hover film")
     cli.add_argument("--output", type=Path, default=MEDIA)
     args = cli.parse_args()
     out = args.output.resolve()
     out.mkdir(parents=True, exist_ok=True)
+    if args.wall:
+        cover_wall(args.wall, out)
     for name in ("home", "lyrics", "mini", "up-next", "plugin", "extensions"):
         shutil.copyfile(args.source / f"{name}.png", out / f"{name}.png")
     encode(

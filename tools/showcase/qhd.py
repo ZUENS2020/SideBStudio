@@ -12,6 +12,7 @@ import time
 from pathlib import Path
 
 import psutil
+import win32con
 import win32process
 
 WIDTH, HEIGHT = 2560, 1440
@@ -127,9 +128,11 @@ def run():
                         help="Check private WS: steady median <60, return peak <80, all <100 MiB")
     parser.add_argument("--verify-audio", action="store_true",
                         help="Check this process's Windows audio session after each phase")
-    parser.add_argument("--layout", choices=("2.0.9", "2.1"), default="2.1",
+    parser.add_argument("--layout", choices=("2.0.9", "2.1", "2.2"), default="2.2",
                         help="Pick the playback bar geometry for the executable under test")
     parser.add_argument("--extras", type=Path, help="Additional local data-only .sbp packages")
+    parser.add_argument("--wall", action="store_true",
+                        help="Open the cover wall for 12 s during playback, then return to Home")
     parser.add_argument("--transitions", action="store_true",
                         help="Repeat three 18 s play and 7 s return cycles in one process")
     parser.add_argument("--fps-tolerance", type=int, choices=(0, 1, 2), default=0,
@@ -139,6 +142,8 @@ def run():
         parser.error("--fps-tolerance requires a playback check")
     if args.transitions and (args.check or args.check_private):
         parser.error("--transitions uses its own sampling schedule and private WS check")
+    if args.wall and (args.transitions or args.check or args.check_private or args.layout != "2.2"):
+        parser.error("--wall requires the current layout and has a separate memory profile")
     target = desktop()
     import measure as m
     import session as s
@@ -171,19 +176,33 @@ def run():
                 writer = csv.writer(f)
                 writer.writerow(["phase", "seconds", "uss_MiB", "cpu_pct", "gpu_engine_pct",
                                  "dedicated_MiB", "shared_MiB", "rss_MiB", "commit_MiB", "processes", "private_ws_MiB", "interval_peak_MiB"])
-                cycles = [("playing", 18), ("return", 7)] * 3 if args.transitions else [
-                    ("playing", 60), ("return", 10)
-                ]
+                if args.wall:
+                    cycles = [("wall", 12), ("return", 10)]
+                elif args.transitions:
+                    cycles = [("playing", 18), ("return", 7)] * 3
+                else:
+                    cycles = [("playing", 60), ("return", 10)]
                 for phase, seconds in [("home", 8), *cycles]:
                     if phase == "playing":
                         s.click(h, *cover)
-                    if phase == "return":
+                    if phase == "wall":
+                        s.click(h, WIDTH - 47, 48)
+                    elif phase == "return" and args.wall:
+                        s.click(h, WIDTH - 37, 36)
+                    elif phase == "return":
                         s.g.PostMessage(h, 512, 0, 108+30*65536)
                         time.sleep(.32)
                         s.click(h, 108, 30)
                     log.write((phase+"\n").encode())
                     sample(m, proc, writer, phase, seconds)
                     f.flush()
+                    if args.wall:
+                        # The wall's title strip extends below the usual Home drag area.
+                        x, y = s.g.ClientToScreen(h, (WIDTH // 2, 51))
+                        point = (x & 0xffff) | ((y & 0xffff) << 16)
+                        hit = s.g.SendMessage(h, win32con.WM_NCHITTEST, 0, point)
+                        expected = win32con.HTCAPTION if phase == "wall" else win32con.HTCLIENT
+                        assert hit == expected, (phase, hit)
                     if args.verify_audio:
                         if not m.active({proc.pid}):
                             raise RuntimeError(f"Windows audio session inactive after {phase}")

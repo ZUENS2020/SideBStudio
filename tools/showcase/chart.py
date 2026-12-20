@@ -8,7 +8,7 @@ def render(metrics, traces, mobile=False):
     width, columns, top = (440, 2, 253) if mobile else (1000, 4, 157)
     left, right, bottom = 48, width - 30, top + 146
     height = bottom + 43
-    labels = ["平均渲染帧率", "私有工作集中位数", "平均 CPU", "平均 GPU  ·  最忙引擎"]
+    labels = ["平均渲染帧率", "私有工作集中位数", "平均 CPU", "GPU 最忙引擎均值"]
     summary = "，".join(f"{label} {value}" for label, value in zip(labels, metrics, strict=True))
     maximum = 20 * ceil(max(map(max, traces)) / 20)
     markup = [

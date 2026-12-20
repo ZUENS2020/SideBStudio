@@ -1,6 +1,6 @@
-# 复测与录屏 · Side B 2.1.1
+# 复测与录屏 · Side B 2.2.0
 
-[播放性能](../../docs/performance/README.md)　·　[原始数据](../../docs/performance/v2.1.1/)　·　[演示曲库生成器](fixtures.py)
+[播放性能](../../docs/performance/README.md)　·　[原始数据](../../docs/performance/v2.2.0/)　·　[演示曲库生成器](fixtures.py)
 
 在 Windows 11 22H2 或更高版本的仓库根目录打开 PowerShell。需要 Python 3.11+、FFmpeg（含 libx264rgb、libwebp_anim）、系统字体和可用的音频输出设备。以下命令在项目目录下创建临时测试环境。再次运行请换一个空输出目录。
 
@@ -9,9 +9,9 @@
 ~~~powershell
 python -m pip install numpy Pillow psutil pywin32 pycaw
 python tools/showcase/fixtures.py
-$root = 'out/showcase/2.1.1'
-$zip = 'out/showcase/SideB-v2.1.1-Windows-x86_64.zip'
-curl.exe -fL 'https://github.com/ZUENS2020/SideBStudio/releases/download/v2.1.1/SideB-v2.1.1-Windows-x86_64.zip' -o $zip
+$root = 'out/showcase/2.2.0'
+$zip = 'out/showcase/SideB-v2.2.0-Windows-x86_64.zip'
+curl.exe -fL 'https://github.com/ZUENS2020/SideBStudio/releases/download/v2.2.0/SideB-v2.2.0-Windows-x86_64.zip' -o $zip
 python tools/showcase/prepare.py $zip $root
 $stage = "$root/release"
 $declarative = "$root/extras"
@@ -40,9 +40,29 @@ python tools/showcase/startup.py $stage $declarative "$raw/startup"
 - `--check-private` 核对 Windows 私有工作集，要求常规采样小于 100 MiB、播放末尾 30 秒中位数小于 60 MiB、返回峰值小于 80 MiB。`--fps-tolerance 2` 允许稳定段均值比 120 低 2 FPS，渲染上限和输出数据保持原值。
 - `startup.py` 按无插件、三个基础插件、七个插件分别预热一次。之后每组运行 12 次，轮换启动顺序，检查已安装清单和子进程，在 `runs.csv` 中保留预热记录。
 
+## 封面墙
+
+封面墙以同一版本的源码编译测试程序，使用上面准备的演示曲库。普通播放、启动、切页和封面墙的内存测试都使用未经修改的正式包。测试程序的客户区为 2560 × 1440，使用正式包提供的图形库，采样和录屏分开运行。
+
+~~~powershell
+cargo build --release --locked --bin side-b --features view-tests
+$views = 'target/release/side-b.exe'
+Copy-Item "$stage/libEGL.dll","$stage/libGLESv2.dll" -Destination 'target/release'
+foreach ($i in 1..3) {
+    python tools/showcase/qhd.py $stage "$raw/wall/$i/playback" --wall --verify-audio
+    if ($LASTEXITCODE) { throw "第 $i 轮封面墙内存测试失败" }
+    python tools/isolated.py tools/showcase/wall.py $views --stage $stage --out "$raw/wall/$i" --modes pan zoom
+    if ($LASTEXITCODE) { throw "第 $i 轮封面墙测试失败" }
+}
+(Get-FileHash $views).Hash.ToLowerInvariant() | Set-Content -Encoding ascii "$raw/wall/build.sha256"
+python tools/isolated.py tools/showcase/wall.py $views --stage $stage --out "$root/wall" --modes hover film
+~~~
+
+每轮用正式包播放并切换主页和封面墙，核对窗口标题栏的命中区域与音频会话。另用测试构建记录普通拖动、快速缩小、密集拖动和三次放大。报告取连续滚动六格时指针下封面的就绪时间，逐帧记录在各目录的 `draws.csv`。完整的操作与大曲库测试见[封面墙验收](../../docs/TESTS.md#主页封面墙)。
+
 ## 截图与动效
 
-录屏需要 Windows 合成真实窗口，在普通桌面运行。脚本将临时播放器放在底层，使用 `PrintWindow` 单独捕获客户区。控制坐标对应 2.1.1 在 100% 缩放下的界面，市场列表顺序变化时需核对所选插件。`extensions` 只切换临时目录里的夜色插件。
+录屏需要 Windows 合成真实窗口，在普通桌面运行。脚本将临时播放器放在底层，使用 `PrintWindow` 单独捕获客户区。控制坐标对应 2.2.0 在 100% 缩放下的界面，市场列表顺序变化时需核对所选插件。`extensions` 只切换临时目录里的夜色插件。
 
 ~~~powershell
 $shots = "$root/captures"
@@ -51,11 +71,11 @@ python tools/showcase/record.py $stage $shots market
 python tools/showcase/record.py $stage $shots extensions --extras $declarative
 ~~~
 
-先查看生成的 PNG 与 MKV，确认画面中只有演示内容。以下命令会覆盖首页引用的图片。横幅用本机 Chrome 无头渲染 [banner.html](banner.html)，播放页取自实机截图。桌面与手机各用一份横幅。FFmpeg 只在横幅的窗口区域内合成实机录屏，保留 30 FPS 采集时序。切歌和主题演示使用 896 × 560 循环 WebP。
+先查看生成的 PNG 与 MKV，确认画面中只有演示内容。以下命令会覆盖首页引用的图片。横幅用本机 Chrome 无头渲染 [banner.html](banner.html)，播放页取自实机截图。桌面与手机各用一份横幅。FFmpeg 只在横幅的窗口区域内合成实机录屏，保留 30 FPS 采集时序。切歌和主题演示使用 896 × 560 循环 WebP。封面墙演示从 60 帧录屏中抽取每秒 24 帧，在返回主页前结束循环。启用「减少动态效果」时显示静态截图。
 
 ~~~powershell
 python -m pip install playwright
-python tools/showcase/media.py $shots
+python tools/showcase/media.py $shots --wall "$root/wall"
 ~~~
 
 ## 复算仓库里的数据
@@ -64,7 +84,7 @@ python tools/showcase/media.py $shots
 
 ## 比较两个播放栏布局
 
-`qhd.py` 默认按 2.1 的播放栏点击。运行旧版时加上 `--layout 2.0.9`，以免点错控件。可使用 `--extras` 指定仅含纯声明 `.sbp` 文件的目录，测试附加界面扩展。两次测试必须使用同一份演示曲库和相同的基础包。
+`qhd.py` 默认按 2.2 的播放栏点击。运行旧版时加上 `--layout 2.0.9`，以免点错控件。可使用 `--extras` 指定仅含纯声明 `.sbp` 文件的目录，测试附加界面扩展。两次测试必须使用同一份演示曲库和相同的基础包。
 
 要看原生重绘间隔，以 `--features view-tests` 分别构建两个版本，并把 ANGLE DLL 放到各自的可执行文件旁。下面的命令在独立桌面交替测量两轮。输出目录须为新目录。
 

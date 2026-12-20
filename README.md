@@ -4,24 +4,35 @@
       <source media="(max-width: 600px) and (prefers-reduced-motion: reduce)" srcset="docs/media/side-b-mobile.png">
       <source media="(prefers-reduced-motion: reduce)" srcset="docs/media/side-b.png">
       <source media="(max-width: 600px)" srcset="docs/media/side-b-mobile.webp">
-      <img src="docs/media/side-b.webp" width="100%" alt="Side B · Windows 开源本地音乐播放器。点开专辑封面，曲库平滑展开为双语歌词播放页">
+      <img src="docs/media/side-b.webp" width="100%" alt="Side B · Windows 开源本地音乐播放器。点开播放栏的封面，展开双语歌词播放页">
     </picture>
   </a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/ZUENS2020/SideBStudio/releases/download/v2.1.1/SideB-v2.1.1-Setup-x64.exe"><img src="docs/media/installer.svg" width="158" alt="下载 Windows x64 安装包"></a>
+  <a href="https://github.com/ZUENS2020/SideBStudio/releases/download/v2.2.0/SideB-v2.2.0-Setup-x64.exe"><img src="docs/media/installer.svg" width="158" alt="下载 Windows x64 安装包"></a>
   &nbsp;
-  <a href="https://github.com/ZUENS2020/SideBStudio/releases/download/v2.1.1/SideB-v2.1.1-Windows-x86_64.zip"><img src="docs/media/portable.svg" width="112" alt="下载 Windows x64 便携版"></a>
+  <a href="https://github.com/ZUENS2020/SideBStudio/releases/download/v2.2.0/SideB-v2.2.0-Windows-x86_64.zip"><img src="docs/media/portable.svg" width="112" alt="下载 Windows x64 便携版"></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/ZUENS2020/SideBStudio/releases/latest">v2.1.1</a>　·　<a href="#安装插件">安装插件</a>　·　<a href="#播放性能">播放性能</a>　·　<a href="docs/GUIDE.md">使用手册</a>
+  <a href="https://github.com/ZUENS2020/SideBStudio/releases/tag/v2.2.0">v2.2.0</a> · <a href="#封面墙">封面墙</a> · <a href="#安装插件">安装插件</a> · <a href="#播放性能">性能</a> · <a href="docs/GUIDE.md">手册</a>
 </p>
 
 **Side B** 是用 Rust 和 Slint 开发的高性能 Windows 本地音乐播放器。
 
-**MP3、FLAC、WAV 可以直接播放。** 如果听 NCM，或想自动匹配在线歌词，请先[安装对应插件](#安装插件)。
+**MP3、FLAC、WAV 可以直接播放。** NCM 播放和在线歌词匹配需要[安装插件](#安装插件)。
+
+## 封面墙
+
+点主页右上角的网格按钮，打开封面墙。每张封面对应一首歌，**滑动时也能单击播放**。拖动浏览，滚轮缩放，悬停查看歌名和艺人。按 <kbd>Esc</kbd> 返回主页。
+
+<p align="center">
+  <a href="docs/media/wall-still.webp"><picture>
+    <source media="(prefers-reduced-motion: reduce)" srcset="docs/media/wall-still.webp">
+    <img src="docs/media/wall.webp" width="100%" alt="从主页打开封面墙，点播 Octave，拖动画布，缩小查看整片曲库，再放大看封面细节">
+  </picture></a>
+</p>
 
 ## 沉浸播放
 
@@ -46,20 +57,23 @@
 
 ## 播放性能
 
-**2560 × 1440，动态背景与双语歌词同时开启。** 三轮实测，每轮播放 60 秒。曲线记录从首页、展开播放页到返回首页的全过程，数字取每轮最后 30 秒的播放数据。
+**Side B 2.2.0 · 2560 × 1440**　开启动态背景与双语歌词，播放三轮，每轮 60 秒。曲线覆盖从主页展开播放页到收起返回的全过程，图中数字取每轮最后 30 秒。
 
 <!-- qhd -->
+<p align="center">
 <a href="docs/performance/README.md"><picture>
   <source media="(max-width: 600px)" srcset="docs/media/playback-mobile.svg">
-  <img src="docs/media/playback.svg" width="100%" alt="平均渲染帧率 120.00 FPS，私有工作集中位数 54.86 MiB，平均 CPU 0.73%，平均 GPU  ·  最忙引擎 0.22%">
+  <img src="docs/media/playback.svg" width="100%" alt="平均渲染帧率 119.99 FPS，私有工作集中位数 55.46 MiB，平均 CPU 0.69%，GPU 最忙引擎均值 0.18%">
 </picture></a>
+</p>
 
-已有曲库预热后，启动到窗口可见的中位数为 **528 ms**。启用 7 个插件时为 **536 ms**。
+已有曲库预热后，启动到窗口可见的中位数为 **622 ms**。启用 7 个插件时为 **619 ms**。
 <!-- /qhd -->
 
-[测试环境与原始数据](docs/performance/README.md)　·　[复测步骤](tools/showcase/README.md)　·　[渲染优化](docs/performance/optimization.md)
+[播放数据](docs/performance/README.md) · [封面墙实测](docs/performance/README.md#封面墙) · [复测步骤](tools/showcase/README.md) · [渲染优化](docs/performance/optimization.md)
 
 ## 表达式搜索
+
 想找出常听的 FLAC？把下面这行粘进搜索框，在菜单里选「保存为智能播放列表」。下次打开时，播放满三次的 FLAC 会自动出现在里面。
 
 ```text

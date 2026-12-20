@@ -7,9 +7,10 @@ from pathlib import Path
 from statistics import mean, median
 
 import chart
+from wall import motion_samples, zoom_samples
 
-BASE = Path("docs/performance/v2.1.1")
-BUILD = "d9cd05131a51442f76951cd53e5573d92c81836b2d903bcfd3984a7c2cacde5a"
+BASE = Path("docs/performance/v2.2.0")
+BUILD = "2d2bca12e102f6c15a2f88570fadcb8d40ff968ad0f5fea7416b4aa9ce07fd23"
 METRICS = {
     "private_ws_MiB": "私有工作集 · MiB",
     "rss_MiB": "总工作集 · MiB",
@@ -28,19 +29,24 @@ def read_rows(name, filename):
         return list(csv.DictReader(file))
 
 
-def playback(name, *, cycles=1):
+def recording(name, expected):
     rows = read_rows(name, "samples.csv")
     phases = [(key, list(chunk)) for key, chunk in groupby(rows, lambda r: r["phase"])]
     trace = (BASE / name / "frames.txt").read_text(encoding="utf-8")
     assert "skia backend opengl" in trace and "audio stream error" not in trace
-    duration, back, stable = (60, 10, 30) if cycles == 1 else (18, 7, 10)
-    expected = [("home", 8)] + [("playing", duration), ("return", back)] * cycles
     assert trace.count("audio session active") == len(expected)
-    assert [key for key, _ in phases] == re.findall(r"^(home|playing|return)$", trace, re.MULTILINE)
+    assert [key for key, _ in phases] == re.findall(r"^(home|wall|playing|return)$", trace, re.MULTILINE)
     assert all(int(row["processes"]) == 1 for row in rows)
     for (key, block), (label, seconds) in zip(phases, expected, strict=True):
         assert key == label and len(block) == 5 * seconds, name
         assert abs(float(block[-1]["seconds"]) - seconds) < 1
+    return rows, trace
+
+
+def playback(name, *, cycles=1):
+    duration, back, stable = (60, 10, 30) if cycles == 1 else (18, 7, 10)
+    expected = [("home", 8)] + [("playing", duration), ("return", back)] * cycles
+    rows, trace = recording(name, expected)
     frames = []
     for part in trace.split("\nplaying\n")[1:]:
         fps = list(map(int, re.findall(r"second: (\d+)", part.partition("\nreturn\n")[0])))
@@ -77,6 +83,39 @@ def profile(label, steady, fps, back):
         f"{median(values(steady, 'private_ws_MiB')):.2f}",
         f"{max(values(back, 'interval_peak_MiB')):.2f}",
     ]
+
+
+def wall_memory():
+    phases = [("home", 8), ("wall", 12), ("return", 10)]
+    runs = []
+    for i in range(1, 4):
+        rows, _ = recording(f"wall/{i}/playback", phases)
+        levels = []
+        for phase, _ in phases:
+            samples = [r for r in rows if r["phase"] == phase]
+            levels.append(f"{median(values(samples[-25:], 'private_ws_MiB')):.2f}")
+        runs.append([f"第 {i} 轮", *levels])
+    return table(["轮次", "主页", "封面墙", "返回主页"], runs)
+
+
+def wall_table():
+    rows = []
+    for i in range(1, 4):
+        root = BASE / "wall" / str(i)
+        for mode in ("pan", "zoom"):
+            assert (root / mode / "viewport.csv").read_text().strip() == "2560,1440"
+        motion = {name: fps for name, fps, _ in motion_samples(root / "pan")}
+        zooms = list(zoom_samples(root / "zoom"))
+        assert [z.ticks for z in zooms] == [1, 6, 1]
+        focus = zooms[1]
+        assert focus.before < focus.final == 640
+        rows.append([
+            f"第 {i} 轮",
+            *(f"{motion[name]:.1f}" for name in ("pan", "zoom", "dense")),
+            f"{focus.ready_ms:.1f} ms",
+            f"{focus.after_ms:.1f} ms",
+        ])
+    return table(["轮次", "普通拖动", "快速缩小", "密集拖动", "焦点封面就绪", "滚动结束后等待"], rows)
 
 
 def main():
@@ -144,6 +183,8 @@ def main():
 
     header = ["配置", "FPS", "CPU", "GPU", "播放中位数", "返回峰值"]
     report = BASE.parent / "README.md"
+    replace(report, "wall-memory", wall_memory())
+    replace(report, "wall", wall_table())
     replace(report, "resources", stats)
     replace(report, "stages", table(["阶段", "采样数", "中位数", "峰值"], stages))
     replace(report, "runs", table(header, runs))
@@ -157,10 +198,10 @@ def main():
     replace(
         Path("README.md"),
         "qhd",
-        '<a href="docs/performance/README.md"><picture>\n'
+        '<p align="center">\n<a href="docs/performance/README.md"><picture>\n'
         '  <source media="(max-width: 600px)" srcset="docs/media/playback-mobile.svg">\n'
         f'  <img src="docs/media/playback.svg" width="100%" alt="{summary}">\n'
-        '</picture></a>\n\n'
+        '</picture></a>\n</p>\n\n'
         f'已有曲库预热后，启动到窗口可见的中位数为 **{startup[1][1]} ms**。'
         f'启用 7 个插件时为 **{startup[2][1]} ms**。',
     )
