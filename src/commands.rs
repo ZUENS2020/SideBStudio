@@ -24,7 +24,9 @@ pub(super) fn show(u: &Studio, a: &mut App, track: bool, index: i32) {
         add("add", "添加到播放队列", "queue", false);
         add("save", "添加到播放列表…", "list", true);
         add("copy-song", "复制到音乐文件夹…", "folder", false);
-        add("pick", "选择多首歌曲", "check", false);
+        if !u.get_wall_active() {
+            add("pick", "选择多首歌曲", "check", false);
+        }
         if !a.files.marked.is_empty() && u.get_widgets_selection() {
             add("selection", "所选歌曲扩展…", "plugin", true);
         }

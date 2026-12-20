@@ -420,7 +420,30 @@ impl<'a> SkiaItemRenderer<'a> {
                 return;
             }
         }
+        // A moving cover is square and already cropped. Draw it at its
+        // fractional position. Individually rounding each copy makes the
+        // gutters pulse by a pixel during slow zoom and inertial travel.
         let tiling = item.tiling();
+        if item.image_fit() == ImageFit::Fill && tiling == Default::default()
+            && let Some(cover) = super::cached_image::moving_raster(&item.source())
+            && item.colorize().is_transparent()
+            && item.source_clip().is_none_or(|r| r.origin.x == 0 && r.origin.y == 0
+                && r.size.width == cover.width() && r.size.height == cover.height())
+        {
+            use skia_safe::{FilterMode, MipmapMode, SamplingOptions};
+            let dst = to_skia_rect(&dest_rect);
+            let mip = if dst.width() * 1.55 < cover.width() as f32 {
+                MipmapMode::Linear
+            } else {
+                MipmapMode::None
+            };
+            let mut paint = self.default_paint().unwrap_or_default();
+            paint.set_anti_alias(true);
+            self.canvas.draw_image_rect_with_sampling_options(
+                &cover, None, dst, SamplingOptions::new(FilterMode::Linear, mip), &paint,
+            );
+            return;
+        }
         let image_fit =
             || if tiling != Default::default() { ImageFit::Preserve } else { item.image_fit() };
         // Side B: keep a single supersampled SVG atlas entry per small icon.

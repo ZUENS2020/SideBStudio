@@ -6,6 +6,8 @@ import { Skin, T, Icon, Btn, GlassPill, ListSurface, Sheet } from "controls.slin
 import { Preferences, SettingsSidebar, OutputChoice, Addon, OwnerChoice } from "preferences.slint";
 export { OwnerChoice, OwnerOption } from "preferences.slint";
 import { EdgeScroll } from "edge-scroll.slint";
+import { CoverWall, WallCell, WallPose, WallGesture } from "cover-wall.slint";
+export { WallCell, WallPose, WallGesture } from "cover-wall.slint";
 import { Palette, ScrollView } from "std-widgets.slint";
 import { Tick, Disclosure, Nav, Field, Bar, Art, Transport, GlassControl, TrackLabel, Rail } from "player-controls.slint";
 
@@ -89,6 +91,28 @@ export component Studio inherits Window {
  animate scroll-test{duration:1320ms;easing:ease-in-out;}
  in property<[Row]> songs;
  in property<[Tile]> albums;
+ in-out property<bool> wall-mode;
+ in property<bool> home-has-music;
+ out property<bool> wall-active:root.browser==12 && root.home-has-music && root.wall-mode;
+ property<bool> wall-chrome:root.wall-active && root.page==12 && root.chrome;
+ out property<length> wall-tools-inset:root.home-tools.length>0 ? 104px : 66px;
+ out property<length> wall-width:root.width;
+ out property<length> wall-height:root.height;
+ changed wall-active=>{root.refract();}
+ in property<[WallCell]> wall-cells;
+ // Translation changes every pan frame. Keep it separate from the
+ // scale and gap bindings shared by every sleeve.
+ in property<float> wall-x;
+ in property<float> wall-y;
+ in property<float> wall-unit;
+ in property<float> wall-seam;
+ in property<bool> wall-dragging;
+ in property<int> wall-highlight:-1;
+ in property<int> wall-preview:-1;
+ in property<int> wall-marker:-1;
+ out property<WallPose> wall-pose:{x:root.wall-x,y:root.wall-y,unit:root.wall-unit,seam:root.wall-seam,dragging:root.wall-dragging};
+ in property<int> wall-current:-1;
+ callback wall-input(WallGesture,float,float,float) -> int;
  in property<[int]> picks;
  in property<[string]> lists;
  in property<[MusicFolder]> sources;
@@ -159,6 +183,7 @@ export component Studio inherits Window {
  }
  public pure function drop-at(x:length,y:length) -> int {
    if x<0px || x>=root.width || y<0px || y>=root.height || root.active-target()==-2 {return -2;}
+   if root.wall-active {return -1;}
    if x<root.side {
      if root.folders-rank<0 || root.preferences || root.folders-collapsed || y<side-scroll.y || y>=side-scroll.y+side-scroll.height {return -1;}
      let offset=y - side-scroll.y - side-scroll.content-y - root.folder-top;
@@ -361,22 +386,23 @@ export component Studio inherits Window {
  property<length> home-end:82px + root.home-scroll + max(root.feature-size>0px ? root.featured-y + root.home-height + 50px : 0px,root.recent-size>0px ? root.recent-y + root.recent-height - 19px : 0px);
  // Cache just the bounded cover rows, never the scrolling viewport or
  // the glass itself. Screen-size limits also bound the high-DPI backing.
- property<bool> cache-covers:root.underlay && !root.flat-bar && root.width<=3840phx && root.home-height + root.recent-height<=1400phx;
+ property<bool> cache-covers:!root.wall-active && root.underlay && !root.flat-bar && root.width<=3840phx && root.home-height + root.recent-height<=1400phx;
  property<length> grid-end:125px + root.before-content + gridview.content-y + ceil(root.albums.length/root.columns)*(root.w + 73px) - 73px;
  // At the last row, the amount of visible artwork can change by a single
  // pixel or a whole wheel step. Never flip the entire lens at its midline.
  property<length> art-end:root.browser==12 ? root.home-end : root.grid && root.chunks<=1 ? root.grid-end : 0px;
  // One contrast decision per lens. A partial cover under the bar needs
  // the same readable foreground as a full row, including during scrolling.
- property<float> art-coverage:Skin.dark ? 1 : root.albums.length>0 ? clamp((root.art-end - root.dock-y + 12px)/24px,0,1) : 0;
+ property<float> art-coverage:Skin.dark || root.wall-active ? 1 : root.albums.length>0 ? clamp((root.art-end - root.dock-y + 12px)/24px,0,1) : 0;
  animate art-coverage{duration:root.still || (!root.grid && root.browser!=12) ? 0ms : 100ms;easing:ease-out;}
  property<bool> over-art:root.art-coverage>=0.72;
  // If even the last caption clears the lens, the background is known.
  // Avoid a GPU backdrop blend per glyph on tall windows.
  property<bool> on-paper:(root.browser==12 || (root.grid && root.chunks<=1)) && root.albums.length>0 && root.art-end + 78px<root.dock-y && root.art-coverage<0.001;
- out property<length> dock-w:min(720px,root.width - root.side - 62px);
+ property<length> content-left:root.wall-active ? 0px : root.side;
+ out property<length> dock-w:min(720px,root.width - root.content-left - 62px);
  property<length> dock-h:58px;
- out property<length> dock-x:clamp(root.side + (root.visual-width - root.side - dock-w)/2,root.side,root.width - root.dock-w);
+ out property<length> dock-x:clamp((root.visual-width + root.content-left - root.dock-w)/2,root.content-left,root.width - root.dock-w);
  out property<length> dock-y:root.height - root.dock-h - 18px;
  callback refract();
  changed width=>{root.refract();}
@@ -570,10 +596,33 @@ export component Studio inherits Window {
  if e.text==Key.DownArrow{root.action("step",1);return accept;}
  if e.text==Key.UpArrow{root.action("step",-1);return accept;}
  if e.text==Key.Return{root.action("enter",0);return accept;}
- if e.text==Key.Escape{if root.inspector!=""{root.inspector="";}else if root.panel{root.panel=false;}else if root.create{root.create=false;}else if root.drawer{root.drawer=false;}else{root.action("back",0);}return accept;}
+ if e.text==Key.Escape{if root.inspector!=""{root.inspector="";}else if root.panel{root.panel=false;}else if root.create{root.create=false;}else if root.drawer{root.drawer=false;}else if root.wall-active{root.action("home-view",0);}else{root.action("back",0);}return accept;}
  return reject;}}
+ if root.wall-active && root.underlay:CoverWall {
+    x:0; y:0; width:100%; height:100%;
+    cells:root.wall-cells;
+    offset-x:root.wall-x;offset-y:root.wall-y;unit:root.wall-unit;seam:root.wall-seam;
+    dragging:root.wall-dragging;highlight:root.wall-highlight;preview:root.wall-preview;
+    blocked:root.drawer || root.create || root.panel || root.inspector!="" || root.page!=12;
+    dock-x:root.dock-x; dock-y:root.dock-y; dock-w:root.dock-w; header:root.chrome ? 60px : 0px;
+    marker:root.wall-marker; flat:root.flat-bar || Skin.material=="solid";
+    still:root.still; current:root.playing ? root.wall-current : -1;
+    input(k,x,y,d)=>{return root.wall-input(k,x,y,d);}
+    play(i,id)=>{keys.focus();root.action(id==root.wall-current ? "toggle" : "play",i);}
+    menu(x,y,i)=>{root.open-actions(x + 254px,y,i);}
+ }
+ // Only the first 60 px belong to the title bar. The fade below it
+ // stays transparent to pointer input, including the first row of covers.
+ if root.wall-active && root.underlay:Rectangle {
+    x:0;y:0;width:100%;height:118px;
+    background:@linear-gradient(180deg,#08080cb8 0%,#08080c78 32%,#08080c2c 65%,#08080c00 100%);
+    if root.chrome:TitleStrip {
+       x:6px;y:6px;width:parent.width - 12px;height:54px;immediate:root.direct-drag;
+       grab=>{root.drag-window();} zoom=>{root.zoom-window();}
+    }
+ }
  if root.preferences && root.underlay:Rectangle{background:Skin.dark ? root.skin-canvas : #f7f7f9;}
- Rectangle{visible:root.underlay;x:0;y:0;width:root.side;height:100%;
+ Rectangle{visible:root.underlay && !root.wall-active;x:0;y:0;width:root.side;height:100%;
  // The visible inset and the window hit targets are independent.
  Rectangle{x:8px;y:8px;width:parent.width - 10px;height:parent.height - 16px;border-radius:18px;
   background:root.skin-side;drop-shadow-color:Skin.dark-side ? #00000038 : #18203821;drop-shadow-blur:17px;drop-shadow-offset-y:2px;
@@ -667,7 +716,7 @@ export component Studio inherits Window {
  }
  }
  Rectangle{visible:root.underlay;cache-rendering-hint:root.expansion>0 && root.underlay && !(root.browser==12 && root.cache-covers);x:root.side + 31px;y:24px;width:parent.width - root.side - 62px;height:parent.height - (root.grid || root.table || root.browser==12 ? 30px : 115px);
- if root.chrome:TitleStrip{immediate:root.direct-drag;grab=>{root.drag-window();}x: -31px;y: -18px;height:57px;width:parent.width + 56px;zoom=>{root.zoom-window();}}
+ if root.chrome && !root.wall-active:TitleStrip{immediate:root.direct-drag;grab=>{root.drag-window();}x: -31px;y: -18px;height:57px;width:parent.width + 56px;zoom=>{root.zoom-window();}}
  if root.browser==19:Rectangle{
   property<bool> nested:root.source-nested;
   if self.nested:Btn{dark:Skin.dark;x:0;y:8px;icon:"back";muted:true;fire=>{root.source-command("back",0,"");}}
@@ -751,10 +800,19 @@ export component Studio inherits Window {
  cat:=TouchArea{mouse-cursor:pointer;clicked=>{keys.focus();if i==6 || i==7{root.query=i==6 ? "sec>=300" : "!plays>=1";root.named("search",root.query);}else{root.action("nav",[4,6,5,1,2,0,0,0,3][i]);}}}
  }
  }
- if root.browser==12:Rectangle{
+ if root.wall-active:GlassControl{
+   x:parent.width - self.width + 13px; y: -7px;
+   width:root.home-tools.length>0 ? 76px : 38px;height:38px;
+   flat:root.flat-bar || Skin.material=="solid";
+   Rectangle{background:#12121979;border-radius:19px;}
+   if root.home-tools.length>0:Btn{x:1px;width:36px;bare:true;white:true;icon:"plugin";accessible-label:"主页扩展";fire=>{root.widget("home","");}}
+   Btn{x:parent.width - 37px;width:36px;bare:true;white:true;icon:"album";accessible-label:"显示精选和最近添加";fire=>{root.action("home-view",0);}}
+ }
+ if root.browser==12 && !root.wall-active:Rectangle{
  Rectangle{
  LibraryText{x:0;y:0;height:50px;text:root.inline-heading=="" ? "主页" : root.inline-heading;font-size:30px;font-weight:700;}
- if root.home-tools.length>0:Btn{dark:Skin.dark;x:parent.width - 155px;y:8px;width:150px;icon:"plugin";text:root.home-tools.length>1 ? "扩展" : root.home-tools[0].title;fire=>{root.widget("home","");}}
+ if root.home-has-music:Btn{dark:Skin.dark;x:parent.width - 32px;y:8px;plain:true;icon:"grid";accessible-label:"显示封面墙";fire=>{root.action("home-view",0);}}
+ if root.home-tools.length>0:Btn{dark:Skin.dark;x:parent.width - (root.home-has-music ? 193px : 155px);y:8px;width:150px;icon:"plugin";text:root.home-tools.length>1 ? "扩展" : root.home-tools[0].title;fire=>{root.widget("home","");}}
  if root.albums.length==0 && root.inline-lines==0:Rectangle{
   y:54px;height:parent.height - 145px;
   Rectangle{width:88px;height:88px;y:parent.height*0.37 - 58px;border-radius:22px;background:@linear-gradient(145deg,#ff6981,#ec214a 60%,#d81842);drop-shadow-color:#ec244832;drop-shadow-blur:23px;drop-shadow-offset-y:7px;
@@ -994,7 +1052,7 @@ export component Studio inherits Window {
  }
  GlassPill{media-coverage:root.art-coverage;flat:root.flat-bar || Skin.material=="solid";visible:root.underlay && root.dock-layout.length==0;x:root.dock-x;y:root.dock-y;width:root.dock-w;height:root.dock-h;border-radius:root.dock-h/2;
  Rectangle{border-radius:root.dock-h/2;clip:true;
- TouchArea{}
+ TouchArea{scroll-event(e)=>{return root.wall-active ? accept : reject;}}
  Btn{adaptive:!root.over-art && !root.on-paper;light-ink:root.over-art;x:10px;icon:root.mode-icon;bare:true;accessible-label:"播放顺序 · "+root.mode;fire=>{root.action("mode",0);}}
  Btn{adaptive:!root.over-art && !root.on-paper;light-ink:root.over-art;x:43px;icon:"prev";sz:20px;fire=>{root.action("next",-1);}}
  Btn{adaptive:!root.over-art && !root.on-paper;light-ink:root.over-art;x:77px;icon:root.playing ? "pause" : "play";sz:22px;fire=>{root.action("toggle",0);keys.focus();}}
@@ -1239,7 +1297,7 @@ if page==4:Rectangle{
     T{x:24px;y:parent.height - 51px;height:36px;width:parent.width - 48px;color:Skin.secondary;font-size:12px;text:"可随时撤销权限。重新安装后需再次授权。";}
   }
  }
- if root.status!="":Rectangle{x:root.side + 15px;y:parent.height - 146px;width:parent.width - root.side - 30px;height:40px;background:#313135;border-radius:7px;
+ if root.status!="":Rectangle{x:root.content-left + 15px;y:parent.height - 146px;width:parent.width - root.content-left - 30px;height:40px;background:#313135;border-radius:7px;
  T{x:12px;width:parent.width - 54px;color:white;text:root.status;}
  Btn{x:parent.width - 38px;icon:"close";white:true;fire=>{root.action("clear",0);}}}
  if root.create:Rectangle{
@@ -1432,8 +1490,14 @@ if page==4:Rectangle{
     }
   }
  }
+ if root.wall-chrome:GlassPill {
+  x:18px;y:17px;width:84px;height:38px;border-radius:19px;
+  flat:root.flat-bar || Skin.material=="solid";media-coverage:1;
+  TouchArea{scroll-event(e)=>{return accept;}}
+ }
  if root.chrome:WindowLights {
-  x:13px; y:root.page==4 ? root.mini-header-center - self.height/2 : 17px;
+  x:root.wall-chrome ? 30px : 13px;
+  y:root.wall-chrome ? 23px : root.page==4 ? root.mini-header-center - self.height/2 : 17px;
   focused:root.window-focused; zoomed:root.maximized; mini:root.page==4; reduced:root.still;
   dismiss=>{root.close();} minimize=>{root.action("minimize",0);} zoom=>{root.zoom-window();}
  }

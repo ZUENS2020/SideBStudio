@@ -1,11 +1,12 @@
 // Side B • local rounded lens in premultiplied color. No time uniform.
 // Redraws are driven by content, geometry and pointer changes only.
 uniform shader source;
-uniform float overMedia;
+uniform float2 surface;        // media coverage, playback pill
 uniform float4 geometry;       // half extents, corner radius, optical rim
 uniform float4 pointerInfo;    // pointer in local pixels, press, pixel scale
 
 half4 main(float2 p) {
+    float overMedia = surface.x;
     float2 v = p - geometry.xy;
     float2 q = abs(v) - geometry.xy + geometry.z;
     float2 corner = max(q, float2(0.0));
@@ -62,9 +63,12 @@ half4 main(float2 p) {
     float rim = 1.0-smoothstep(0.0,(3.9+1.5*hot)*scale,dist);
     float diagonal = (v.x / geometry.x) * (-normal.y);
     float edgeBase = (0.178 + 0.064 * diagonal) * (0.84 + 0.16*abs(normal.y));
-    float highlight = edge * (edgeBase + 0.89*hot + 0.31*bounce);
-    float fringe = rim * (0.020 + 0.32*hot + 0.09*bounce);
-    float light = glint * (0.315*rim + 0.050*bevel*bevel + 0.10*pointerInfo.z*edge);
+    // Soften only the curved ends of the dock. Preserve pixel coverage
+    // at 1x and meet the straight edge with a zero-slope transition.
+    float reflection = 1.0 - 0.49 * surface.y * smoothstep(0.0,0.48,abs(normal.x));
+    float highlight = edge * (edgeBase + reflection*(0.89*hot + 0.31*bounce));
+    float fringe = rim * (0.020 + reflection*(0.32*hot + 0.09*bounce));
+    float light = reflection * glint * (0.315*rim + 0.050*bevel*bevel + 0.10*pointerInfo.z*edge);
     float shade = bevel*bevel*(0.022 + 0.056*(1.0-abs(normal.y))) + (1.0-hot)*edge*0.11;
     color.rgb *= half(1.0-shade);
     // Broad reflections take their colour from the underlying image.

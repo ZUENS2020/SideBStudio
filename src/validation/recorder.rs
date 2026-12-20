@@ -6,10 +6,9 @@ use slint::{GraphicsAPI, RenderingState};
 use std::sync::mpsc::{Receiver, sync_channel};
 
 const FPS: u64 = 60;
-const COUNT: u64 = MOVIE_FRAMES * 2;
 type Sample = (u64, Vec<u8>);
 
-fn encode(size: slint::PhysicalSize, frames: Receiver<Sample>) {
+fn encode(size: slint::PhysicalSize, frames: Receiver<Sample>, count: u64) {
     let mut ff = side_b::platform::command("ffmpeg")
         .args([
             "-y",
@@ -56,18 +55,34 @@ fn encode(size: slint::PhysicalSize, frames: Receiver<Sample>) {
         held = Some(pixels);
     }
     let last = held.expect("Use an OpenGL test build for --gpu-preview");
-    for _ in written..COUNT {
+    for _ in written..count {
         input.write_all(&last).unwrap();
     }
     drop(input);
     assert!(ff.wait().unwrap().success());
 }
 pub fn start(u: &Studio) {
+    capture(u, MOVIE_FRAMES * 2);
+    for n in 0..BAR_SECONDS * FPS {
+        after(u, 1100 + n * 1000 / FPS, move |u| {
+            material::preview_bar(u, n, FPS)
+        });
+    }
+    for index in [0, 20, 166, 202, 237, 270, 282, 316, 350, 417, 448, 483] {
+        after(u, 1100 + BAR_SECONDS * 1000 + index * 1000 / 30, move |u| {
+            movie_action(u, index)
+        })
+    }
+}
+
+// Only the app's framebuffer is sampled. The UI thread never waits on
+// FFmpeg and a static view needs just one initial redraw.
+pub(super) fn capture(u: &Studio, count: u64) {
     let size = u.window().size();
     // Keep GL's default pack alignment and libx264's even dimensions.
     assert!(size.width.is_multiple_of(2) && size.height.is_multiple_of(2));
     let (tx, rx) = sync_channel::<Sample>(5);
-    let encoder = std::thread::spawn(move || encode(size, rx));
+    let encoder = std::thread::spawn(move || encode(size, rx, count));
     let gate = Rc::new(RefCell::new(Some(tx)));
     let publish = gate.clone();
     let mut gl = None;
@@ -86,7 +101,7 @@ pub fn start(u: &Studio) {
                 return;
             };
             let index = (elapsed.as_secs_f64() * FPS as f64) as u64;
-            if previous == Some(index) || index >= COUNT {
+            if previous == Some(index) || index >= count {
                 return;
             }
             let sender = publish.borrow();
@@ -110,9 +125,15 @@ pub fn start(u: &Studio) {
                 ] {
                     assert_eq!(gl.get_parameter_i32(key), 0, "Unexpected OpenGL packing");
                 }
+                // The resize-safe child drawable can be taller than the
+                // client area. Slint is anchored at its top-left, whereas
+                // glReadPixels starts at the bottom-left.
+                let mut viewport = [0; 4];
+                gl.get_parameter_i32_slice(glow::VIEWPORT, &mut viewport);
+                let top = (viewport[3] - size.height as i32).max(0);
                 gl.read_pixels(
                     0,
-                    0,
+                    top,
                     size.width as i32,
                     size.height as i32,
                     glow::RGBA,
@@ -127,17 +148,8 @@ pub fn start(u: &Studio) {
             }
         })
         .unwrap();
-    for n in 0..BAR_SECONDS * FPS {
-        after(u, 1100 + n * 1000 / FPS, move |u| {
-            material::preview_bar(u, n, FPS)
-        });
-    }
-    for index in [0, 20, 166, 202, 237, 270, 282, 316, 350, 417, 448, 483] {
-        after(u, 1100 + BAR_SECONDS * 1000 + index * 1000 / 30, move |u| {
-            movie_action(u, index)
-        })
-    }
-    after(u, 1100 + COUNT * 1000 / FPS + 100, move |_| {
+    after(u, 1100, |u| u.window().request_redraw());
+    after(u, 1100 + count * 1000 / FPS + 100, move |_| {
         gate.borrow_mut().take();
         encoder.join().unwrap();
         report();

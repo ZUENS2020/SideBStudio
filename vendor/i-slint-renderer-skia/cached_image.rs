@@ -42,6 +42,56 @@ impl OpaqueImage for SkiaCachedImage {
     }
 }
 
+/// A CPU raster with no graphics context. It can be built off-thread, while
+/// the Slint image and its backend handle must be created on the UI thread.
+pub struct PreparedCover(skia_safe::Image);
+
+impl PreparedCover {
+    pub fn new(pixels: &SharedPixelBuffer<i_slint_core::graphics::Rgba8Pixel>) -> Option<Self> {
+        Self::from_buffer(&SharedImageBuffer::RGBA8(pixels.clone()))
+    }
+
+    fn from_buffer(buffer: &SharedImageBuffer) -> Option<Self> {
+        let image = image_buffer_to_skia_image(buffer)?;
+        // Prepare the smaller levels as each source arrives. Waiting for a
+        // wheel event would make all the visible covers build them at once.
+        let image = if image.width() >= 224 {
+            image.with_default_mipmaps().unwrap_or(image)
+        } else {
+            image
+        };
+        Some(Self(image))
+    }
+
+    pub fn into_image(self) -> Image {
+        // One SkImage and GPU cache key for every copy of the same cover.
+        ImageInner::BackendStorage(vtable::VRc::into_dyn(vtable::VRc::new(SkiaCachedImage {
+            image: self.0,
+            cache_key: ImageCacheKey::Invalid,
+        }))).into()
+    }
+}
+
+/// Reuse a warm library image on entry without reading the file again.
+pub fn moving_cover(source: Image) -> Image {
+    if crate::liquid::available()
+        && let ImageInner::EmbeddedImage { buffer, .. } = <&ImageInner>::from(&source)
+        && let Some(prepared) = PreparedCover::from_buffer(buffer)
+    {
+        return prepared.into_image();
+    }
+    source
+}
+
+pub(crate) fn moving_raster(source: &Image) -> Option<skia_safe::Image> {
+    let ImageInner::BackendStorage(storage) = <&ImageInner>::from(source) else {
+        return None;
+    };
+    let opaque = vtable::VRc::borrow(storage);
+    let data = opaque.downcast::<SkiaCachedImage>()?;
+    (data.cache_key == ImageCacheKey::Invalid).then(|| data.image.clone())
+}
+
 /// `transform_scale` is how much the canvas transform magnifies the image,
 /// see [`i_slint_core::graphics::transformed_scalable_render_size`].
 pub(crate) fn as_skia_image(

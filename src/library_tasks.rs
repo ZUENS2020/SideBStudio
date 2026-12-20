@@ -99,7 +99,7 @@ fn finish_scan(u: &Studio, a: &mut App, data: Vec<media::Track>) {
         return;
     }
     if a.d.tracks.local != data {
-        a.shelf.reset_art();
+        a.shelf.reset_art(u);
     }
     a.d.install(data);
     a.files.prune(&a.d);

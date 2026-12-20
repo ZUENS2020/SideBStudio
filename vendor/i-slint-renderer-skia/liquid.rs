@@ -109,7 +109,7 @@ pub(crate) fn filter(
             builder
                 .set_uniform_float("pointerInfo", &pointer)
                 .ok()?;
-            builder.set_uniform_float("overMedia", &[media]).ok()?;
+            builder.set_uniform_float("surface", &[media, pill as u8 as f32]).ok()?;
             // Only the original content within this rounded surface and a narrow
             // band at its boundary is needed. No whole-window offscreen pass.
             // Put a small amount of diffusion underneath the large text-bearing

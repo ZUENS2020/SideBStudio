@@ -30,6 +30,33 @@ use crate::SkiaSharedContext;
 thread_local! {
     static PENDING_DISPLAY: RefCell<Option<std::thread::JoinHandle<Option<glutin::display::Display>>>> =
         const { RefCell::new(None) };
+    static COVER_FRAME: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+// Compile the fractional, minified image path with the first wall frame.
+// A cold driver otherwise specializes it in the middle of the first drag.
+// The scratch target is never visible and shares the wall's GPU context.
+fn warm_cover_filter(canvas: &skia_safe::Canvas) {
+    use skia_safe::{AlphaType, ColorType, Data, FilterMode, MipmapMode, Paint, Rect, SamplingOptions};
+    let info = crate::image_info((16, 16), ColorType::RGBA8888, AlphaType::Opaque);
+    let Some(mut target) = canvas.new_surface(&info, None) else { return };
+    let pixels = Data::new_copy(&[255; 16 * 16 * 4]);
+    let Some(source) = skia_safe::images::raster_from_data(&info, pixels, 64)
+        .and_then(|img| img.with_default_mipmaps())
+    else { return };
+    let mut paint = Paint::default();
+    paint.set_anti_alias(true);
+    target.canvas().draw_image_rect_with_sampling_options(
+        &source, None, Rect::from_xywh(0.25, 0.25, 6.5, 6.5),
+        SamplingOptions::new(FilterMode::Linear, MipmapMode::Linear), &paint,
+    );
+}
+
+/// Mark one frame only. A resize-originated DXGI trim during a pan stalls
+/// the rendering thread, so the wall schedules retirement on exit instead.
+#[cfg(windows)]
+pub fn cover_frame() {
+    COVER_FRAME.set(true);
 }
 
 #[cfg(windows)]
@@ -92,6 +119,7 @@ pub struct OpenGLSurface {
     last_size: std::cell::Cell<PhysicalWindowSize>,
     trim_at: std::cell::Cell<Option<std::time::Instant>>,
     last_cleanup: std::cell::Cell<std::time::Instant>,
+    wall_warmed: std::cell::Cell<bool>,
     glutin_context: GlutinContext,
     glutin_surface: glutin::surface::Surface<glutin::surface::WindowSurface>,
     #[cfg(windows)]
@@ -187,10 +215,21 @@ impl super::Surface for OpenGLSurface {
             )?;
         }
 
-        // Reserve room for active layers while bounding reusable offscreen
-        // surfaces after navigation and resizing. Sizes are physical pixels.
+        #[cfg(windows)]
+        let wall = COVER_FRAME.replace(false);
+        #[cfg(not(windows))]
+        let wall = false;
+        // During a zoom-out the old large images, their mip levels, and the
+        // incoming small tiles overlap. Let Skia keep that working set instead
+        // of evicting and uploading it on every frame. This changes a limit,
+        // not an allocation. The first non-wall frame restores the usual cap.
+        const MIB: usize = 1024 * 1024;
         let pixels = size.width as usize * size.height as usize;
-        let budget = (pixels * 10 + 18 * 1024 * 1024).clamp(32 * 1024 * 1024, 96 * 1024 * 1024);
+        let budget = if wall {
+            (pixels * 28 + 28 * MIB).clamp(64 * MIB, 192 * MIB)
+        } else {
+            (pixels * 10 + 18 * MIB).clamp(32 * MIB, 96 * MIB)
+        };
         if gr_context.resource_cache_limit() != budget {
             gr_context.set_resource_cache_limit(budget);
         }
@@ -202,15 +241,22 @@ impl super::Surface for OpenGLSurface {
                 std::time::Instant::now() + std::time::Duration::from_millis(900),
             ));
         }
+        // The wall has its own coalesced retirement on exit.
+        if wall {
+            self.trim_at.set(None);
+        }
         #[cfg(windows)]
         // Retire transient playback resources before the library takes
         // their place. Regular frames do not query EGL or the DXGI device.
-        if crate::flow::take_return()
+        if crate::flow::take_return() && !wall
             && let Some(device) = angle_device(&current_context.display())
         {
             unsafe { device.Trim() };
         }
         let skia_canvas = surface.canvas();
+        if wall && !self.wall_warmed.replace(true) {
+            warm_cover_filter(skia_canvas);
+        }
 
         skia_canvas.save();
         #[cfg(windows)]
@@ -259,9 +305,10 @@ impl super::Surface for OpenGLSurface {
                 unsafe { device.Trim() };
             }
         }
-        if now.duration_since(self.last_cleanup.get()) >= std::time::Duration::from_millis(125) {
+        let (interval, age) = if wall { (480, 620) } else { (125, 90) };
+        if now.duration_since(self.last_cleanup.get()) >= std::time::Duration::from_millis(interval) {
             self.last_cleanup.set(now);
-            gr_context.perform_deferred_cleanup(std::time::Duration::from_millis(90), None);
+            gr_context.perform_deferred_cleanup(std::time::Duration::from_millis(age), None);
         }
         Ok(DrawOutcome::Success)
     }
@@ -468,6 +515,7 @@ impl OpenGLSurface {
                 std::time::Instant::now() + std::time::Duration::from_millis(900),
             )),
             last_cleanup: std::cell::Cell::new(std::time::Instant::now()),
+            wall_warmed: std::cell::Cell::new(false),
             glutin_context: GlutinContext::new(current_glutin_context),
             glutin_surface,
             #[cfg(windows)]

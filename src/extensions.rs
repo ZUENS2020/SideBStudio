@@ -583,6 +583,9 @@ fn submit(
                 if !u.get_can_effect() {
                     a.d.effect = None;
                 }
+                if audio {
+                    a.shelf.reset_art(&u);
+                }
                 if lyrics || audio {
                     side_b::lyrics::invalidate();
                     u.set_matching(false);

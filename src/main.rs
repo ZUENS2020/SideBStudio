@@ -229,6 +229,9 @@ fn sync(u: &Studio, a: &mut App) {
                         && (u.get_page() == 2) == listening
                         && (!listening || !u.get_underlay())
                     {
+                        if listening {
+                            APP.with_borrow_mut(|app| app.shelf.release_wall(&u));
+                        }
                         i_slint_renderer_skia::flow::retire_layers();
                         u.window().request_redraw();
                     }
@@ -704,14 +707,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     });
     let w = u.as_weak();
+    library_ui::wall::bind(&u);
     let art_settle = Timer::default();
     u.on_refract(move || {
         if let Some(u) = w.upgrade() {
-            if u.get_page() == 12 {
+            // Throttle instead of restarting on every pixel. New columns
+            // can start filling before the user releases the window edge.
+            if u.get_page() == 12 && !u.get_wall_active() && !art_settle.running() {
                 let weak = u.as_weak();
                 art_settle.start(
                     TimerMode::SingleShot,
-                    Duration::from_millis(95),
+                    Duration::from_millis(36),
                     move || {
                         if let Some(u) = weak.upgrade().filter(|u| u.get_page() == 12) {
                             APP.with(|state| {
@@ -1029,8 +1035,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         u.window().set_size(slint::PhysicalSize::new(2560, 1440));
     }
     u.show()?;
-    #[cfg(windows)]
-    Timer::single_shot(Duration::from_millis(800), shader_cache::finish);
     #[cfg(windows)]
     resize_win::attach(&u);
 

@@ -1,4 +1,5 @@
-//! Bounded, disposable ANGLE cache for the first frames only.
+//! Bounded ANGLE program cache. The renderer can encounter a new shader
+//! well after startup, for example while downscaling a moving cover.
 use i_slint_renderer_skia::opengl_surface::programs::{self, Programs};
 use sha2::{Digest, Sha256};
 use std::{
@@ -22,10 +23,17 @@ fn read(path: &Path) -> Option<Programs> {
         return None;
     }
     let mut programs = Programs::new();
+    let mut total = 0;
     while !data.is_empty() {
         let key_size = *data.first()? as usize;
         let size = u32::from_le_bytes(data.get(1..5)?.try_into().ok()?) as usize;
-        if programs.len() >= 128 || key_size == 0 || key_size > 64 || size == 0 || size > 128 * 1024
+        total += size;
+        if total > 512 * 1024
+            || programs.len() >= 128
+            || key_size == 0
+            || key_size > 64
+            || size == 0
+            || size > 128 * 1024
         {
             return None;
         }
@@ -53,17 +61,42 @@ fn write(dir: &Path, entries: Programs) -> io::Result<()> {
 }
 
 pub fn prime() {
-    programs::prime(read(&side_b::platform::home().join(FILE)).unwrap_or_default());
+    programs::prime(
+        read(&side_b::platform::home().join(FILE)).unwrap_or_default(),
+        schedule,
+    );
 }
 
-pub fn finish() {
-    if let Some(entries) = programs::finish() {
-        let _ = std::thread::Builder::new()
-            .name("shader-cache".into())
-            .spawn(move || {
-                let _ = write(&side_b::platform::home(), entries);
-            });
+fn schedule() {
+    // ANGLE can call from the driver thread. No file IO, GL calls or
+    // waiting there. One wake-up covers the entire compilation burst.
+    let _ = slint::invoke_from_event_loop(|| {
+        slint::Timer::single_shot(std::time::Duration::from_millis(550), || {
+            let _ = std::thread::Builder::new()
+                .name("shader-cache".into())
+                .spawn(|| {
+                    static WRITER: std::sync::Mutex<()> = std::sync::Mutex::new(());
+                    let Ok(_guard) = WRITER.lock() else { return };
+                    let dir = side_b::platform::home();
+                    let changes = programs::take_pending();
+                    let previous = read(&dir.join(FILE)).unwrap_or_default();
+                    let _ = write(&dir, programs::merge(previous, changes));
+                });
+        });
+    });
+}
+
+#[test]
+fn delayed_cover_programs_keep_earlier_programs_and_stay_bounded() {
+    let early = Programs::from([(vec![1], vec![2; 1024])]);
+    let mut updates = Programs::new();
+    for i in 2..=150 {
+        updates.insert(vec![i], vec![3; 4096]);
     }
+    let entries = programs::merge(early, updates);
+    assert_eq!(entries[&vec![1]].len(), 1024);
+    assert!(entries.contains_key(&vec![2]));
+    assert!(entries.len() <= 128 && entries.values().map(Vec::len).sum::<usize>() <= 512 * 1024);
 }
 
 #[test]

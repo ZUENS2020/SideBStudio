@@ -12,6 +12,7 @@ serde.workspace = true
 semver = { version = "1", features = ["serde"] }
 serde_json.workspace = true
 image.workspace = true
+fast_image_resize = "6.2"
 lofty.workspace = true
 walkdir = "2"
 sha2 = "0.10"

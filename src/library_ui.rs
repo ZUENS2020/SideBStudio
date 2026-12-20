@@ -1,3 +1,9 @@
+mod loader;
+mod thumbnail;
+pub mod wall;
+
+use loader::{Job, Loader, Target};
+
 use super::*;
 use std::collections::{HashMap, HashSet};
 const LIMIT: usize = 60;
@@ -5,6 +11,8 @@ const LIMIT: usize = 60;
 struct Artwork {
     image: slint::Image,
     tint: slint::Color,
+    limit: u32,
+    seen: u64,
 }
 
 const NEUTRAL: slint::Color = slint::Color::from_rgb_u8(69, 69, 75);
@@ -45,27 +53,68 @@ fn caption_tint(pixels: &SharedPixelBuffer<slint::Rgba8Pixel>) -> slint::Color {
 
 #[derive(Default)]
 pub struct Shelf {
+    wall: wall::Wall,
     pub chunk: usize,
     pub listening_from: i32,
     pub back: i32,
     pub detail: String,
     pub source: Vec<Vec<usize>>,
     cache: HashMap<usize, Artwork>,
-    waiting: HashSet<usize>,
-    sizes: HashMap<usize, u32>,
+    loader: Loader,
+    requested: Vec<usize>,
+    upcoming: Vec<usize>,
+    waiting: HashMap<usize, u32>,
+    epoch: u64,
     pub last_vol: f32,
     pub detail_ids: Vec<usize>,
     pub keyboard_focus: bool,
 }
 impl Shelf {
-    pub fn reset_art(&mut self) {
+    pub fn release_wall(&mut self, u: &Studio) {
+        self.wall.unmount(u);
+    }
+    #[cfg(feature = "view-tests")]
+    pub fn wall_mounted(&self) -> bool {
+        self.wall.mounted()
+    }
+    pub fn reset_art(&mut self, u: &Studio) {
+        self.release_wall(u);
         self.cache.clear();
-        self.sizes.clear();
+        self.loader = Loader::default();
+        self.requested.clear();
+        self.upcoming.clear();
         self.waiting.clear();
     }
     #[cfg(feature = "view-tests")]
+    pub fn check_artwork(&self, u: &Studio) {
+        assert!(self.waiting.is_empty());
+        if u.get_panel() {
+            for row in u.get_upcoming().iter() {
+                let id = row.index as usize;
+                if self.upcoming.contains(&id) {
+                    assert_eq!(row.art, self.cache[&id].image);
+                }
+            }
+        }
+        if matches!(u.get_browser(), 1 | 11) {
+            for row in u.get_songs().iter() {
+                assert_eq!(row.art, self.cache[&(row.id as usize)].image);
+            }
+        }
+    }
+    #[cfg(feature = "view-tests")]
+    pub fn home_ready(&self, u: &Studio) -> bool {
+        // A window resize queues another request for the newly visible
+        // columns. Waiting for the initial model alone undercounts them.
+        self.source
+            .iter()
+            .take(home_count(u))
+            .filter_map(|group| group.first())
+            .all(|id| self.requested.contains(id) && self.cache.contains_key(id))
+    }
+    #[cfg(feature = "view-tests")]
     pub fn art_ready(&self) -> bool {
-        self.waiting.is_empty()
+        self.waiting.is_empty() && self.wall.ready()
     }
 }
 // Home has exactly two rows of recent records. The recommendations may use
@@ -82,14 +131,18 @@ fn featured(u: &Studio, a: &App) -> Vec<usize> {
         .collect()
 }
 pub fn resize_home(u: &Studio, a: &mut App) {
-    let mut ids: Vec<_> = a
-        .shelf
-        .source
-        .iter()
-        .take(home_count(u))
-        .filter_map(|v| v.first().copied())
-        .collect();
+    if u.get_wall_active() {
+        return;
+    }
+    let mut ids: Vec<_> = a.d.current_or_preview().into_iter().collect();
     ids.extend(featured(u, a));
+    ids.extend(
+        a.shelf
+            .source
+            .iter()
+            .take(home_count(u))
+            .filter_map(|v| v.first().copied()),
+    );
     load_art(u, a, ids);
 }
 fn artist(t: &media::Track) -> &str {
@@ -105,13 +158,22 @@ fn album(t: &media::Track) -> &str {
         &t.album
     }
 }
-fn publish(u: &Studio, a: &mut App, id: usize, pic: slint::Image, tint: slint::Color) {
+fn publish_job(u: &Studio, a: &mut App, job: Job, pixels: Option<thumbnail::Pixels>) {
+    let Job { id, path, limit } = job;
+    if a.shelf.waiting.get(&id) != Some(&limit) || a.d.tracks.get(id).is_none_or(|t| t.path != path)
+    {
+        return;
+    }
+    a.shelf.waiting.remove(&id);
+    let tint = pixels.as_ref().map(caption_tint).unwrap_or(NEUTRAL);
+    let pic = pixels.map(slint::Image::from_rgba8).unwrap_or_default();
     if u.get_page() == 11 && a.d.view.first() == Some(&id) {
         u.set_hero(pic.clone())
     }
     let items = u.get_albums();
-    for i in 0..items.row_count() {
-        if let Some(mut tile) = items.row_data(i)
+    for (i, group) in a.shelf.source.iter().enumerate() {
+        if group.first() == Some(&id)
+            && let Some(mut tile) = items.row_data(i)
             && tile.index == id as i32
         {
             tile.art = pic.clone();
@@ -122,7 +184,8 @@ fn publish(u: &Studio, a: &mut App, id: usize, pic: slint::Image, tint: slint::C
     if u.get_panel() {
         let queue = u.get_upcoming();
         for i in 0..queue.row_count() {
-            if let Some(mut slot) = queue.row_data(i)
+            if a.d.s.queue.get(u.get_queue_first() as usize + i) == Some(&id)
+                && let Some(mut slot) = queue.row_data(i)
                 && slot.index == id as i32
             {
                 slot.art = pic.clone();
@@ -135,8 +198,9 @@ fn publish(u: &Studio, a: &mut App, id: usize, pic: slint::Image, tint: slint::C
     if matches!(u.get_browser(), 1 | 11) {
         let rows = u.get_songs();
         for i in 0..rows.row_count() {
-            if let Some(mut row) = rows.row_data(i)
-                && a.d.view.get(row.idx as usize) == Some(&id)
+            if a.d.view.get(a.shelf.chunk * LIMIT + i) == Some(&id)
+                && let Some(mut row) = rows.row_data(i)
+                && row.id == id as i32
             {
                 row.art = pic.clone();
                 rows.set_row_data(i, row);
@@ -147,48 +211,61 @@ fn publish(u: &Studio, a: &mut App, id: usize, pic: slint::Image, tint: slint::C
         u.set_cover_pending(false);
         u.set_cover(pic.clone());
         crate::glass::tint(u);
+        crate::listen::request(u);
     }
-    crate::listen::request(u);
-    if a.shelf.cache.len() >= 64 {
-        a.shelf.cache.retain(|k, _| {
-            a.shelf.source.iter().any(|v| v.first() == Some(k)) || Some(*k) == a.d.current()
-        })
-    }
-    a.shelf
-        .sizes
-        .retain(|k, _| a.shelf.cache.contains_key(k) || a.shelf.waiting.contains(k));
-    a.shelf.cache.insert(id, Artwork { image: pic, tint });
-    a.shelf.waiting.remove(&id);
+    a.shelf.cache.insert(
+        id,
+        Artwork {
+            image: pic,
+            tint,
+            limit,
+            seen: a.shelf.epoch,
+        },
+    );
 }
-// Skia has no RGB888 texture format. Give Slint and Skia the same owned
-// RGBA pixels, rather than retaining the RGB source plus one copy per view.
-pub fn cover_pixels(path: &str, limit: u32) -> Option<SharedPixelBuffer<slint::Rgba8Pixel>> {
-    let art = media::cover_at(path, limit)?;
-    let size = art.width().min(art.height());
-    if size == 0 {
-        return None;
-    }
-    let x = (art.width() - size) / 2;
-    let y = (art.height() - size) / 2;
-    let mut pixels = SharedPixelBuffer::new(size, size);
-    for (dst, row) in pixels
-        .make_mut_slice()
-        .chunks_exact_mut(size as usize)
-        .zip(art.rows().skip(y as usize))
-    {
-        for (out, p) in dst.iter_mut().zip(row.skip(x as usize)) {
-            let [r, g, b] = p.0;
-            *out = slint::Rgba8Pixel::new(r, g, b, 255);
+
+pub use thumbnail::pixels as cover_pixels;
+
+// A full table may itself contain 60 covers. Keep its entries even if the
+// queue opens, and only evict artwork that neither view needs any more.
+fn trim(shelf: &mut Shelf) {
+    let mut spare = Vec::new();
+    let mut bytes = 0;
+    for (&id, art) in &shelf.cache {
+        if art.seen == shelf.epoch {
+            continue;
         }
+        let size = art.image.size();
+        let cost = size.width as usize * size.height as usize * 4;
+        bytes += cost;
+        spare.push((art.seen, id, cost));
     }
-    Some(pixels)
+    let mut count = spare.len();
+    if count <= 48 && bytes <= 8 * 1024 * 1024 {
+        return;
+    }
+    spare.sort_unstable();
+    for (_, id, cost) in spare {
+        if count <= 48 && bytes <= 8 * 1024 * 1024 {
+            break;
+        }
+        shelf.cache.remove(&id);
+        bytes -= cost;
+        count -= 1;
+    }
 }
+
 fn load_art(u: &Studio, a: &mut App, ids: Vec<usize>) {
+    a.shelf.requested = ids;
+    schedule(u, a, false);
+}
+
+fn schedule(u: &Studio, a: &mut App, reprioritize: bool) {
     let full = (304. * u.window().scale_factor()).round().clamp(304., 480.) as u32;
     let small = (64. * u.window().scale_factor()).ceil().clamp(80., 256.) as u32;
     // Sample at or above physical display size, including the hover zoom.
     // Quantize to avoid decoding on every single pixel of a window resize.
-    let home = u.get_browser() == 12;
+    let home = u.get_browser() == 12 && !u.get_wall_active();
     let picks = if home { featured(u, a) } else { Vec::new() };
     let bucket = |logical: f32| {
         ((logical * u.window().scale_factor()).ceil() as u32)
@@ -204,56 +281,79 @@ fn load_art(u: &Studio, a: &mut App, ids: Vec<usize>) {
     } else {
         None
     };
-    let jobs = ids
-        .into_iter()
-        .filter_map(|id| {
-            let path = &a.d.tracks.get(id)?.path;
-            let limit = if home {
-                if picks.contains(&id) { card } else { recent }
-            } else if table && Some(id) != hero && Some(id) != a.d.current() {
-                small
-            } else {
-                full
-            };
-            if a.shelf.sizes.get(&id).is_some_and(|&old| old >= limit) {
-                return None;
-            }
-            a.shelf.sizes.insert(id, limit);
-            a.shelf.waiting.insert(id);
-            Some((id, path.clone(), limit))
-        })
-        .collect::<Vec<_>>();
-    if jobs.is_empty() {
-        return;
+    let current = a.d.current_or_preview();
+    let shelf = &mut a.shelf;
+    if !u.get_panel() {
+        shelf.upcoming.clear();
     }
-    let weak = u.as_weak();
-    std::thread::spawn(move || {
-        for (id, path, limit) in jobs {
-            let pix = cover_pixels(&path, limit);
-            let tint = pix.as_ref().map(caption_tint).unwrap_or(NEUTRAL);
-            if weak
-                .upgrade_in_event_loop(move |u| {
-                    APP.with_borrow_mut(|a| {
-                        if a.d.tracks.get(id).is_none_or(|t| t.path != path)
-                            || a.shelf.sizes.get(&id) != Some(&limit)
-                        {
-                            return;
-                        }
-                        publish(
-                            &u,
-                            a,
-                            id,
-                            pix.map(slint::Image::from_rgba8).unwrap_or_default(),
-                            tint,
-                        )
-                    })
-                })
-                .is_err()
-            {
-                break;
+    shelf.epoch += 1;
+    let mut requests = Vec::new();
+    let mut seen = HashSet::new();
+    for (&id, queued) in shelf
+        .requested
+        .iter()
+        .map(|i| (i, false))
+        .chain(shelf.upcoming.iter().map(|i| (i, true)))
+    {
+        if !seen.insert(id) {
+            continue;
+        }
+        let limit = if queued && Some(id) != current {
+            small
+        } else if home {
+            if picks.contains(&id) { card } else { recent }
+        } else if table && Some(id) != hero && Some(id) != current {
+            small
+        } else {
+            full
+        };
+        if let Some(existing) = shelf.cache.get_mut(&id) {
+            existing.seen = shelf.epoch;
+            if existing.limit >= limit || existing.image.size().width == 0 {
+                continue;
             }
         }
-    });
+        if a.d.tracks.get(id).is_some() {
+            requests.push((id, limit));
+        }
+    }
+    trim(shelf);
+    if !reprioritize
+        && requests.len() == shelf.waiting.len()
+        && requests
+            .iter()
+            .all(|(id, limit)| shelf.waiting.get(id) == Some(limit))
+    {
+        return;
+    }
+    if !shelf.upcoming.is_empty() {
+        // The open queue sits in front of the page. Keep the page's larger
+        // size for shared rows, but bring visible queue artwork to the front.
+        requests.sort_by_cached_key(|&(id, _)| {
+            if current == Some(id) {
+                0
+            } else {
+                shelf
+                    .upcoming
+                    .iter()
+                    .position(|&v| v == id)
+                    .map_or(usize::MAX, |i| i + 1)
+            }
+        });
+    }
+    shelf.waiting.clear();
+    let jobs = requests
+        .into_iter()
+        .map(|(id, limit)| {
+            shelf.waiting.insert(id, limit);
+            Job {
+                id,
+                limit,
+                path: a.d.tracks[id].path.clone(),
+            }
+        })
+        .collect();
+    shelf.loader.submit(u, jobs, Target::Shelf);
 }
 /// Keep a moving strip of queue rows, even for six-figure libraries. Artwork
 /// decoding is limited to the viewport and a few items on either side.
@@ -315,7 +415,10 @@ pub fn queue(u: &Studio, a: &mut App, jump: bool) {
         .take(rows + 5)
         .copied()
         .collect();
-    load_art(u, a, pending)
+    if jump || a.shelf.upcoming != pending {
+        a.shelf.upcoming = pending;
+        schedule(u, a, true);
+    }
 }
 fn groups(d: &Deck, pg: i32) -> Vec<Vec<usize>> {
     let mut by_key = HashMap::new();
@@ -371,6 +474,15 @@ pub fn rebuild(u: &Studio, a: &mut App) {
     let pg = u.get_page();
     let d = &a.d;
     let shelf = &mut a.shelf;
+    if pg == 12 {
+        u.set_home_has_music(!d.view.is_empty());
+        u.set_wall_current(d.current().map_or(-1, |id| id as i32));
+    }
+    if pg == 2 && u.get_underlay() {
+        shelf.wall.pause();
+    } else if pg != 12 || !u.get_wall_active() {
+        shelf.release_wall(u);
+    }
     let img = |i: &usize| {
         shelf
             .cache
@@ -390,6 +502,20 @@ pub fn rebuild(u: &Studio, a: &mut App) {
     u.set_now_fav(actual.is_some_and(|id| d.favorite(id)));
     #[cfg(windows)]
     crate::taskbar::sync(u);
+    if pg == 12 && u.get_wall_active() {
+        // The wall needs neither a full album grouping nor the two shelves.
+        if !shelf.source.is_empty() {
+            shelf.source.clear();
+            u.set_albums(Default::default());
+            u.set_picks(Default::default());
+        }
+        u.set_heading("主页".into());
+        u.set_chunk(0);
+        u.set_chunks(1);
+        u.window().request_redraw();
+        load_art(u, a, pending);
+        return;
+    }
     if pg == 2 || crate::preferences::is_pane(pg) {
         load_art(u, a, pending);
         return;
@@ -599,6 +725,7 @@ pub fn click(u: &Studio, a: &mut App, k: &str, n: i32) -> media::Result<()> {
     let i = n as usize;
     match k {
         "nav" => navigate(u, a, n),
+        "home-view" => u.set_wall_mode(!u.get_wall_mode()),
         "back" => {
             if u.get_page() == 11 {
                 let back = a.shelf.back;

@@ -672,6 +672,9 @@ pub fn connect(u: &Studio, validating: bool) {
                         crate::validation::record(start.elapsed());
                     }
                 }
+                if drawable && u.get_page() == 12 && u.get_wall_active() {
+                    again = crate::library_ui::wall::frame(&u, start);
+                }
                 if pacer.arm(start, drawable && (again || window.has_active_animations())) {
                     again = false;
                 }

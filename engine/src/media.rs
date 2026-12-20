@@ -187,6 +187,16 @@ pub fn cover(path: &str) -> Option<image::RgbImage> {
     cover_at(path, 640)
 }
 
+/// The same ordered list is used for discovery and thumbnail invalidation.
+pub fn cover_files(path: &Path) -> [std::path::PathBuf; 4] {
+    [
+        path.with_extension("jpg"),
+        path.with_extension("png"),
+        path.with_file_name("cover.jpg"),
+        path.with_file_name("folder.jpg"),
+    ]
+}
+
 /// Fit the decoded image once, off the UI thread. Never invent pixels in a
 /// small embedded thumbnail. Only the listening view requests a large texture.
 pub fn cover_at(path: &str, limit: u32) -> Option<image::RgbImage> {
@@ -222,23 +232,47 @@ pub fn cover_at(path: &str, limit: u32) -> Option<image::RgbImage> {
         });
     let img = bytes
         .and_then(|b| image::load_from_memory(&b).ok())
-        .or_else(|| {
-            [
-                p.with_extension("jpg"),
-                p.with_extension("png"),
-                p.with_file_name("cover.jpg"),
-                p.with_file_name("folder.jpg"),
-            ]
-            .iter()
-            .find_map(|x| image::open(x).ok())
-        })?;
+        .or_else(|| cover_files(p).iter().find_map(|x| image::open(x).ok()))?;
     let limit = limit.max(1);
-    Some(if img.width().max(img.height()) > limit {
-        img.resize(limit, limit, image::imageops::FilterType::Triangle)
-            .into_rgb8()
-    } else {
-        img.into_rgb8()
+    Some(match img {
+        image::DynamicImage::ImageRgb8(rgb) => fit_rgb(rgb, limit),
+        // Keep the image library's alpha and higher bit depth conversion.
+        other if other.width().max(other.height()) > limit => other
+            .resize(limit, limit, image::imageops::FilterType::Triangle)
+            .into_rgb8(),
+        other => other.into_rgb8(),
     })
+}
+
+/// A separable triangle filter on opaque RGB8. Use packed rows throughout
+/// instead of allocating a four-channel floating-point intermediate.
+pub fn fit_rgb(image: image::RgbImage, limit: u32) -> image::RgbImage {
+    use fast_image_resize::{
+        FilterType, ResizeAlg, ResizeOptions, Resizer,
+        images::{TypedImage, TypedImageRef},
+        pixels::U8x3,
+    };
+    let (w, h) = image.dimensions();
+    let longest = w.max(h);
+    let limit = limit.max(1);
+    if longest <= limit || w.min(h) == 0 {
+        return image;
+    }
+    let scale = |n: u32| {
+        ((n as u64 * limit as u64 + u64::from(longest / 2)) / u64::from(longest)).max(1) as u32
+    };
+    let (width, height) = (scale(w), scale(h));
+    let mut result = image::RgbImage::new(width, height);
+    let options = ResizeOptions::new().resize_alg(ResizeAlg::Convolution(FilterType::Bilinear));
+    if let Ok(source) = TypedImageRef::<U8x3>::from_buffer(w, h, image.as_raw())
+        && let Ok(mut dest) = TypedImage::<U8x3>::from_buffer(width, height, result.as_mut())
+        && Resizer::new()
+            .resize_typed(&source, &mut dest, &options)
+            .is_ok()
+    {
+        return result;
+    }
+    image::imageops::resize(&image, width, height, image::imageops::FilterType::Triangle)
 }
 
 pub fn files(root: &str) -> Vec<String> {
@@ -289,4 +323,48 @@ pub fn check(path: &str) -> Result<()> {
         return Err("seek EOF".into());
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod cover_tests {
+    use super::*;
+
+    #[test]
+    fn resize_retains_aspect_and_matches_triangle_filter() {
+        for (w, h, target) in [
+            (347, 293, 80),
+            (123, 253, 107),
+            (641, 641, 304),
+            (1, 17, 3),
+            (8, 8, 16),
+        ] {
+            let input = image::RgbImage::from_fn(w, h, |x, y| {
+                image::Rgb([
+                    (x * 31 + y * 17) as u8,
+                    ((x ^ y) * 7) as u8,
+                    ((x / 3 + y / 5) % 2 * 255) as u8,
+                ])
+            });
+            let got = fit_rgb(input.clone(), target);
+            if w.max(h) <= target {
+                assert_eq!(got, input);
+                continue;
+            }
+            let expected = image::DynamicImage::ImageRgb8(input)
+                .resize(target, target, image::imageops::FilterType::Triangle)
+                .into_rgb8();
+            assert_eq!(got.dimensions(), expected.dimensions());
+            let worst = got
+                .as_raw()
+                .iter()
+                .zip(expected.as_raw())
+                .map(|(&x, &y)| x.abs_diff(y))
+                .max()
+                .unwrap();
+            assert!(
+                worst <= 2,
+                "{w}x{h} -> {target}, largest channel error {worst}"
+            );
+        }
+    }
 }

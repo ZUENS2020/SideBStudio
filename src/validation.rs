@@ -1,6 +1,7 @@
 //! Optional real-window probes. Only compiled with --features view-tests.
 //! Use an isolated SIDEB_HOME. The provider probe plays public test audio.
 mod appearance;
+mod artwork;
 mod composition;
 mod disconnect;
 mod folders;
@@ -11,6 +12,7 @@ mod provider;
 mod resize;
 mod storefront;
 mod targets;
+mod wall;
 mod window;
 use super::*;
 use std::{io::Write, process::Stdio, rc::Rc, time::Instant};
@@ -499,6 +501,17 @@ fn scenario(u: &Studio) {
         .unwrap_or(960u32);
     assert!((930..=5120).contains(&w) && (610..=2880).contains(&h));
     u.window().set_size(slint::PhysicalSize::new(w, h));
+    if mode == "artwork" || mode == "artwork-drag" {
+        artwork::start(u, mode == "artwork-drag");
+        return;
+    }
+    if matches!(
+        mode.as_str(),
+        "wall" | "wall-film" | "wall-pan" | "wall-lifecycle" | "wall-hover" | "wall-zoom"
+    ) {
+        after(u, 450, wall::run);
+        return;
+    }
     if mode == "disconnect" {
         disconnect::run(u);
         return;

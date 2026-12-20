@@ -39,6 +39,7 @@ type PhysicalPoint = euclid::Point2D<f32, PhysicalPx>;
 type PhysicalBorderRadius = BorderRadius<f32, PhysicalPx>;
 
 mod cached_image;
+pub use cached_image::{PreparedCover, moving_cover};
 mod font_cache;
 mod itemrenderer;
 

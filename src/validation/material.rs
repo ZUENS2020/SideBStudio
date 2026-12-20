@@ -191,7 +191,9 @@ pub(super) fn run(u: &Studio) {
         }
         // Measure the outward diagonal of each rounded cap on black. Test
         // the arc independently from the straight edge and its inner echo.
-        let arc = |right: bool, reflected: bool| {
+        let arc = |image: &slint::SharedPixelBuffer<slint::Rgba8Pixel>,
+                   right: bool,
+                   reflected: bool| {
             let mut total = 0.;
             for degrees in 34..=69 {
                 let (sn, cs) = (degrees as f32).to_radians().sin_cos();
@@ -204,26 +206,35 @@ pub(super) fn run(u: &Studio) {
                     } else {
                         600. + r * sn
                     };
-                    let i = (y * scale) as usize * lens.width() as usize + (x * scale) as usize;
-                    brightest = brightest.max(lens.as_slice()[i].g);
+                    let i = (y * scale) as usize * image.width() as usize + (x * scale) as usize;
+                    brightest = brightest.max(image.as_slice()[i].g);
                 }
                 total += f32::from(brightest);
             }
             (total / 36.).round() as i32
         };
-        let arcs = [arc(true, false), arc(false, false)];
-        let reverse = [arc(true, true), arc(false, true)];
+        let arcs = [true, false].map(|right| arc(&lens, right, false));
+        let reverse = [true, false].map(|right| arc(&lens, right, true));
+        // A press superimposes a local glint on the brightest part of the arc.
+        assert!(liquid::pointer(Some((697. * scale, 576. * scale, true))));
+        let pressed = target.window().take_snapshot().unwrap();
+        liquid::pointer(None);
+        let active = [true, false].map(|right| arc(&pressed, right, false));
         fs::write(
             home().join("arcs.txt"),
-            format!("upper right/lower left {arcs:?}, reverse {reverse:?}"),
+            format!("upper right/lower left {arcs:?}, reverse {reverse:?}, pressed {active:?}"),
         )
         .unwrap();
         for (light, secondary) in arcs.into_iter().zip(reverse) {
             assert!(
-                light >= 132 && light > secondary + 32 && secondary > 32,
-                "weak or uniform specular response {arcs:?} {reverse:?}"
+                (132..=185).contains(&light) && light > secondary + 32 && secondary > 32,
+                "out-of-range or uniform specular response {arcs:?} {reverse:?}"
             );
         }
+        assert!(
+            (arcs[0] + 6..=210).contains(&active[0]) && active[1].abs_diff(arcs[1]) <= 1,
+            "press clipped or leaked to opposite arc {arcs:?} {active:?}"
+        );
         let outside = diff(&raw, &lens, 222., 82.);
         let mut peak = 0;
         let mut center = 0;

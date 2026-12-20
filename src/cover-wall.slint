@@ -1,0 +1,232 @@
+import { GlassPill, Icon, T } from "controls.slint";
+
+export enum WallGesture { hover, leave, press, drag, release, cancel, wheel, context }
+export struct WallPose { x:float, y:float, unit:float, seam:float, dragging:bool }
+export struct WallCell {
+    col:int, row:int, span:int, index:int, id:int,
+    title:string, artist:string, art:image, ready:bool,
+}
+
+component Sleeve inherits Rectangle {
+    in property<WallCell> song;
+    in property<bool> hover;
+    in property<float> reveal;
+    in property<bool> still;
+    in property<bool> down;
+    property<float> emphasis:root.hover ? 1 : 0;
+    property<float> push:root.down ? 1 : 0;
+    animate emphasis { duration:root.still ? 0ms : root.hover ? 185ms : 105ms; easing:cubic-bezier(0.22,0.76,0.28,1); }
+    animate push { duration:root.still ? 0ms : root.down ? 65ms : 155ms; easing:ease-out; }
+    clip:root.emphasis>0;
+    if root.song.art.width>0:Image {
+        width:100%; height:100%; source:root.song.art; image-fit:fill;
+        transform-scale-x:100% + root.emphasis * (2.6% - root.push * 2%);
+        transform-scale-y:self.transform-scale-x;
+    }
+    if root.song.art.width==0:Rectangle {
+        property<color> tone:[#5d427d,#9a5644,#285766,#405eae,#9f425a,#3f6559,#6b5368][mod(root.song.id,7)];
+        background:root.song.ready ? @linear-gradient(142deg,self.tone.brighter(0.26),self.tone 48%,self.tone.darker(0.57)) : self.tone.darker(0.35);
+        if root.song.ready && root.width>=76px:Rectangle {
+            // The placeholder is the only identity for an untagged sleeve.
+            // Hand it off to the label, never to the initial hover outline.
+            if root.width>=116px:Icon {
+                y:parent.height*0.38 - 17px; width:34px; height:34px; name:"music"; ink:#ffffff88;
+                opacity:1 - root.reveal*(root.width>=220px ? 0.25 : 1);
+                transform-scale-x:100% + root.reveal*18%; transform-scale-y:self.transform-scale-x;
+            }
+            T { opacity:1 - root.reveal; y:parent.height*(root.width>=116px ? 0.62 : 0.5) - 13px; height:26px; width:85%; font-weight:700; font-size:root.width>=220px ? 20px : 13px;
+                horizontal-alignment:center; text:root.song.title; color:white; }
+        }
+    }
+    if root.emphasis>0:Rectangle {
+        // Four plain fills use the same path as the wall gutters, including
+        // at fractional scales. No composited layer or stroked mask.
+        property<color> edge:white.transparentize(100% - root.emphasis*58%);
+        background:root.down ? #08091028 : white.transparentize(100% - root.emphasis*3%);
+        Rectangle { x:0; y:0; width:100%; height:1.5px; background:parent.edge; }
+        Rectangle { x:0; y:parent.height - self.height; width:100%; height:1.5px; background:parent.edge; }
+        Rectangle { x:0; y:1.5px; width:1.5px; height:parent.height - 3px; background:parent.edge; }
+        Rectangle { x:parent.width - self.width; y:1.5px; width:1.5px; height:parent.height - 3px; background:parent.edge; }
+    }
+}
+
+// One caption for the entire wall. Fit it to the part of the sleeve that
+// is actually visible, even on the edges and behind the floating transport.
+component WallCaption inherits Rectangle {
+    in property<bool> flat;
+    in property<WallCell> song;
+    in property<bool> playing;
+    in property<bool> still;
+    in property<bool> down;
+    in property<float> reveal;
+    in property<length> left;
+    in property<length> top;
+    in property<length> side;
+    in property<length> header;
+    in property<length> dock-x;
+    in property<length> dock-y;
+    in property<length> dock-w;
+    property<length> x0:max(root.left,0px);
+    property<length> y0:max(root.top,root.header);
+    property<length> x1:min(root.left + root.side,root.width);
+    property<bool> over-dock:root.x0<root.dock-x + root.dock-w && root.x1>root.dock-x;
+    property<length> bottom:root.over-dock ? root.dock-y - 7px : root.height;
+    property<length> y1:min(root.top + root.side,root.bottom);
+    property<length> room:root.x1 - root.x0;
+    property<length> depth:root.y1 - root.y0;
+    property<bool> compact:root.room<188px || root.depth<104px;
+    property<length> pad:clamp(root.room*0.047,10px,22px);
+    property<length> diameter:root.compact ? clamp(min(root.room,root.depth)*0.34,22px,36px) : min(42px,info.line-box - 12px);
+    property<length> center-x:(root.x0 + root.x1)/2;
+    property<length> lift:5px*(1 - root.reveal);
+    property<float> compression:root.down ? 0.88 : 1;
+    animate compression { duration:root.still ? 0ms : root.down ? 56ms : 156ms; easing:ease-out; }
+    // Leave typography on the album itself untouched. On a small or
+    // cropped sleeve, detach just the label; the play symbol stays put.
+    info:=GlassPill {
+        flat:root.flat; media-coverage:1;
+        background:root.flat ? #19191df5 : #0b0c15bc;
+        border-radius:min(22px,self.height/2);
+        opacity:root.reveal;
+        property<length> line-box:root.song.artist=="" ? (root.compact ? 36px : 46px) : root.compact ? 50px : self.size*2 + 24px;
+        property<length> inset:root.compact ? 14px : self.line-box + 4px;
+        property<length> size:root.compact || root.room<264px ? 14px : 16px;
+        property<length> limit:root.compact ? min(284px,root.width - 24px) : min(374px,root.room - 2*root.pad);
+        width:clamp(max(title.preferred-width,byline.preferred-width) + self.inset + 17px,root.compact ? 96px : 138px,self.limit);
+        height:max(self.line-box,title.height + (root.song.artist=="" ? 0px : byline.height) + 13px);
+        x:root.compact ? clamp(root.center-x - self.width/2,12px,root.width - self.width - 12px) : root.x0 + root.pad;
+        y:!root.compact ? root.y1 - root.pad - self.height + root.lift :
+           root.y0>root.header + self.height + 12px ? min(root.y0,root.bottom) - self.height - 9px + root.lift : root.y1 + 9px - root.lift;
+        title:=T {
+            x:parent.inset; width:parent.width - self.x - 14px;
+            y:(parent.height - self.height - (root.song.artist=="" ? 0px : byline.height))/2;
+            height:self.preferred-height + 1px; wrap:word-wrap; max-lines:2; vertical-alignment:TextVerticalAlignment.top;
+            font-size:parent.size; font-weight:650; color:white;
+            text:root.song.title;
+        }
+        byline:=T {
+            x:title.x; width:title.width; height:parent.size*1.17;
+            y:title.y + title.height; visible:root.song.artist!="";
+            font-size:parent.size*0.84; color:#ffffffce; text:root.song.artist;
+        }
+    }
+    if root.room>=root.diameter && root.depth>=root.diameter:Rectangle {
+        opacity:root.reveal;
+        x:root.compact ? root.center-x - self.width/2 : info.x + (info.line-box - self.width)/2;
+        y:root.compact ? (root.y0 + root.y1 - self.height)/2 : info.y + (info.height - self.height)/2;
+        width:root.diameter; height:self.width; border-radius:self.width/2;
+        background:#fffffff5;
+        transform-scale-x:root.compression*(93% + root.reveal*7%); transform-scale-y:self.transform-scale-x;
+        Icon { name:root.playing ? "pause" : "play"; ink:#1a191f;
+            width:parent.width*0.54; height:self.width;
+            x:(parent.width - self.width)/2 + (root.playing ? 0px : 0.7px); }
+    }
+}
+
+export component CoverWall inherits Rectangle {
+    in property<[WallCell]> cells;
+    in property<float> offset-x;
+    in property<float> offset-y;
+    in property<float> unit;
+    in property<float> seam;
+    in property<bool> dragging;
+    in property<int> highlight:-1;
+    in property<int> preview:-1;
+    in property<int> marker:-1;
+    in property<bool> flat;
+    in property<bool> blocked;
+    in property<length> header;
+    in property<length> dock-x;
+    in property<length> dock-y;
+    in property<length> dock-w;
+    in property<bool> still;
+    in property<int> current;
+    callback input(WallGesture,float,float,float) -> int;
+    callback play(int,int);
+    callback menu(length,length,int);
+    background:#131315;
+    clip:true;
+    property<length> pitch:root.unit * 1px;
+    property<length> gap:root.seam * 1px;
+    property<int> hot:surface.has-hover && !root.dragging && !root.blocked ? root.highlight : -1;
+    property<int> caption:root.hot>=0 && root.preview==root.hot ? root.hot : -1;
+    property<int> last:-1;
+    changed caption=>{if root.caption>=0 {root.last=root.caption;}}
+    property<float> reveal:root.caption>=0 ? 1 : 0;
+    animate reveal { duration:root.still ? 0ms : root.caption>=0 ? 142ms : 80ms; easing:cubic-bezier(0.2,0.72,0.26,1); }
+    // Pan a common plane. Cell geometry changes only on zoom. A stationary
+    // pointer still tracks the artwork underneath as inertia moves the plane.
+    plane:=Rectangle {
+        x:root.offset-x * 1px; y:root.offset-y * 1px;
+        for tile[i] in root.cells:Sleeve {
+            x:tile.col*root.pitch + root.gap/2;
+            y:tile.row*root.pitch + root.gap/2;
+            width:tile.span*root.pitch - root.gap; height:self.width;
+            song:tile; still:root.still; reveal:root.last==i ? root.reveal : 0;
+            hover:root.hot==i; down:self.hover && surface.pressed;
+            accessible-role:button;
+            accessible-label:tile.title+" · "+tile.artist;
+            accessible-action-default=>{root.play(tile.index,tile.id);}
+        }
+    }
+    // A short library repeats across the plane. Mark the chosen copy once.
+    if root.current>=0 && root.marker>=0 && root.marker<root.cells.length:Rectangle {
+        property<WallCell> cell:root.cells[root.marker];
+        property<length> left:plane.x + self.cell.col*root.pitch + root.gap/2;
+        property<length> top:plane.y + self.cell.row*root.pitch + root.gap/2;
+        property<length> side:self.cell.span*root.pitch - root.gap;
+        x:max(0px,self.left) + min(9px,(self.side - self.width)/2);
+        y:max(root.header,self.top) + min(9px,(self.side - self.height)/2);
+        visible:self.cell.id==root.current && self.y + self.height<self.top + self.side
+            && self.x + self.width<self.left + self.side && self.y + self.height<root.height
+            && self.x + self.width<root.width;
+        opacity:root.caption==root.marker ? 0 : 1;
+        animate opacity {duration:root.still ? 0ms : 110ms;}
+        width:26px; height:26px; border-radius:13px;
+        background:#121217b0; border-width:0.7px; border-color:#ffffff3d;
+        for size[i] in [7px,14px,10px,5px]:Rectangle {
+            x:6px + i*4px; width:2px; height:size; border-radius:1px; background:white;
+        }
+    }
+    if root.reveal>0 && root.last>=0 && root.last<root.cells.length && !root.blocked:WallCaption {
+        x:0; y:0; width:100%; height:100%;
+        song:root.cells[root.last]; playing:self.song.id==root.current; flat:root.flat;
+        left:plane.x + self.song.col*root.pitch + root.gap/2;
+        top:plane.y + self.song.row*root.pitch + root.gap/2;
+        side:self.song.span*root.pitch - root.gap;
+        dock-x:root.dock-x; dock-y:root.dock-y; dock-w:root.dock-w; header:root.header;
+        reveal:root.reveal; down:surface.pressed && root.hot==root.last; still:root.still;
+    }
+    // One stationary input surface keeps capture when a tile is recycled.
+    surface:=TouchArea {
+        enabled:!root.blocked;
+        mouse-cursor:self.pressed && root.dragging ? grabbing : root.hot>=0 ? pointer : MouseCursor.default;
+        changed has-hover=>{if !self.has-hover && !self.pressed {root.input(WallGesture.leave,0,0,0);}}
+        pointer-event(e)=>{
+            // moved() only fires during capture. Move events also reach
+            // us when the mouse is just gliding across the artwork.
+            if e.kind==PointerEventKind.move {
+                root.input(self.pressed ? WallGesture.drag : WallGesture.hover,self.mouse-x/1px,self.mouse-y/1px,0);
+            }
+            // Stop the same frame for either button. A secondary click
+            // must target the sleeve that was under the pointer on press.
+            if e.kind==PointerEventKind.down && (e.button==PointerEventButton.left
+                    || (e.button==PointerEventButton.right && !self.pressed)) {
+                root.input(WallGesture.press,self.mouse-x/1px,self.mouse-y/1px,0);
+            }
+            if e.kind==PointerEventKind.cancel {root.input(WallGesture.cancel,0,0,0);}
+            if e.kind==PointerEventKind.up && e.button==PointerEventButton.left {
+                let i=root.input(WallGesture.release,self.mouse-x/1px,self.mouse-y/1px,0);
+                if i>=0 && i<root.cells.length {root.play(root.cells[i].index,root.cells[i].id);}
+            }
+            if e.kind==PointerEventKind.up && e.button==PointerEventButton.right && !self.pressed {
+                let i=root.input(WallGesture.context,self.mouse-x/1px,self.mouse-y/1px,0);
+                if i>=0 && i<root.cells.length {root.menu(self.absolute-position.x + self.mouse-x,self.absolute-position.y + self.mouse-y,root.cells[i].index);}
+            }
+        }
+        scroll-event(e)=>{
+            root.input(WallGesture.wheel,self.mouse-x/1px,self.mouse-y/1px,e.delta-y/1px);
+            return accept;
+        }
+    }
+}

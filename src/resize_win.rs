@@ -49,15 +49,17 @@ fn caption(hwnd: HWND, lp: LPARAM) -> bool {
         } else {
             10.
         };
-        let left = if ui.get_page() == 2 { 224. } else { 80. };
-        let right = match ui.get_page() {
-            4 => 90.,
-            2 => 256.,
-            _ => 210.,
+        // Keep both floating islands clickable. The transparent part of
+        // the top fade below the drag strip belongs to the cover wall.
+        let (left, right, height) = match ui.get_page() {
+            12 if ui.get_wall_active() => (112., ui.get_wall_tools_inset(), 60.),
+            2 => (224., 256., 42.),
+            4 => (80., 90., 42.),
+            _ => (80., 210., 42.),
         };
         (x - rect.left) as f32 >= left * scale
             && (rect.right - x) as f32 >= right * scale
-            && (inset * scale..42. * scale).contains(&((y - rect.top) as f32))
+            && (inset * scale..height * scale).contains(&((y - rect.top) as f32))
     })
 }
 
