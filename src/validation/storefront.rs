@@ -3,7 +3,7 @@
 use super::folders::click;
 use super::*;
 
-const REQUESTER: &str = "aggregate-lyrics";
+const REQUESTER: &str = "netease-lyrics";
 const DEPENDENCY: &str = "javascript";
 
 pub(super) fn run(u: &Studio) {
@@ -42,11 +42,11 @@ fn select(u: &Studio) {
     let rows = u.invoke_filter_addons(catalog.clone(), "".into(), 0);
     assert_eq!(rows.iter().filter(|p| p.id == REQUESTER).count(), 1);
     assert!(rows.iter().all(|p| p.id == p.key));
-    // The published index has two versions of this plugin. An older pin
+    // The published index has two versions of LRCLIB. An older pin
     // remains a valid dependency destination without duplicating search rows.
     let historical = catalog
         .iter()
-        .find(|p| p.id == REQUESTER && p.key != p.id)
+        .find(|p| p.id == "lrclib" && p.key != p.id)
         .unwrap();
     let detail = u.invoke_filter_addons(catalog, historical.key.clone(), -1);
     assert_eq!(detail.row_count(), 1);

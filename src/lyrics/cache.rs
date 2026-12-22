@@ -24,7 +24,10 @@ impl Cache {
             "CREATE TABLE IF NOT EXISTS versions (
             id INTEGER PRIMARY KEY, name TEXT NOT NULL, source TEXT, label TEXT,
             version TEXT, fetched INTEGER, payload BLOB);
-            CREATE INDEX IF NOT EXISTS by_track ON versions(name,id DESC);",
+            CREATE INDEX IF NOT EXISTS by_track ON versions(name,id DESC);
+            CREATE TABLE IF NOT EXISTS supplements (
+                name TEXT PRIMARY KEY, payload BLOB NOT NULL
+            ) WITHOUT ROWID;",
         ))?;
         Ok(Self(db))
     }
@@ -66,8 +69,31 @@ impl Cache {
             bundle: serde_json::from_slice(payload)?,
         }))
     }
+    // Keep provider attribution separate. Replacing or deleting the primary
+    // invalidates any translation associated with its previous timeline.
+    pub fn supplement(&self, name: &str) -> Result<Option<Saved>> {
+        let mut q = sql(self
+            .0
+            .prepare("SELECT payload FROM supplements WHERE name=?1"))?;
+        let mut rows = sql(q.query([name]))?;
+        let Some(row) = sql(rows.next())? else {
+            return Ok(None);
+        };
+        let payload = sql(row.get_ref(0))?.as_blob().map_err(io::Error::other)?;
+        Ok(Some(serde_json::from_slice(payload)?))
+    }
+
+    pub fn put_supplement(&self, name: &str, saved: &Saved) -> Result<()> {
+        sql(self.0.execute(
+            "INSERT OR REPLACE INTO supplements(name,payload) VALUES(?1,?2)",
+            params![name, serde_json::to_vec(saved)?],
+        ))?;
+        Ok(())
+    }
+
     pub fn put(&mut self, name: &str, s: &Saved) -> Result<()> {
         let tx = sql(self.0.transaction())?;
+        sql(tx.execute("DELETE FROM supplements WHERE name=?1", [name]))?;
         sql(tx.execute(
             "INSERT INTO versions(name,source,label,version,fetched,payload) VALUES(?,?,?,?,?,?)",
             params![
@@ -88,6 +114,7 @@ impl Cache {
     }
     pub fn delete(&mut self, name: &str) -> Result<()> {
         let tx = sql(self.0.transaction())?;
+        sql(tx.execute("DELETE FROM supplements WHERE name=?1", [name]))?;
         sql(tx.execute("DELETE FROM versions WHERE name=?1", [name]))?;
         sql(tx.execute("INSERT INTO versions(name) VALUES(?1)", [name]))?;
         sql(tx.commit())

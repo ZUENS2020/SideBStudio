@@ -29,8 +29,12 @@ def accepts(doc, packed=False):
 
 
 if __name__ == "__main__":
-    example = read("aggregate-lyrics.json")
+    example = read("netease-lyrics.json")
     assert accepts(example)
+    assert accepts(read("lrclib.json"))
+    duplicate = deepcopy(example)
+    duplicate["sources"].append(dict(example["sources"][0], name="Duplicate"))
+    assert not accepts(duplicate)
     assert not accepts(example, packed=True)
     fixture = dict(example, files={"main.js": "a" * 64})
     assert accepts(fixture, packed=True)
@@ -39,7 +43,8 @@ if __name__ == "__main__":
     assert not accepts(dict(example, priority=999))
     assert not accepts(dict(example, kind="python"))
     for changes in (
-        {"id": "lrclib"},
+        {"id": "invalid id"},
+        {"outputs": ["line"]},
         {"domains": ["other.example.org"]},
         {"domains": ["*.163.com"]},
         {"capabilities": ["lyrics.refresh"]},

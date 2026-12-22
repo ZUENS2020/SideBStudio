@@ -10,13 +10,13 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/ZUENS2020/SideBStudio/releases/download/v2.2.0/SideB-v2.2.0-Setup-x64.exe"><img src="docs/media/installer.svg" width="158" alt="下载 Windows x64 安装包"></a>
+  <a href="https://github.com/ZUENS2020/SideBStudio/releases/download/v2.2.1/SideB-v2.2.1-Setup-x64.exe"><img src="docs/media/installer.svg" width="158" alt="下载 Windows x64 安装包"></a>
   &nbsp;
-  <a href="https://github.com/ZUENS2020/SideBStudio/releases/download/v2.2.0/SideB-v2.2.0-Windows-x86_64.zip"><img src="docs/media/portable.svg" width="112" alt="下载 Windows x64 便携版"></a>
+  <a href="https://github.com/ZUENS2020/SideBStudio/releases/download/v2.2.1/SideB-v2.2.1-Windows-x86_64.zip"><img src="docs/media/portable.svg" width="112" alt="下载 Windows x64 便携版"></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/ZUENS2020/SideBStudio/releases/tag/v2.2.0">v2.2.0</a> · <a href="#封面墙">封面墙</a> · <a href="#安装插件">安装插件</a> · <a href="#播放性能">性能</a> · <a href="docs/GUIDE.md">手册</a>
+  <a href="https://github.com/ZUENS2020/SideBStudio/releases/tag/v2.2.1">v2.2.1</a> · <a href="#封面墙">封面墙</a> · <a href="#安装插件">安装插件</a> · <a href="#播放性能">性能</a> · <a href="docs/GUIDE.md">手册</a>
 </p>
 
 **Side B** 是用 Rust 和 Slint 开发的高性能 Windows 本地音乐播放器。
@@ -87,14 +87,15 @@ ext:flac & plays>=3
 打开 **设置 → 插件 → 插件市场**，选择插件，点 **获取**。首次启动时，Side B 会在后台下载 **本地歌词、双语译文、JavaScript 引擎**。下载中断会在下次启动时重试。
 
 - **播放 NCM**　获取 **NCM 音频**，重新打开歌曲。
-- **自动匹配歌词**　获取 **聚合歌词**，确认 JavaScript 引擎已启用。打开聚合歌词的「联网权限」，勾选网易云音乐或 LRCLIB。缺少本地时间轴时，播放歌曲会触发匹配。
+- **同步歌词与译文**　获取 **网易云歌词**，在「联网权限」允许 `music.163.com`。启用双语译文后，已有单语时间轴也能按需补译。
+- **同步原文**　获取 **LRCLIB 同步歌词**，单独授权 `lrclib.net`。两个来源可任选，也可同时启用。
 - **显示已有译文**　把 `歌名.lrc` 和 `歌名.t.lrc` 放在歌曲旁，保持两份文件的时间戳一致。双语译文插件会对齐已有文本。
 
 <details>
-<summary><strong>查看插件市场实机界面、离线安装和升级方法</strong></summary>
+<summary><strong>查看授权、离线安装和升级方法</strong></summary>
 
-![聚合歌词详情，包含获取按钮、歌词来源、依赖和联网域名](docs/media/plugin.png)
-
+- **从聚合歌词迁移**　升级到 2.2.1 后，安装需要的来源并分别授权，再停用原插件。原有缓存保留。两款插件都依赖 JavaScript 引擎，无需平台登录。
+- **导入 JSON**　「网易云歌词导入」只读取本地导出的文件，与在线查询分开。
 - **从文件安装**　在「设置 → 插件」选择本地 `.sbp` 包，然后手动启用。联网权限按插件、按域名单独授予。
 - **转码与音效**　使用 **FFmpeg 转码** 需确保系统能找到 `ffmpeg` 和 `ffprobe`。启用 **VST3 效果器** 后，将兼容的 64 位 `.vst3` 放进[数据目录](docs/GUIDE.md#数据与升级)下的 `effects`。
 - **从 2.0 升级**　打开「插件市场 → 可更新」，将 JavaScript 引擎升级到 2.1.0。升级播放器会保留原有插件。
@@ -122,10 +123,10 @@ ext:flac & plays>=3
 <details>
 <summary><strong>开发插件 · 从一个队列按钮到一个音乐来源</strong></summary>
 
-只用一个 [`plugin.json`](https://github.com/ZUENS2020/SideB-SDK/blob/4844fa4e499a7caabddb827fa4b8b0d8a37c2a35/sdk/composition.md) 就能在主页加一个原生按钮，用 `Ctrl+Shift+Y` 打开队列。纯声明式插件无需启动脚本引擎。
+只用一个 [`plugin.json`](https://github.com/ZUENS2020/SideB-SDK/blob/b6659c97a443c13819f90923a59ddb701575ff9b/sdk/composition.md) 就能在主页加一个原生按钮，用 `Ctrl+Shift+Y` 打开队列。纯声明式插件无需启动脚本引擎。
 
-- [界面脚本](https://github.com/ZUENS2020/SideB-SDK/blob/4844fa4e499a7caabddb827fa4b8b0d8a37c2a35/sdk/ui.md)可以响应事件、更新原生组件并调用开放的命令。JavaScript 引擎按需启动，每次请求使用独立上下文，进程空闲约 5 秒后退出。
-- [音乐来源接口](https://github.com/ZUENS2020/SideB-SDK/blob/4844fa4e499a7caabddb827fa4b8b0d8a37c2a35/sdk/music.md)支持将账号下的目录、歌单和曲目映射到侧栏，按需解析音频。喜欢、建歌单和增删曲目由来源插件声明并实现，操作只作用于对应账号。聚合歌词只提供歌词，不会接入平台歌单。
+- [界面脚本](https://github.com/ZUENS2020/SideB-SDK/blob/b6659c97a443c13819f90923a59ddb701575ff9b/sdk/ui.md)可以响应事件、更新原生组件并调用开放的命令。JavaScript 引擎按需启动，每次请求使用独立上下文，进程空闲约 5 秒后退出。
+- [音乐来源接口](https://github.com/ZUENS2020/SideB-SDK/blob/b6659c97a443c13819f90923a59ddb701575ff9b/sdk/music.md)支持将账号下的目录、歌单和曲目映射到侧栏，按需解析音频。喜欢、建歌单和增删曲目由来源插件声明并实现，操作只作用于对应账号。网易云歌词和 LRCLIB 只查询歌词，没有账号或歌单权限。
 - [插件 API 2](docs/architecture/composition.md) 可声明最低播放器版本、所需能力、依赖范围与冲突项。市场索引指向作者仓库的固定提交，播放器下载时校验包摘要与清单。
 
 </details>

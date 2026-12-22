@@ -185,7 +185,7 @@ def market(r):
     r.point(1190, 47)
     time.sleep(5)
     r.still("market")
-    r.point(625, 391)  # 聚合歌词 (the catalog order can change)
+    r.point(625, 391)  # Lyrics source (the catalog order can change)
     time.sleep(0.8)
     r.still("plugin")
 

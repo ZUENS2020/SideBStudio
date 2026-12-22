@@ -3,6 +3,7 @@
 use crate::plugins;
 use crate::plugins::Kind;
 mod online;
+mod supplement;
 use lyric_api::Bundle;
 pub use lyric_api::{Cue, Sheet, Word};
 pub use online::{
@@ -117,6 +118,18 @@ pub fn resolve(
     directory: &str,
     online: Option<u64>,
 ) -> (Sheet, String) {
+    resolve_progressive(track, manual, directory, online, |_, _| {})
+}
+
+/// Publish original lines before waiting for a translation request. The
+/// callback and final result share the same track token.
+pub fn resolve_progressive(
+    track: &crate::media::Track,
+    manual: Option<&String>,
+    directory: &str,
+    online: Option<u64>,
+    on_ready: impl FnOnce(&Sheet, &str),
+) -> (Sheet, String) {
     let path = &track.path;
     let lookup = lyric_api::Lookup {
         title: track.title.clone(),
@@ -150,14 +163,17 @@ pub fn resolve(
     } else {
         "本地".to_owned()
     };
-    if !forced
-        && best.as_ref().is_none_or(|b| b.sheet.plain)
-        && !path.starts_with(crate::provider::PREFIX)
+    let online =
+        online.filter(|_| !forced && !track.offline && !path.starts_with(crate::provider::PREFIX));
+    let mut may_supplement = online;
+    if best.as_ref().is_none_or(|b| b.sheet.plain)
         && let Some(token) = online
-        && let Some((bundle, name)) = online::get(track, token, &mut notice)
+        && let Some(hit) = online::get(track, token, &mut notice)
     {
-        best = Some(bundle);
-        owner = name;
+        // A fresh fetch already considered all higher-priority bilingual sources.
+        may_supplement = hit.cached.then_some(token);
+        best = Some(hit.bundle);
+        owner = hit.label;
     }
     let Some(mut bundle) = best else {
         return (Default::default(), notice);
@@ -170,21 +186,45 @@ pub fn resolve(
         "逐行"
     };
     let status = format!("{owner} · {timing}");
-    for p in plugins::current()
-        .iter()
-        .filter(|p| p.active() && p.info.kind == Kind::Translation)
-    {
-        if let Ok(data) = serde_json::to_vec(&bundle)
-            && let Ok(bytes) = p.request(&["align", path], data, MAX, Duration::from_secs(3))
-            && let Ok(sheet) = serde_json::from_slice::<Sheet>(&bytes)
-            && sheet.valid()
-            && !sheet.cues.is_empty()
+    if let Some(sheet) = align(&bundle, path) {
+        if let Some(token) = may_supplement
+            && !sheet.plain
+            && !sheet.bilingual()
+            && !has_translation_file(Path::new(path))
+            && let Some((merged, label)) =
+                online::supplement(track, token, &sheet, || on_ready(&sheet, &status))
         {
-            return (sheet, status);
+            return (merged, format!("{status} · 译文来自{label}"));
         }
+        return (sheet, status);
     }
     for line in &mut bundle.sheet.cues {
         line.secondary.clear()
     }
     (bundle.sheet, status)
+}
+
+fn has_translation_file(path: &Path) -> bool {
+    plugins::current()
+        .iter()
+        .filter(|p| p.active() && p.info.kind == Kind::Translation)
+        .flat_map(|p| &p.info.suffixes)
+        .any(|suffix| path.with_extension(suffix).is_file())
+}
+
+fn align(bundle: &Bundle, path: &str) -> Option<Sheet> {
+    for p in plugins::current()
+        .iter()
+        .filter(|p| p.active() && p.info.kind == Kind::Translation)
+    {
+        if let Ok(data) = serde_json::to_vec(bundle)
+            && let Ok(bytes) = p.request(&["align", path], data, MAX, Duration::from_secs(3))
+            && let Ok(sheet) = serde_json::from_slice::<Sheet>(&bytes)
+            && sheet.valid()
+            && !sheet.cues.is_empty()
+        {
+            return Some(sheet);
+        }
+    }
+    None
 }

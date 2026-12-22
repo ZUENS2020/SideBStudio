@@ -173,7 +173,9 @@ Windows 主屏为 2560×1440、200 Hz，播放器最高 120 帧/秒。计时器�
 - Windows 和 Linux 各通过 38 项单元测试。另用实际插件包验证了分发目录、启用和停用、依赖、脚本、目录监听、一次性旧配置导入、无插件完整界面、界面扩展的四个位置、10 万项曲库末页及搜索。Linux 使用 WSL、Xvfb、软件渲染与 PulseAudio 空输出，系统设置总线不可用的警告未影响操作流程。未测试实体 Linux 显卡或 Wayland。
 - 两个平台均读取了 38 首实际音乐，其中 33 首 NCM。逐个测试初始解码、跳转和封面，并对比批量读取结果及坏文件处理。自制夹具覆盖 WAV、FLAC、MP3、AAC/M4A、Vorbis/OGG、Opus、AIFF、WMA、中文、日文、长文件名、无封面和无标签。测试前后校验夹具内容。`playcheck` 以零增益输出到 Windows 设备，检查浏览不切歌、暂停、继续、跳转与下一首。`soak` 在 132 秒内累计解码 86471.6 秒 PCM，覆盖 399 个文件播放轮次。这是加速解码，未进行整天的设备播放。
 - Windows AppContainer 仅用于 VST3。`tools/fxcheck.py` 与 `extensions` 使用本地另行构建的立体声增益模块，8192 个输入 0.4 的采样在 0.5 增益下输出约 0.2。未穷举第三方音效器。
-- 本地时间轴和译文、网易云 JSON 导出、独立目录、权限拒绝与撤销、缓存、切歌废弃旧请求和本地优先均有回归。`python tools/provider_probe.py` 验证默认拒绝。另以 `--online` 仅提交 [LRCLIB 公开示例](https://lrclib.net/docs.txt)，收到 43 行带时间轴的结果。没有上传本地曲库，正式用户目录没有赋予该权限。
+- 本地时间轴和译文、网易云 JSON 导出、独立目录、权限拒绝与撤销、缓存、切歌废弃旧请求和本地优先均有回归。在[官方插件仓库](https://github.com/ZUENS2020/SideB-Official-Plugins)运行 `python tools/provider_probe.py` 验证默认拒绝。另以 `--online` 仅提交 [LRCLIB 公开示例](https://lrclib.net/docs.txt)，收到 43 行带时间轴的结果。该示例不使用用户曲库或正式用户目录。
+- 在播放器仓库运行 `python tools/package_tests.py`，临时配置中的合成歌词源覆盖缓存原文、补译授权、旧请求取消、手工译文优先、停用译文插件和删除标记。该源不发起网络请求。
+- [补译测试](../src/lyrics/supplement.rs)核对跨行、同句重复、相近时间的不同原文、逐字时间保留与错误版本拒绝。市场实测使用带 `isolated-test` 标记的独立目录，设置 `SIDEB_HOME` 和 `SIDEB_UPGRADE_FIXTURE` 指向该目录后运行 `cargo test --release --locked --bin side-b live_upgrade -- --ignored`。
 - macOS 的 `aarch64-apple-darwin` 和 `x86_64-apple-darwin` 做了跨目标编译检查，没有真实 Mac 运行、音频、签名或公证结论。
 
 ## 发行与升级复验

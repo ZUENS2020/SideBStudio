@@ -65,6 +65,7 @@ fn valid(req: &VersionReq) -> bool {
 // can implement the same protocol with independent release numbering.
 fn minimum(id: &str) -> Option<Version> {
     match id {
+        "netease-lyrics" => Some(Version::new(2, 2, 1)),
         "lyrics" | "translation" | "javascript" | "aggregate-lyrics" | "lrclib" | "effects"
         | "ncm" | "converter" | "cloudmusic" => Some(Version::new(2, 0, 0)),
         _ => None,

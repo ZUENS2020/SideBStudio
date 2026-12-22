@@ -149,6 +149,9 @@ impl Source {
     pub fn supports(&self, operation: &str) -> bool {
         self.capabilities.iter().any(|s| s == operation)
     }
+    pub fn can_supplement(&self) -> bool {
+        self.supports("lyrics.supplement") && self.outputs.iter().any(|s| s == "translation")
+    }
 }
 pub(super) fn validate(m: &Manifest) -> bool {
     if let Some(spec) = &m.provider {
@@ -209,8 +212,12 @@ pub(super) fn validate(m: &Manifest) -> bool {
                     used.insert(d);
                     m.domains.contains(d) && !s.domains[..i].contains(d)
                 })
-                && subset(&s.capabilities, &["lyrics.fetch", "lyrics.refresh"])
+                && subset(
+                    &s.capabilities,
+                    &["lyrics.fetch", "lyrics.refresh", "lyrics.supplement"],
+                )
                 && s.supports("lyrics.fetch")
+                && (!s.supports("lyrics.supplement") || s.can_supplement())
                 && subset(&s.outputs, &["line", "word", "translation"])
                 && s.outputs.iter().any(|x| x != "translation")
         })

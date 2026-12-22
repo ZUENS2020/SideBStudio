@@ -151,10 +151,73 @@ fn installed_packages() -> Result<()> {
         );
         assert_eq!(got.0.cues[0].text, "本地时间轴");
         assert_eq!(got.1, "本地 · 逐行");
+        // Real JS and translation workers with synthetic data. The plugin
+        // receives only metadata. The callback publishes the original first.
+        let domain = "translation.example.org";
+        store.permit("qa-timed", domain, true)?;
+        let mut previews = 0;
+        let (supplemented, label) = lyrics::resolve_progressive(
+            &lookup,
+            None,
+            "",
+            Some(lyrics::invalidate()),
+            |sheet, _| {
+                assert!(!sheet.bilingual());
+                assert_eq!(sheet.cues[0].text, "Daybreak");
+                previews += 1;
+            },
+        );
+        assert_eq!(previews, 1);
+        assert_eq!(supplemented.cues[0].secondary, "黎明");
+        assert_eq!(supplemented.cues[1].secondary, "日出");
+        assert_eq!(supplemented.cues[0].start, reuse.cues[0].start);
+        assert!(label.contains("QA translations"));
+        assert_eq!(page().rows[0].origin, row.origin);
+        store.permit("qa-timed", domain, false)?;
+        assert!(fetch(lyrics::invalidate()).0.bilingual());
+        let file = folder.join("歌手").join("Dawn - Morning.lrc");
+        fs::write(&file, "[00:00.90]Daybreak\n[00:02.10]Sunrise")?;
+        let from_file = || {
+            lyrics::resolve(
+                &lookup,
+                None,
+                folder.to_str().unwrap(),
+                Some(lyrics::invalidate()),
+            )
+            .0
+        };
+        let local = from_file();
+        assert!(local.bilingual());
+        assert!((local.cues[0].start - 0.9).abs() < 0.001);
+        assert_eq!(
+            fs::read_to_string(&file)?,
+            "[00:00.90]Daybreak\n[00:02.10]Sunrise"
+        );
+        let user_file = lyrics::cache_directory()
+            .join(&row.name)
+            .with_extension("t.lrc");
+        fs::write(&user_file, "[00:00.90]手工译文")?;
+        assert_eq!(from_file().cues[0].secondary, "手工译文");
+        fs::remove_file(&user_file)?;
+        set("translation", false)?;
+        assert!(!from_file().bilingual());
+        set("translation", true)?;
+        store.permit("qa-timed", domain, true)?;
+        let manual = file.to_string_lossy().into_owned();
+        let (bound, _) = lyrics::resolve_progressive(
+            &lookup,
+            Some(&manual),
+            "",
+            Some(lyrics::invalidate()),
+            |_, _| panic!("manual binding sent online"),
+        );
+        assert!(!bound.bilingual());
         action(lyrics::CacheAction::Delete).unwrap();
         assert!(page().rows.is_empty());
+        assert!(!from_file().bilingual());
         store.permit("qa-timed", "example.org", true)?;
         assert!(fetch(lyrics::invalidate()).0.cues.is_empty());
+        store.permit("qa-timed", domain, false)?;
         set("qa-timed", false)?;
         assert!(fetch(lyrics::invalidate()).0.cues.is_empty());
     }

@@ -266,41 +266,60 @@ pub fn read_sheet(u: &Studio, d: &mut Deck, id: Option<usize>) {
     u.set_matching(true);
     let w = u.as_weak();
     std::thread::spawn(move || {
-        let (sheet, note) = side_b::lyrics::resolve(&track, manual.as_ref(), &directory, online);
-        let _ = w.upgrade_in_event_loop(move |u| {
-            APP.with_borrow_mut(|a| {
-                let d = &mut a.d;
-                if !side_b::lyrics::is_current_request(token)
-                    || d.revision != rev
-                    || d.lyric_id != id
-                    || d.current_or_preview() != id
-                {
-                    return;
-                }
-                d.lyric_note = note;
-                u.set_matching(false);
-                u.set_sheet_note(d.lyric_note.as_str().into());
-                if !sheet.cues.is_empty()
-                    && let Some(i) = id
-                {
-                    d.tracks[i].sidecar = true;
-                    d.refresh_lyric_filter();
-                }
-                if !refreshing || !same_sheet(&d.sheet, &sheet) {
-                    if sheet.cues.is_empty() {
-                        u.set_verses(slint::ModelRc::default());
+        let deliver = |sheet: lyric_api::Sheet, note: String, previewed: bool| {
+            let expected = rev.wrapping_add(u64::from(previewed));
+            let _ = w.upgrade_in_event_loop(move |u| {
+                APP.with_borrow_mut(|a| {
+                    let d = &mut a.d;
+                    if !side_b::lyrics::is_current_request(token)
+                        || d.revision != expected
+                        || d.lyric_id != id
+                        || d.current_or_preview() != id
+                    {
+                        return;
                     }
-                    d.sheet = sheet;
-                    d.revision = d.revision.wrapping_add(1);
+                    d.lyric_note = note;
+                    u.set_matching(false);
+                    u.set_sheet_note(d.lyric_note.as_str().into());
+                    if !previewed
+                        && !sheet.cues.is_empty()
+                        && let Some(i) = id
+                    {
+                        d.tracks[i].sidecar = true;
+                        d.refresh_lyric_filter();
+                    }
+                    if !refreshing || !same_sheet(&d.sheet, &sheet) {
+                        if sheet.cues.is_empty() {
+                            u.set_verses(slint::ModelRc::default());
+                        }
+                        d.sheet = sheet;
+                        d.revision = d.revision.wrapping_add(1);
+                    }
+                    crate::hooks::notify(&u, d, None);
+                    if u.get_page() == 4 {
+                        mini_clock(&u, d);
+                    } else if u.get_page() == 2 {
+                        sync(&u, d);
+                    }
+                })
+            });
+        };
+        let mut previewed = false;
+        let (sheet, note) = side_b::lyrics::resolve_progressive(
+            &track,
+            manual.as_ref(),
+            &directory,
+            online,
+            |sheet, status| {
+                if !refreshing {
+                    deliver(sheet.clone(), status.to_owned(), false);
+                    previewed = true;
                 }
-                crate::hooks::notify(&u, d, None);
-                if u.get_page() == 4 {
-                    mini_clock(&u, d);
-                } else if u.get_page() == 2 {
-                    sync(&u, d);
-                }
-            })
-        });
+            },
+        );
+        if !previewed || sheet.bilingual() {
+            deliver(sheet, note, previewed);
+        }
     });
 }
 // Both players anchor on the same lyric onset. A seek into an interlude
@@ -384,7 +403,7 @@ pub fn sync(u: &Studio, d: &mut Deck) {
         && (d.lyric_id != id
             || !d.lyric_online
                 && d.current().is_some_and(|i| !d.tracks[i].offline)
-                && (d.sheet.cues.is_empty() || d.sheet.plain)
+                && (d.sheet.cues.is_empty() || d.sheet.plain || !d.sheet.bilingual())
                 && !u.get_matching())
     {
         read_sheet(u, d, id);

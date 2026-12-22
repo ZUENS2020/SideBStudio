@@ -7,40 +7,6 @@ use side_b::{
 use std::path::Path;
 
 #[test]
-#[ignore = "requires disposable SIDEB_HOME, SIDEB_MUSIC_PACKAGE, SIDEB_JS_PACKAGE and network"]
-fn native_qr() {
-    let home = std::env::var_os("SIDEB_HOME").expect("isolated profile");
-    let dir = Path::new(&home);
-    assert!(dir.join("provider-test.flag").is_file() && !dir.join("Plugins").exists());
-    let store = Store::local();
-    for key in ["SIDEB_JS_PACKAGE", "SIDEB_MUSIC_PACKAGE"] {
-        let file = std::env::var_os(key).unwrap();
-        let m = store.install(Path::new(&file)).unwrap();
-        store.enable(&m.id, true).unwrap();
-    }
-    plugins::refresh();
-    let id = "netease-music";
-    assert!(Session::new(id).is_err());
-    store.permit(id, "interfacepc.music.163.com", true).unwrap();
-    store.permit(id, "music.163.com", true).unwrap();
-    let s = Session::new(id).unwrap();
-    let page = s.call("list", "root", Value::Null, 0).unwrap();
-    assert_eq!(page["rows"].as_array().unwrap().len(), 4);
-    let begin = s.call("login", "", Value::Null, 0).unwrap();
-    let url = begin["qr"].as_str().unwrap();
-    assert!(s.validate_qr(url));
-    assert!(qrcode::QrCode::new(url.as_bytes()).is_ok());
-    let reply = s
-        .call("poll", begin["challenge"].as_str().unwrap(), Value::Null, 0)
-        .unwrap();
-    assert!(reply["waiting"] == true);
-    store
-        .permit(id, "interfacepc.music.163.com", false)
-        .unwrap();
-    assert!(s.call("account", "", Value::Null, 0).is_err());
-}
-
-#[test]
 #[ignore = "requires isolated test profile with a signed JS worker and mock music source"]
 fn simulated_account_isolation() {
     use side_b::provider::{logout, session};

@@ -57,8 +57,8 @@ fn upgrade(current: &Manifest, candidate: &Manifest) -> bool {
 }
 fn group(kind: Kind) -> (u8, &'static str, &'static str) {
     match kind {
-        Kind::Lyrics | Kind::Sidecar | Kind::JsLyrics => (0, "歌词", "lyrics"),
-        Kind::Translation => (1, "翻译", "translate"),
+        Kind::Lyrics | Kind::Sidecar | Kind::JsLyrics => (0, "本地歌词", "lyrics"),
+        Kind::Translation => (1, "译文对齐", "translate"),
         Kind::JsProvider => (2, "在线歌词", "lyrics"),
         Kind::Decoder => (3, "音频", "vol"),
         Kind::Javascript | Kind::JsCommand => (4, "脚本", "plugin"),
@@ -383,11 +383,19 @@ fn access(u: &Studio, id: &str, all: &[Plugin]) {
             .collect::<Vec<_>>();
         u.set_domains(ModelRc::new(VecModel::from(items)));
         u.set_permission_title(format!("{} · 联网权限", p.info.name).into());
-        u.set_permission_text(if p.info.kind==Kind::Provider{
-            "账号域名用于扫码、读取音乐及提交你在此来源的编辑。媒体域名及其子域仅用于音频播放。只授权你信任的来源。"
-        }else if p.info.kind==Kind::JsProvider{
-            "允许后，缺少本地时间轴时会自动向所选域名发送曲名、歌手、专辑和时长。不会发送音频文件或本地路径。"
-        }else{"允许后，手动运行脚本时可向所选域名发送歌曲信息。每次运行最多一次 HTTPS 请求。"}.into());
+        let scope = match p.info.kind {
+            Kind::Provider => {
+                "账号域名用于扫码、读取音乐及提交你在此来源的编辑。媒体域名及其子域仅用于音频播放。只授权你信任的来源。"
+            }
+            Kind::JsProvider if p.info.sources.iter().any(|s| s.can_supplement()) => {
+                "播放或打开当前歌曲时，缺少时间轴或译文可向授权域名查询。插件可用曲名、歌手、专辑和时长，不会收到歌词、音频或路径。"
+            }
+            Kind::JsProvider => {
+                "缺少时间轴时可向授权域名查询。插件可用曲名、歌手、专辑和时长，不会收到歌词、音频或路径。"
+            }
+            _ => "允许后，手动运行脚本时可向所选域名发送歌曲信息。每次运行最多一次 HTTPS 请求。",
+        };
+        u.set_permission_text(scope.into());
         u.set_inspector(id.into())
     } else {
         u.set_inspector("".into())
@@ -694,7 +702,7 @@ pub fn bind(u: &Studio) {
                 }
                 let matches = match category {
                     1 => matches!(p.category.as_str(), "音频" | "音效"),
-                    2 => matches!(p.category.as_str(), "歌词" | "在线歌词" | "翻译"),
+                    2 => matches!(p.category.as_str(), "本地歌词" | "在线歌词" | "译文对齐"),
                     3 => p.category == "界面",
                     4 => p.category == "脚本",
                     5 => p.category == "音乐来源",
@@ -948,6 +956,8 @@ mod tests {
             "local-karaoke",
             "lines-json",
             "find-artist",
+            "netease-music",
+            "aggregate-lyrics",
         ] {
             assert!(!listings.contains_key(name));
         }
@@ -959,8 +969,12 @@ mod tests {
             "converter",
             "effects",
             "lrclib",
-            "aggregate-lyrics",
+            "netease-lyrics",
             "ncm",
+            "favorites-first",
+            "folder-mount",
+            "night-mode",
+            "quick-controls",
         ] {
             let (m, _) = &listings[key];
             if !s.list().iter().any(|p| &p.info == m) {

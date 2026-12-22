@@ -120,17 +120,26 @@ def run(args, data):
                 "version": "2.0.0",
                 "kind": "js-provider",
                 "requires": ["javascript"],
-                "domains": ["example.org", "other.example.org"],
+                "domains": ["example.org", "other.example.org", "translation.example.org"],
                 "sources": [
                     {"id": key, "name": title, "domains": [domain], "capabilities": ["lyrics.fetch", "lyrics.refresh"], "outputs": ["line"]}
                     for key, title, domain in [("first","QA timed","example.org"),("second","Alternative","other.example.org")]
-                ],
+                ] + [{
+                    "id": "bilingual", "name": "QA translations", "domains": ["translation.example.org"],
+                    "capabilities": ["lyrics.fetch", "lyrics.supplement"], "outputs": ["line", "translation"],
+                }],
             }
         ),
         encoding="utf-8",
     )
     (fixture_provider / "main.js").write_text(
         'if (input.protocol!==2 || input.grants.length!==1) return {};'
+        'if (input.sourceId==="bilingual") {'
+        ' if(input.purpose!=="translation" || input.operation!=="lyrics.fetch" || input.grants[0]!=="translation.example.org") return {};'
+        ' if(Object.keys(input.track).sort().join()!=="album,artist,seconds,title" || "sheet" in input || "path" in input) return {};'
+        ' return {lyric:"[00:00.50]Daybreak\\n[00:02.40]Sunrise",translation:"[00:00.50]黎明\\n[00:02.40]日出"};'
+        '}'
+        'if (input.purpose) throw new Error("invalid route");'
         'if (input.sourceId==="second") return {lyric:"[00:00.10]Alternate"};'
         'if (Object.keys(input.track).length!==4 || input.track.title!=="Morning") return {};\n'
         'return {lyric:"[00:00.10]Daybreak\\n[00:02]Sunrise"};',

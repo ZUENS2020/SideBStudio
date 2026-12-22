@@ -332,6 +332,12 @@ fn provider_scope_and_api_are_strict() {
     m.sources[0].domains = vec!["other.example.org".into()];
     assert!(!valid(&m));
     m.sources[0].domains = m.domains.clone();
+    m.sources[0].capabilities.push("lyrics.supplement".into());
+    assert!(!valid(&m));
+    m.sources[0].outputs.push("translation".into());
+    assert!(valid(&m) && m.sources[0].can_supplement());
+    m.sources[0].capabilities.pop();
+    assert!(valid(&m) && !m.sources[0].can_supplement());
     m.sources[0].capabilities = vec!["lyrics.refresh".into()];
     assert!(!valid(&m));
     m.sources.clear();

@@ -31,21 +31,25 @@
 | --- | --- |
 | id、name | 稳定的来源标识和显示名称 |
 | domains | 该来源所需的全部域名，必须与插件总声明一致 |
-| capabilities | `lyrics.fetch` 获取时间轴，`lyrics.refresh` 允许按原来源重新拉取 |
+| capabilities | `lyrics.fetch` 获取时间轴，`lyrics.refresh` 允许按原来源重新拉取，`lyrics.supplement` 允许为已有时间轴查询缺失译文 |
 | outputs | `line` 行轴、`word` 逐字轴、`translation` 可用译文。至少提供一种时间轴 |
 
-[聚合歌词清单](aggregate-lyrics.json) · [在线歌词清单约束](manifest.schema.json) · [宿主校验](../../../engine/src/capabilities.rs)
+[网易云歌词](netease-lyrics.json) · [LRCLIB](lrclib.json) · [在线歌词清单约束](manifest.schema.json) · [宿主校验](../../../engine/src/capabilities.rs)
+
+Side B 2.2.1 起，补译插件须声明 `lyrics.supplement`、`lyrics.fetch`、`translation` 输出和至少一种时间轴。建议设置 `compatibility.host` 为 `>=2.2.1`。普通查询仍用 `operation: "lyrics.fetch"`，补译时另带 `purpose: "translation"`。仅声明可输出译文不会触发本地原文补译。脚本收不到原文和文件路径。
 
 ## 请求和选源
 
 1. 已选择的文件与有效本地时间轴优先。自动查询仅在当前曲目需要时触发。导入曲库不会发起批量请求。
-2. 已有缓存且原插件启用时直接读取。撤回网络授权保留离线读取能力。
-3. 宿主从当前插件快照按需筛选可用来源，检查 JS 引擎、启用状态和授权。自动查询对相同域名列表去重，总预算 10 秒。未匹配结果缓存 6 小时。限流期间遵守冷却时间。
+2. 源 ID 和域名集合均匹配时可以读已有缓存，撤回网络授权后也能离线读取。缓存与联网权限彼此独立。新插件须单独授权。
+3. 自动查询根据插件声明、JS 引擎、启用状态和授权筛选来源。启用译文对齐后优先双语来源。相同域名列表去重，总预算 10 秒。下次播放可重试未命中的歌曲，限流时遵守冷却时间。
 4. **重新拉取**绑定原插件、来源 ID 和域名。失效时用户可另选来源。**选择来源**只调用指定来源。手动请求不跨站回退。
 5. 传给工作进程的输入包含 api、protocol、operation、sourceId、track。track 只含曲名、歌手、专辑和秒数。工作进程仅获得本次来源的授权。脚本以 request 申请请求，收到 response 后提交 lyric 和可选的 translation。多步查询需声明 sequence 并以 state 传递状态，最多三次请求。
 6. 宿主复核插件快照、授权和自动查询的曲目代次，拒绝失效响应和无时间轴的结果。热更新或禁用不要求重启播放器。
 
 ## 缓存和手工修改
+
+补译时先展示本地或缓存原文。对齐插件先匹配来源自己的时间轴，宿主再用[逐句比对](../../../src/lyrics/supplement.rs)校验原文与相邻分句，只写入展示层的译文。已有在线原文时，补译保存在独立记录，原来源仍负责手动刷新。刷新或删除原文同步清除补译。用户指定文件、已有译文及已删除标记优先。
 
 [缓存层](../../../src/lyrics/cache.rs) 按需打开 LyricCache/lyrics.sqlite。每首歌保留最近三个成功版本，记录来源、插件版本和时间。缓存列表只查询来源摘要。可编辑文件留在“歌词”目录，自动导出不覆盖已有文件。手动刷新先保留旧文件到“历史版本”，再替换原文，独立 .t.lrc 不变。删除清除该条记录并留下删除标记，阻止自动回填。数据库事务与文件替换之间通过失败回滚衔接。
 
@@ -55,4 +59,4 @@ JS 界面扩展可挂载到首页、侧栏、播放器、设置、歌曲、多�
 
 ## 验证
 
-运行 `python docs/architecture/plugins/check.py` 检查清单示例和拒绝用例。Rust 单元测试覆盖签名、能力约束与缓存。安装级测试见 [tests/packages.rs](../../../tests/packages.rs)，在隔离环境中使用合成歌曲和双来源插件，不需要提交真实曲库。
+运行 `python docs/architecture/plugins/check.py` 检查清单示例和拒绝用例。Rust 单元测试覆盖签名、能力约束与缓存。安装级测试见 [tests/packages.rs](../../../tests/packages.rs)，在隔离环境中使用合成歌曲、两个时间轴来源和一个独立补译来源，不需要提交真实曲库。

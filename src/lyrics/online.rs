@@ -114,18 +114,19 @@ fn export(path: &Path, sheet: &Sheet) -> std::io::Result<()> {
         Err(e) => Err(e.error),
     }
 }
+fn edited_translation(t: &Track, path: &Path) -> Option<Sheet> {
+    if !path.is_file() || !plugins::has(Kind::Translation) {
+        return None;
+    }
+    let result = super::source(&t.path, Some(path.to_str()?), &lyric_api::Lookup::default())?;
+    (!result.sheet.plain && result.sheet.valid()).then_some(result.sheet)
+}
+
 fn editable(t: &Track, meta: &Value, mut bundle: Bundle) -> Bundle {
     let file = lrc_file(meta);
     let _ = export(&file, &bundle.sheet);
-    let tr = file.with_extension("t.lrc");
-    if tr.is_file()
-        && plugins::has(Kind::Translation)
-        && let Some(p) = tr.to_str()
-        && let Some(result) = super::source(&t.path, Some(p), &lyric_api::Lookup::default())
-        && !result.sheet.plain
-        && result.sheet.valid()
-    {
-        bundle.translation = Some(result.sheet);
+    if let Some(edited) = edited_translation(t, &file.with_extension("t.lrc")) {
+        bundle.translation = Some(edited);
     }
     bundle
 }
@@ -260,32 +261,126 @@ pub enum Action {
     Choose(String),
 }
 
+#[derive(Clone, Copy)]
 enum Intent<'a> {
     Auto(u64),
+    Supplement(u64, &'a Sheet),
     Manual(&'a Action),
 }
-pub fn get(t: &Track, token: u64, notice: &mut String) -> Option<(Bundle, String)> {
-    lookup(t, metadata(t)?, Intent::Auto(token), notice)
+impl Intent<'_> {
+    fn current(self) -> bool {
+        match self {
+            Self::Auto(token) | Self::Supplement(token, _) => is_current_request(token),
+            Self::Manual(_) => true,
+        }
+    }
 }
+
+pub(super) struct Hit {
+    pub bundle: Bundle,
+    pub label: String,
+    pub cached: bool,
+}
+
+pub(super) fn get(t: &Track, token: u64, notice: &mut String) -> Option<Hit> {
+    lookup(t, metadata(t)?, Intent::Auto(token), notice, || {})
+}
+
+pub(super) fn supplement(
+    t: &Track,
+    token: u64,
+    original: &Sheet,
+    on_fetch: impl FnOnce(),
+) -> Option<(Sheet, String)> {
+    let hit = lookup(
+        t,
+        metadata(t)?,
+        Intent::Supplement(token, original),
+        &mut String::new(),
+        on_fetch,
+    )?;
+    Some((hit.bundle.sheet, hit.label))
+}
+
+impl Saved {
+    fn active(&self, snapshot: &[plugins::Plugin]) -> bool {
+        // Reuse local data after a source is split out of a multi-source package.
+        // Only the exact source and domain set match. No network grants transfer.
+        snapshot.iter().any(|p| {
+            p.active()
+                && p.info
+                    .sources
+                    .iter()
+                    .any(|s| s.id == self.key.source && s.domains == self.key.domains)
+        })
+    }
+
+    fn overlay(&self, original: &Sheet, path: &str) -> Option<Sheet> {
+        if !cacheable(&self.bundle) {
+            return None;
+        }
+        if self.bundle.sheet.bilingual() {
+            return super::supplement::merge(original, &self.bundle.sheet);
+        }
+        self.bundle.translation.as_ref()?;
+        let aligned = super::align(&self.bundle, path)?;
+        super::supplement::merge(original, &aligned)
+    }
+}
+
 fn lookup(
     t: &Track,
     track: Value,
     intent: Intent,
     notice: &mut String,
-) -> Option<(Bundle, String)> {
-    let _lock = REMOTE.lock().ok()?;
-    let current = plugins::current();
-    if !current
-        .iter()
-        .any(|p| p.active() && !p.info.sources.is_empty())
+    on_fetch: impl FnOnce(),
+) -> Option<Hit> {
+    if !intent.current() {
+        return None;
+    }
+    let mut ready = Some(on_fetch);
+    let _lock = match REMOTE.try_lock() {
+        Ok(lock) => lock,
+        Err(std::sync::TryLockError::WouldBlock) => {
+            // A previous track may still be waiting for a network timeout.
+            if let Some(start) = ready.take() {
+                start();
+            }
+            REMOTE.lock().ok()?
+        }
+        Err(_) => return None,
+    };
+    let query = Query {
+        intent,
+        path: &t.path,
+        track,
+        snapshot: plugins::current(),
+    };
+    if !query.current()
+        || !query
+            .snapshot
+            .iter()
+            .any(|p| p.active() && !p.info.sources.is_empty())
     {
         return None;
     }
-    let path = lrc_file(&track);
+    let path = lrc_file(&query.track);
     let name = path.file_name()?.to_str()?;
     let base = path.parent()?.parent()?;
-    let auto = matches!(intent, Intent::Auto(_));
-    let mut db = if base.join("lyrics.sqlite").is_file() {
+    if let Intent::Supplement(_, original) = intent {
+        let edited = path.with_extension("t.lrc");
+        if edited.is_file() {
+            let bundle = Bundle {
+                sheet: original.clone(),
+                translation: Some(edited_translation(t, &edited)?),
+            };
+            let sheet = super::align(&bundle, &t.path)?;
+            return sheet
+                .bilingual()
+                .then(|| Hit::overlay(sheet, "手动译文".to_owned()));
+        }
+    }
+    let db = if base.join("lyrics.sqlite").is_file() {
         Some(Cache::open(base).ok()?)
     } else {
         None
@@ -295,98 +390,173 @@ fn lookup(
         None => Entry::Missing,
     };
     let origin = match entry {
-        Entry::Deleted if auto => return None,
-        Entry::Present(saved) if auto => {
-            let active = current.iter().any(|p| {
-                p.active()
-                    && p.info.id == saved.key.plugin
-                    && p.info
-                        .sources
-                        .iter()
-                        .any(|s| s.id == saved.key.source && s.domains == saved.key.domains)
-            });
-            if !active || !cacheable(&saved.bundle) {
-                return None;
+        Entry::Deleted if !matches!(intent, Intent::Manual(_)) => return None,
+        Entry::Present(saved) => {
+            match intent {
+                Intent::Auto(_) if saved.active(&query.snapshot) && cacheable(&saved.bundle) => {
+                    return Some(Hit {
+                        bundle: editable(t, &query.track, saved.bundle),
+                        label: format!("{} · 已缓存", saved.label),
+                        cached: true,
+                    });
+                }
+                Intent::Supplement(_, original) => {
+                    let extra = db.as_ref()?.supplement(name).ok().flatten();
+                    for candidate in extra.iter().chain(std::iter::once(&saved)) {
+                        if candidate.active(&query.snapshot)
+                            && let Some(sheet) = candidate.overlay(original, &t.path)
+                            && query.current()
+                        {
+                            return Some(Hit::overlay(sheet, candidate.label.clone()));
+                        }
+                    }
+                }
+                _ => {}
             }
-            return Some((
-                editable(t, &track, saved.bundle),
-                format!("{} · 已缓存", saved.label),
-            ));
+            Some(saved.key)
         }
-        Entry::Present(saved) => Some(saved.key),
         _ => None,
     };
-    let routes = providers(&current);
-    let valid = || {
-        std::sync::Arc::ptr_eq(&current, &plugins::current())
-            && match intent {
-                Intent::Auto(id) => is_current_request(id),
-                _ => true,
-            }
+    let (saved, merged) = query.fetch(base, origin.as_ref(), notice, ready)?;
+    let mut db = match db {
+        Some(db) => db,
+        None => Cache::open(base).ok()?,
     };
-    let mut seen = std::collections::BTreeSet::new();
-    let deadline = std::time::Instant::now() + Duration::from_secs(10);
-    for route in routes {
-        let Some(worker) = route.plugin.info.javascript(&current) else {
-            continue;
-        };
-        let key = route.key();
-        let operation = match intent {
-            Intent::Auto(_) => {
-                if !seen.insert(key.domains.clone()) {
-                    continue;
+    if !query.current() {
+        return None;
+    }
+    let result = match intent {
+        Intent::Manual(_) => replace_export(&path, &mut db, &saved),
+        Intent::Supplement(..) if origin.is_some() => db.put_supplement(name, &saved),
+        _ => db.put(name, &saved),
+    };
+    if let Err(err) = result {
+        *notice = format!("缓存写入失败 · {err}");
+        return None;
+    }
+    let bundle = if let Some(sheet) = merged {
+        if origin.is_none() {
+            let _ = export(&path, &saved.bundle.sheet);
+        }
+        Bundle {
+            sheet,
+            translation: None,
+        }
+    } else {
+        editable(t, &query.track, saved.bundle)
+    };
+    Some(Hit {
+        bundle,
+        label: saved.label,
+        cached: false,
+    })
+}
+
+impl Hit {
+    fn overlay(sheet: Sheet, label: String) -> Self {
+        Self {
+            bundle: Bundle {
+                sheet,
+                translation: None,
+            },
+            label,
+            cached: true,
+        }
+    }
+}
+
+struct Query<'a> {
+    intent: Intent<'a>,
+    path: &'a str,
+    track: Value,
+    snapshot: std::sync::Arc<Vec<plugins::Plugin>>,
+}
+
+impl Query<'_> {
+    fn current(&self) -> bool {
+        self.intent.current() && std::sync::Arc::ptr_eq(&self.snapshot, &plugins::current())
+    }
+
+    fn fetch(
+        &self,
+        base: &Path,
+        origin: Option<&SourceKey>,
+        notice: &mut String,
+        mut ready: Option<impl FnOnce()>,
+    ) -> Option<(Saved, Option<Sheet>)> {
+        let mut routes = providers(&self.snapshot);
+        if matches!(self.intent, Intent::Auto(_)) && plugins::has(Kind::Translation) {
+            // Never let alphabetical ordering hide a bilingual provider.
+            routes.sort_by_key(|r| {
+                (
+                    !r.source.outputs.iter().any(|v| v == "translation"),
+                    !r.source.can_supplement(),
+                )
+            });
+        }
+        let mut seen = std::collections::BTreeSet::new();
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        for route in routes {
+            let Some(worker) = route.plugin.info.javascript(&self.snapshot) else {
+                continue;
+            };
+            let key = route.key();
+            let operation = match self.intent {
+                Intent::Supplement(..) if !route.source.can_supplement() => continue,
+                Intent::Auto(_) | Intent::Supplement(..) if seen.insert(&route.source.domains) => {
+                    "lyrics.fetch"
                 }
-                "lyrics.fetch"
+                Intent::Manual(Action::Refresh)
+                    if origin == Some(&key) && route.source.supports("lyrics.refresh") =>
+                {
+                    "lyrics.refresh"
+                }
+                Intent::Manual(Action::Choose(id)) if *id == route_id(&key) => "lyrics.fetch",
+                _ => continue,
+            };
+            if !self.current() {
+                return None;
             }
-            Intent::Manual(Action::Refresh)
-                if origin.as_ref() == Some(&key) && route.source.supports("lyrics.refresh") =>
-            {
-                "lyrics.refresh"
+            let wait = base
+                .join("limits")
+                .join(format!("{:x}", Sha256::digest(key.domains.join("/"))))
+                .join("cooldown.json");
+            if cooldown(&wait) {
+                *notice = "歌词来源暂时限流，请稍后再试".into();
+                continue;
             }
-            Intent::Manual(Action::Choose(id)) if *id == route_id(&key) => "lyrics.fetch",
-            _ => continue,
-        };
-        if !valid() {
-            return None;
-        }
-        let site = folder()
-            .parent()?
-            .join("limits")
-            .join(format!("{:x}", Sha256::digest(key.domains.join("/"))));
-        let wait = site.join("cooldown.json");
-        if cooldown(&wait) {
-            *notice = "歌词来源暂时限流，请稍后再试".into();
-            continue;
-        }
-        let plugin = route.plugin;
-        let Ok(script) = plugin.script_text() else {
-            continue;
-        };
-        let data = json!({"source":script,"grants":key.domains,"input":{"api":2,"protocol":2,"operation":operation,"sourceId":key.source,"track":track}});
-        let remaining = deadline.checked_duration_since(std::time::Instant::now())?;
-        let raw = worker.request(
-            &["provider"],
-            serde_json::to_vec(&data).ok()?,
-            MAX,
-            remaining,
-        );
-        let granted = plugin.grants();
-        if !valid() || !key.domains.iter().all(|d| granted.contains(d)) {
-            *notice = "插件或授权已变更，结果已丢弃".into();
-            return None;
-        }
-        let reply = raw
-            .ok()
-            .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
-            .unwrap_or_default();
-        if let Some(retry) = reply.get("retry_after").and_then(Value::as_u64) {
-            let _ = platform::save_json(&wait, &(now() + retry.clamp(60, 3600)));
-            *notice = "歌词服务繁忙，请稍后再试".into();
-        } else if reply["missing"] == true {
-            *notice = "没有找到可信的时间轴".into();
-        } else if let Ok(bundle) = serde_json::from_value::<Bundle>(reply)
-            && cacheable(&bundle)
-        {
+            let plugin = route.plugin;
+            let Ok(script) = plugin.script_text() else {
+                continue;
+            };
+            let mut input = json!({"api":2,"protocol":2,"operation":operation,"sourceId":key.source,"track":self.track});
+            if matches!(self.intent, Intent::Supplement(..)) {
+                input["purpose"] = json!("translation");
+            }
+            let data = json!({"source":script,"grants":key.domains,"input":input});
+            if let Some(start) = ready.take() {
+                start();
+            }
+            let allowed = || {
+                let granted = plugin.grants();
+                self.current() && route.source.domains.iter().all(|d| granted.contains(d))
+            };
+            if !allowed() {
+                return None;
+            }
+            let raw = worker.request(
+                &["provider"],
+                serde_json::to_vec(&data).ok()?,
+                MAX,
+                deadline.checked_duration_since(std::time::Instant::now())?,
+            );
+            if !allowed() {
+                *notice = "插件或授权已变更，结果已丢弃".into();
+                return None;
+            }
+            let Some(bundle) = response(&raw.unwrap_or_default(), &wait, notice) else {
+                continue;
+            };
             let saved = Saved {
                 key,
                 label: route.label(),
@@ -394,23 +564,45 @@ fn lookup(
                 fetched: now(),
                 bundle,
             };
-            let mut db = match db.take() {
-                Some(db) => db,
-                None => Cache::open(base).ok()?,
-            };
-            let result = if auto {
-                db.put(name, &saved)
+            let merged = if let Intent::Supplement(_, original) = self.intent {
+                let Some(sheet) = saved.overlay(original, self.path) else {
+                    continue;
+                };
+                if !allowed() {
+                    return None;
+                }
+                Some(sheet)
             } else {
-                replace_export(&path, &mut db, &saved)
+                None
             };
-            if let Err(err) = result {
-                *notice = format!("缓存写入失败 · {err}");
-                return None;
-            }
-            return Some((editable(t, &track, saved.bundle), saved.label));
-        } else {
-            *notice = "在线歌词暂不可用，保留原歌词".into();
+            return Some((saved, merged));
         }
+        None
+    }
+}
+
+// Deserialize potentially long word timelines directly. Only an unsuccessful
+// reply requires interpreting a status code.
+fn response(raw: &[u8], wait: &Path, notice: &mut String) -> Option<Bundle> {
+    if let Ok(bundle) = serde_json::from_slice::<Bundle>(raw)
+        && cacheable(&bundle)
+    {
+        return Some(bundle);
+    }
+    #[derive(serde::Deserialize, Default)]
+    #[serde(default)]
+    struct Status {
+        retry_after: Option<u64>,
+        missing: bool,
+    }
+    let status = serde_json::from_slice::<Status>(raw).unwrap_or_default();
+    if let Some(retry) = status.retry_after {
+        let _ = platform::save_json(&wait, &(now() + retry.clamp(60, 3600)));
+        *notice = "歌词服务繁忙，请稍后再试".into();
+    } else if status.missing {
+        *notice = "没有找到可信的时间轴".into();
+    } else {
+        *notice = "在线歌词暂不可用，保留原歌词".into();
     }
     None
 }
@@ -455,7 +647,7 @@ pub fn manage_cache(name: &str, track: Option<&Track>, action: Action) -> Result
     if !matches!(action, Action::Delete) {
         let (t, meta) = matched.ok_or("找不到对应歌曲")?;
         let mut notice = String::from("请先安装并授权在线歌词插件");
-        return lookup(t, meta, Intent::Manual(&action), &mut notice)
+        return lookup(t, meta, Intent::Manual(&action), &mut notice, || {})
             .map(|_| ())
             .ok_or(notice);
     }
@@ -526,8 +718,14 @@ mod tests {
         let name = path.file_name().unwrap().to_str().unwrap();
         assert_eq!(db.origins().unwrap()[name].0, saved.key);
         assert!(matches!(db.current(name).unwrap(), Entry::Present(_)));
+        db.put_supplement(name, &saved).unwrap();
+        assert_eq!(db.supplement(name).unwrap().unwrap().key, saved.key);
+        db.put(name, &saved).unwrap();
+        assert!(db.supplement(name).unwrap().is_none());
+        db.put_supplement(name, &saved).unwrap();
         db.delete(name).unwrap();
         assert!(matches!(db.current(name).unwrap(), Entry::Deleted));
+        assert!(db.supplement(name).unwrap().is_none());
         assert!(fs::read_to_string(path).unwrap().contains("new"));
         assert_eq!(
             fs::read_to_string(dir.join("test.t.lrc")).unwrap(),
@@ -540,6 +738,18 @@ mod tests {
             .unwrap();
         assert_eq!(fs::read_to_string(old.path()).unwrap(), "old");
     }
+    #[test]
+    fn missing_is_retryable_but_rate_limit_persists() {
+        let dir = tempfile::tempdir().unwrap();
+        let marker = dir.path().join("cooldown.json");
+        let mut status = String::new();
+        assert!(response(br#"{"missing":true}"#, &marker, &mut status).is_none());
+        assert!(status.contains("可信") && !marker.exists());
+        assert!(response(br#"{"retry_after":20}"#, &marker, &mut status).is_none());
+        assert!(status.contains("繁忙") && cooldown(&marker));
+        assert!(read::<u64>(&marker).unwrap() >= now() + 58);
+    }
+
     #[test]
     fn network_metadata_never_contains_library_paths() {
         let mut t = Track {
