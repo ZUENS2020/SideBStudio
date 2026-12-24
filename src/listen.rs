@@ -238,6 +238,18 @@ fn same_sheet(a: &lyric_api::Sheet, b: &lyric_api::Sheet) -> bool {
 /// Request tokens cancel stale reads. Only a change to the displayed sheet
 /// should invalidate the painter, including during a library rescan.
 pub fn read_sheet(u: &Studio, d: &mut Deck, id: Option<usize>) {
+    read_lyrics(u, d, id, false)
+}
+
+pub fn reload_cache(u: &Studio, d: &mut Deck, id: Option<usize>) {
+    read_lyrics(u, d, id, true)
+}
+
+fn read_lyrics(u: &Studio, d: &mut Deck, id: Option<usize>, cached_only: bool) {
+    if d.lyric_id != id && u.get_lyric_tools() {
+        u.set_song_menu(false);
+        u.set_lyric_tools(false);
+    }
     let token = side_b::lyrics::invalidate();
     let track = id
         .and_then(|i| d.tracks.get(i))
@@ -261,7 +273,8 @@ pub fn read_sheet(u: &Studio, d: &mut Deck, id: Option<usize>) {
     let online =
         (!t.offline && d.current() == id && (d.playing() || matches!(u.get_page(), 2 | 4)))
             .then_some(token);
-    d.lyric_online = online.is_some();
+    let cached_only = cached_only || d.lyrics_cleared == id;
+    d.lyric_online = cached_only || online.is_some();
     d.lyric_note = "正在匹配时间轴…".into();
     u.set_matching(true);
     let w = u.as_weak();
@@ -288,7 +301,7 @@ pub fn read_sheet(u: &Studio, d: &mut Deck, id: Option<usize>) {
                         d.tracks[i].sidecar = true;
                         d.refresh_lyric_filter();
                     }
-                    if !refreshing || !same_sheet(&d.sheet, &sheet) {
+                    if !previewed && !refreshing || !same_sheet(&d.sheet, &sheet) {
                         if sheet.cues.is_empty() {
                             u.set_verses(slint::ModelRc::default());
                         }
@@ -304,6 +317,12 @@ pub fn read_sheet(u: &Studio, d: &mut Deck, id: Option<usize>) {
                 })
             });
         };
+        if cached_only {
+            let (sheet, note) =
+                side_b::lyrics::resolve_cached(&track, manual.as_ref(), &directory, token);
+            deliver(sheet, note, false);
+            return;
+        }
         let mut previewed = false;
         let (sheet, note) = side_b::lyrics::resolve_progressive(
             &track,
@@ -317,9 +336,7 @@ pub fn read_sheet(u: &Studio, d: &mut Deck, id: Option<usize>) {
                 }
             },
         );
-        if !previewed || sheet.bilingual() {
-            deliver(sheet, note, previewed);
-        }
+        deliver(sheet, note, previewed);
     });
 }
 // Both players anchor on the same lyric onset. A seek into an interlude

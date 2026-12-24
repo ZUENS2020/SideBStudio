@@ -8,14 +8,14 @@ default-members = ["."]
 i-slint-renderer-skia = { path = "vendor/i-slint-renderer-skia" }
 
 [workspace.package]
-version = "2.2.1"
+version = "2.2.2"
 license = "AGPL-3.0-only"
 edition = "2024"
 
 [workspace.dependencies]
 sideb-engine = { path = "engine" }
-lyric-api = { git = "https://github.com/ZUENS2020/SideB-SDK.git", rev = "b6659c97a443c13819f90923a59ddb701575ff9b" }
-lyric-format = { git = "https://github.com/ZUENS2020/SideB-SDK.git", rev = "b6659c97a443c13819f90923a59ddb701575ff9b" }
+lyric-api = { git = "https://github.com/ZUENS2020/SideB-SDK.git", rev = "3e03ef92b2477b04fad20f67e360d7083c5fe104" }
+lyric-format = { git = "https://github.com/ZUENS2020/SideB-SDK.git", rev = "3e03ef92b2477b04fad20f67e360d7083c5fe104" }
 slint = { version="=1.19.1", default-features=false, features=["std","backend-winit","renderer-software","image-pixel-format-gray8","unstable-winit-030","compat-1-2"] }
 rfd = { version = "0.15.4", default-features = false, features = ["xdg-portal", "async-std"] }
 rodio = { version = "=0.22.2", default-features = false, features=["playback"] }
@@ -55,10 +55,10 @@ qrcode = { version = "0.14", default-features = false }
 ureq = { version = "3", default-features = false, features = ["rustls"] }
 
 [target.'cfg(not(target_os="macos"))'.dependencies]
-rusqlite = { version="0.37", features=["bundled"] }
+rusqlite = { version="0.44", features=["bundled"] }
 
 [target.'cfg(target_os="macos")'.dependencies]
-rusqlite = "0.37"
+rusqlite = "0.44"
 slint = { workspace=true, features=["renderer-skia"] }
 
 [target.'cfg(not(any(windows,target_os="macos")))'.dependencies]

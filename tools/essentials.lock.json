@@ -1,15 +1,15 @@
 {
-  "registry": "9928d4329fd6c2c41688dfdb72b72a8be0abd8e0",
+  "registry": "66dc07b74ccc23d59105a47ca3f12202b2ef192d",
   "schema": 1,
   "targets": {
     "windows-x86_64": {
       "javascript": {
-        "commit": "4e785f89e3cfd56b906a8a751642ee44fbd7df80",
-        "path": "plugins/javascript/2.1.0/javascript.sbp",
+        "commit": "90e87f887373285a262497caf80fd4dd0689c13a",
+        "path": "plugins/javascript/2.2.2-r2/javascript.sbp",
         "repository": "ZUENS2020/SideB-Official-Plugins",
-        "revision": 1,
-        "sha256": "77e8145edd860016bbb1507088007cd918858f2d51b5ec416aa383165a74225b",
-        "version": "2.1.0"
+        "revision": 2,
+        "sha256": "c6e4fe6c160c9bbb571f71bb30a138eae5e64baf48ef7f159ccd4a8572bcb63f",
+        "version": "2.2.2"
       },
       "lyrics": {
         "commit": "1c0af9ab0ab34d10effb35f17127eaaaa9f6bd3d",

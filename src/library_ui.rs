@@ -63,6 +63,7 @@ pub struct Shelf {
     loader: Loader,
     requested: Vec<usize>,
     upcoming: Vec<usize>,
+    queue_revision: u64,
     waiting: HashMap<usize, u32>,
     epoch: u64,
     pub last_vol: f32,
@@ -358,6 +359,8 @@ fn schedule(u: &Studio, a: &mut App, reprioritize: bool) {
 /// Keep a moving strip of queue rows, even for six-figure libraries. Artwork
 /// decoding is limited to the viewport and a few items on either side.
 pub fn queue(u: &Studio, a: &mut App, jump: bool) {
+    let jump = jump || a.shelf.queue_revision != a.d.queue_revision;
+    a.shelf.queue_revision = a.d.queue_revision;
     let q = &a.d.s.queue;
     let count = q.len();
     let height = (u.get_queue_height() - 104.).max(1.);
@@ -797,20 +800,11 @@ pub fn click(u: &Studio, a: &mut App, k: &str, n: i32) -> media::Result<()> {
             }
         }
         "all" | "random" => {
-            if k == "random" {
-                d.s.mode = 2;
-            } else if d.s.mode == 2 {
-                d.s.mode = 3;
-            }
             if !d.view.is_empty() {
                 if matches!(u.get_page(), 0 | 9 | 10 | 12) {
                     let items = groups(d, u.get_page()).into_iter().flatten().collect();
                     let old = std::mem::replace(&mut d.view, items);
-                    let res = d.play_view(if k == "all" {
-                        0
-                    } else {
-                        rand::random_range(0..d.view.len())
-                    });
+                    let res = d.play_all(k == "random");
                     d.view = old;
                     d.focus = d
                         .current()
@@ -818,11 +812,7 @@ pub fn click(u: &Studio, a: &mut App, k: &str, n: i32) -> media::Result<()> {
                         .unwrap_or(0);
                     res?
                 } else {
-                    d.play_view(if k == "all" {
-                        0
-                    } else {
-                        rand::random_range(0..d.view.len())
-                    })?
+                    d.play_all(k == "random")?
                 }
             }
         }

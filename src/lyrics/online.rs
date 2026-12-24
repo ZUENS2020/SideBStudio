@@ -19,11 +19,16 @@ use std::{
 
 static GENERATION: AtomicU64 = AtomicU64::new(0);
 static REMOTE: Mutex<()> = Mutex::new(());
+// Short disk operations only. Do not hold this while awaiting a provider.
+static COMMIT: Mutex<Option<String>> = Mutex::new(None);
 pub fn invalidate() -> u64 {
     GENERATION.fetch_add(1, Ordering::AcqRel).wrapping_add(1)
 }
 pub fn is_current_request(token: u64) -> bool {
-    GENERATION.load(Ordering::Acquire) == token
+    current_request() == token
+}
+pub fn current_request() -> u64 {
+    GENERATION.load(Ordering::Acquire)
 }
 fn now() -> u64 {
     SystemTime::now()
@@ -85,14 +90,7 @@ fn lrc_file(meta: &Value) -> PathBuf {
         &digest[..10]
     ))
 }
-fn export(path: &Path, sheet: &Sheet) -> std::io::Result<()> {
-    use std::io::Write;
-    if path.try_exists()? {
-        return Ok(());
-    }
-    let dir = path.parent().unwrap();
-    fs::create_dir_all(dir)?;
-    let mut temp = tempfile::NamedTempFile::new_in(dir)?;
+fn write_sheet(mut output: impl std::io::Write, sheet: &Sheet) -> std::io::Result<()> {
     for cue in sheet
         .cues
         .iter()
@@ -100,7 +98,7 @@ fn export(path: &Path, sheet: &Sheet) -> std::io::Result<()> {
     {
         let ms = (cue.start * 1000.).round() as u64;
         writeln!(
-            temp,
+            output,
             "[{:02}:{:02}.{:03}]{}",
             ms / 60000,
             ms / 1000 % 60,
@@ -108,6 +106,16 @@ fn export(path: &Path, sheet: &Sheet) -> std::io::Result<()> {
             cue.text.replace(['\r', '\n'], " ")
         )?;
     }
+    Ok(())
+}
+fn export(path: &Path, sheet: &Sheet) -> std::io::Result<()> {
+    if path.try_exists()? {
+        return Ok(());
+    }
+    let dir = path.parent().unwrap();
+    fs::create_dir_all(dir)?;
+    let mut temp = tempfile::NamedTempFile::new_in(dir)?;
+    write_sheet(&mut temp, sheet)?;
     match temp.persist_noclobber(path) {
         Ok(_) => Ok(()),
         Err(e) if e.error.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
@@ -124,7 +132,6 @@ fn edited_translation(t: &Track, path: &Path) -> Option<Sheet> {
 
 fn editable(t: &Track, meta: &Value, mut bundle: Bundle) -> Bundle {
     let file = lrc_file(meta);
-    let _ = export(&file, &bundle.sheet);
     if let Some(edited) = edited_translation(t, &file.with_extension("t.lrc")) {
         bundle.translation = Some(edited);
     }
@@ -153,15 +160,37 @@ pub struct CacheEntry {
     pub index: Option<usize>,
     pub origin: String,
     pub retry: bool,
+    pub managed: bool,
+    pub legacy: bool,
+}
+impl CacheEntry {
+    pub fn title(&self) -> &str {
+        if (self.managed || self.index.is_some() || self.legacy)
+            && let Some((title, hash)) = self
+                .name
+                .strip_suffix("].lrc")
+                .and_then(|s| s.rsplit_once(" ["))
+            && hash.len() == 10
+            && hash.bytes().all(|c| c.is_ascii_hexdigit())
+        {
+            return title;
+        }
+        &self.name
+    }
 }
 pub struct CachePage {
     pub sources: Vec<CacheSource>,
     pub rows: Vec<CacheEntry>,
+    pub paused: Vec<CacheEntry>,
 }
 
 #[path = "cache.rs"]
 mod cache;
-use cache::{Cache, Entry};
+use cache::Cache;
+#[path = "cache_actions.rs"]
+mod actions;
+use actions::replace_export;
+pub use actions::{manage_cache, resume_all, song_state};
 fn route_id(key: &SourceKey) -> String {
     format!("{:x}", Sha256::digest(serde_json::to_vec(key).unwrap()))
 }
@@ -181,8 +210,30 @@ pub fn cache_files(rows: Vec<(usize, Value)>) -> std::io::Result<CachePage> {
         .into_iter()
         .map(|(i, meta)| (lrc_file(&meta), i))
         .collect();
-    let mut origins = Cache::open(dir.parent().unwrap())?.origins()?;
-    let rows = list_files(&dir)?
+    let db = Cache::open(dir.parent().unwrap())?;
+    let paused = db
+        .pauses()?
+        .into_iter()
+        .map(|(name, legacy)| CacheEntry {
+            index: known.get(&dir.join(&name)).copied(),
+            name,
+            legacy,
+            retry: false,
+            managed: false,
+            origin: if legacy {
+                "旧版已删除"
+            } else {
+                "已暂停自动匹配"
+            }
+            .into(),
+        })
+        .collect();
+    let mut origins = db.origins()?;
+    let mut names = list_files(&dir)?;
+    names.extend(origins.keys().cloned());
+    names.sort_by_cached_key(|s| s.to_lowercase());
+    names.dedup();
+    let rows = names
         .into_iter()
         .map(|name| {
             let path = dir.join(&name);
@@ -194,16 +245,25 @@ pub fn cache_files(rows: Vec<(usize, Value)>) -> std::io::Result<CachePage> {
                         .iter()
                         .any(|r| r.key() == s.0 && r.source.supports("lyrics.refresh"))
                 });
-            let origin = saved.map(|s| s.1).unwrap_or_default();
+            let managed = saved.is_some();
+            let origin = saved
+                .map(|s| s.1)
+                .unwrap_or_else(|| "本地文件 · 已保留".into());
             CacheEntry {
                 name,
                 index,
                 origin,
                 retry,
+                managed,
+                legacy: false,
             }
         })
         .collect();
-    Ok(CachePage { sources, rows })
+    Ok(CachePage {
+        sources,
+        rows,
+        paused,
+    })
 }
 fn list_files(dir: &Path) -> std::io::Result<Vec<String>> {
     let mut files = Vec::new();
@@ -246,9 +306,6 @@ pub fn open_cache() -> std::io::Result<()> {
     platform::command(cmd).arg(dir).spawn()?;
     Ok(())
 }
-fn cooldown(path: &Path) -> bool {
-    read::<u64>(path).is_some_and(|until| until > now())
-}
 fn cacheable(bundle: &Bundle) -> bool {
     !bundle.sheet.plain
         && !bundle.sheet.cues.is_empty()
@@ -256,22 +313,43 @@ fn cacheable(bundle: &Bundle) -> bool {
         && bundle.translation.as_ref().is_none_or(Sheet::valid)
 }
 pub enum Action {
-    Delete,
+    Clear,
+    Pause,
+    Resume,
+    Fetch,
     Refresh,
     Choose(String),
 }
 
 #[derive(Clone, Copy)]
 enum Intent<'a> {
-    Auto(u64),
-    Supplement(u64, &'a Sheet),
+    Auto,
+    Supplement(&'a Sheet),
     Manual(&'a Action),
 }
-impl Intent<'_> {
-    fn current(self) -> bool {
-        match self {
-            Self::Auto(token) | Self::Supplement(token, _) => is_current_request(token),
-            Self::Manual(_) => true,
+
+/// A primary fetch and a translation share the same budget and domain set.
+pub(super) struct Attempt {
+    token: u64,
+    pub network: bool,
+    explicit: bool,
+    deadline: Option<std::time::Instant>,
+    tried: std::collections::BTreeSet<Vec<String>>,
+}
+impl Attempt {
+    pub fn new(token: u64, network: bool) -> Self {
+        Self {
+            token,
+            network,
+            explicit: false,
+            deadline: None,
+            tried: Default::default(),
+        }
+    }
+    fn manual(token: u64) -> Self {
+        Self {
+            explicit: true,
+            ..Self::new(token, true)
         }
     }
 }
@@ -279,27 +357,45 @@ impl Intent<'_> {
 pub(super) struct Hit {
     pub bundle: Bundle,
     pub label: String,
-    pub cached: bool,
 }
 
-pub(super) fn get(t: &Track, token: u64, notice: &mut String) -> Option<Hit> {
-    lookup(t, metadata(t)?, Intent::Auto(token), notice, || {})
+pub(super) fn get(t: &Track, attempt: &mut Attempt, notice: &mut String) -> Option<Hit> {
+    lookup(t, metadata(t)?, Intent::Auto, attempt, notice, || {})
 }
 
 pub(super) fn supplement(
     t: &Track,
-    token: u64,
+    attempt: &mut Attempt,
     original: &Sheet,
+    notice: &mut String,
     on_fetch: impl FnOnce(),
 ) -> Option<(Sheet, String)> {
     let hit = lookup(
         t,
         metadata(t)?,
-        Intent::Supplement(token, original),
-        &mut String::new(),
+        Intent::Supplement(original),
+        attempt,
+        notice,
         on_fetch,
     )?;
     Some((hit.bundle.sheet, hit.label))
+}
+
+pub fn translate_song(t: &Track, original: &Sheet, token: u64) -> Result<(Sheet, String), String> {
+    if t.offline
+        || t.path.starts_with(crate::provider::PREFIX)
+        || original.plain
+        || original.cues.is_empty()
+        || original.bilingual()
+        || super::has_translation_file(Path::new(&t.path))
+    {
+        return Err("保留已有歌词和译文".into());
+    }
+    if !plugins::has(Kind::Translation) {
+        return Err("请先启用双语译文插件".into());
+    }
+    let mut notice = "未启用可补译的歌词来源".to_owned();
+    supplement(t, &mut Attempt::manual(token), original, &mut notice, || {}).ok_or(notice)
 }
 
 impl Saved {
@@ -332,42 +428,27 @@ fn lookup(
     t: &Track,
     track: Value,
     intent: Intent,
+    attempt: &mut Attempt,
     notice: &mut String,
     on_fetch: impl FnOnce(),
 ) -> Option<Hit> {
-    if !intent.current() {
+    if !is_current_request(attempt.token) {
         return None;
     }
-    let mut ready = Some(on_fetch);
-    let _lock = match REMOTE.try_lock() {
-        Ok(lock) => lock,
-        Err(std::sync::TryLockError::WouldBlock) => {
-            // A previous track may still be waiting for a network timeout.
-            if let Some(start) = ready.take() {
-                start();
-            }
-            REMOTE.lock().ok()?
-        }
-        Err(_) => return None,
-    };
     let query = Query {
         intent,
+        token: attempt.token,
         path: &t.path,
         track,
         snapshot: plugins::current(),
     };
-    if !query.current()
-        || !query
-            .snapshot
-            .iter()
-            .any(|p| p.active() && !p.info.sources.is_empty())
-    {
+    if !query.current() {
         return None;
     }
     let path = lrc_file(&query.track);
     let name = path.file_name()?.to_str()?;
     let base = path.parent()?.parent()?;
-    if let Intent::Supplement(_, original) = intent {
+    if let Intent::Supplement(original) = intent {
         let edited = path.with_extension("t.lrc");
         if edited.is_file() {
             let bundle = Bundle {
@@ -387,20 +468,38 @@ fn lookup(
     };
     let entry = match db.as_ref() {
         Some(db) => db.current(name).ok()?,
-        None => Entry::Missing,
+        None => None,
     };
+    if matches!(intent, Intent::Auto)
+        && path.is_file()
+        && entry
+            .as_ref()
+            .is_none_or(|s| !actions::generated(&path, &s.bundle.sheet).unwrap_or(false))
+        && let Some(local) = super::source(&t.path, path.to_str(), &Default::default())
+        && !local.sheet.plain
+    {
+        return Some(Hit {
+            bundle: editable(t, &query.track, local),
+            label: "本地编辑".into(),
+        });
+    }
     let origin = match entry {
-        Entry::Deleted if !matches!(intent, Intent::Manual(_)) => return None,
-        Entry::Present(saved) => {
+        Some(saved) => {
             match intent {
-                Intent::Auto(_) if saved.active(&query.snapshot) && cacheable(&saved.bundle) => {
+                Intent::Auto if saved.active(&query.snapshot) && cacheable(&saved.bundle) => {
+                    if attempt.network && !path.exists() {
+                        let _commit = COMMIT.lock().ok()?;
+                        // A concurrent clear may have removed this record since we read it.
+                        if query.current() && db.as_ref()?.state(name).ok()?.1 {
+                            let _ = export(&path, &saved.bundle.sheet);
+                        }
+                    }
                     return Some(Hit {
                         bundle: editable(t, &query.track, saved.bundle),
                         label: format!("{} · 已缓存", saved.label),
-                        cached: true,
                     });
                 }
-                Intent::Supplement(_, original) => {
+                Intent::Supplement(original) => {
                     let extra = db.as_ref()?.supplement(name).ok().flatten();
                     for candidate in extra.iter().chain(std::iter::once(&saved)) {
                         if candidate.active(&query.snapshot)
@@ -415,9 +514,44 @@ fn lookup(
             }
             Some(saved.key)
         }
-        _ => None,
+        None => None,
     };
-    let (saved, merged) = query.fetch(base, origin.as_ref(), notice, ready)?;
+    if !attempt.explicit
+        && let Some(db) = &db
+        && db.paused(name).ok()?
+    {
+        *notice = "已暂停此曲自动匹配".into();
+        return None;
+    }
+    if !attempt.network || !query.current() {
+        return None;
+    }
+    // Only serialize actual provider calls. A slow previous song must never
+    // block cached lyrics, local translations or reading the pause setting.
+    let mut ready = Some(on_fetch);
+    let _remote = match REMOTE.try_lock() {
+        Ok(lock) => lock,
+        Err(std::sync::TryLockError::WouldBlock) => {
+            if let Some(start) = ready.take() {
+                start();
+            }
+            REMOTE.lock().ok()?
+        }
+        Err(_) => return None,
+    };
+    {
+        let mut active = COMMIT.lock().ok()?;
+        if !query.current() {
+            return None;
+        }
+        *active = Some(name.to_owned());
+    }
+    let (saved, merged) = query.fetch(base, origin.as_ref(), attempt, notice, ready)?;
+    let active = COMMIT.lock().ok()?;
+    if active.as_deref() != Some(name) || !query.current() || !query.granted(&saved.key) {
+        *notice = "歌曲、插件或授权已变更，结果已丢弃".into();
+        return None;
+    }
     let mut db = match db {
         Some(db) => db,
         None => Cache::open(base).ok()?,
@@ -426,7 +560,7 @@ fn lookup(
         return None;
     }
     let result = match intent {
-        Intent::Manual(_) => replace_export(&path, &mut db, &saved),
+        Intent::Manual(..) => replace_export(&path, &mut db, &saved),
         Intent::Supplement(..) if origin.is_some() => db.put_supplement(name, &saved),
         _ => db.put(name, &saved),
     };
@@ -434,10 +568,11 @@ fn lookup(
         *notice = format!("缓存写入失败 · {err}");
         return None;
     }
+    if !matches!(intent, Intent::Manual(_)) && (merged.is_none() || origin.is_none()) {
+        let _ = export(&path, &saved.bundle.sheet);
+    }
+    drop(active);
     let bundle = if let Some(sheet) = merged {
-        if origin.is_none() {
-            let _ = export(&path, &saved.bundle.sheet);
-        }
         Bundle {
             sheet,
             translation: None,
@@ -448,7 +583,6 @@ fn lookup(
     Some(Hit {
         bundle,
         label: saved.label,
-        cached: false,
     })
 }
 
@@ -460,13 +594,13 @@ impl Hit {
                 translation: None,
             },
             label,
-            cached: true,
         }
     }
 }
 
 struct Query<'a> {
     intent: Intent<'a>,
+    token: u64,
     path: &'a str,
     track: Value,
     snapshot: std::sync::Arc<Vec<plugins::Plugin>>,
@@ -474,18 +608,31 @@ struct Query<'a> {
 
 impl Query<'_> {
     fn current(&self) -> bool {
-        self.intent.current() && std::sync::Arc::ptr_eq(&self.snapshot, &plugins::current())
+        is_current_request(self.token)
+            && std::sync::Arc::ptr_eq(&self.snapshot, &plugins::current())
     }
 
+    fn granted(&self, key: &SourceKey) -> bool {
+        self.snapshot
+            .iter()
+            .find(|p| p.info.id == key.plugin)
+            .is_some_and(|p| {
+                let grants = p.grants();
+                key.domains.iter().all(|d| grants.contains(d))
+            })
+    }
     fn fetch(
         &self,
         base: &Path,
         origin: Option<&SourceKey>,
+        attempt: &mut Attempt,
         notice: &mut String,
         mut ready: Option<impl FnOnce()>,
     ) -> Option<(Saved, Option<Sheet>)> {
         let mut routes = providers(&self.snapshot);
-        if matches!(self.intent, Intent::Auto(_)) && plugins::has(Kind::Translation) {
+        if matches!(self.intent, Intent::Auto | Intent::Manual(Action::Fetch))
+            && plugins::has(Kind::Translation)
+        {
             // Never let alphabetical ordering hide a bilingual provider.
             routes.sort_by_key(|r| {
                 (
@@ -494,8 +641,20 @@ impl Query<'_> {
                 )
             });
         }
-        let mut seen = std::collections::BTreeSet::new();
-        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        if routes.is_empty()
+            && (!matches!(self.intent, Intent::Supplement(..)) || attempt.explicit)
+            && self
+                .snapshot
+                .iter()
+                .any(|p| p.active() && !p.info.sources.is_empty())
+        {
+            *notice = "请在插件设置中授权歌词来源".into();
+        }
+        let deadline = *attempt
+            .deadline
+            .get_or_insert_with(|| std::time::Instant::now() + Duration::from_secs(10));
+        // A later provider's empty result must not hide a temporary rate limit.
+        let mut limited = None;
         for route in routes {
             let Some(worker) = route.plugin.info.javascript(&self.snapshot) else {
                 continue;
@@ -503,7 +662,9 @@ impl Query<'_> {
             let key = route.key();
             let operation = match self.intent {
                 Intent::Supplement(..) if !route.source.can_supplement() => continue,
-                Intent::Auto(_) | Intent::Supplement(..) if seen.insert(&route.source.domains) => {
+                Intent::Auto | Intent::Supplement(..) | Intent::Manual(Action::Fetch)
+                    if attempt.tried.insert(route.source.domains.clone()) =>
+                {
                     "lyrics.fetch"
                 }
                 Intent::Manual(Action::Refresh)
@@ -514,7 +675,7 @@ impl Query<'_> {
                 Intent::Manual(Action::Choose(id)) if *id == route_id(&key) => "lyrics.fetch",
                 _ => continue,
             };
-            if !self.current() {
+            if !self.current() || COMMIT.lock().ok()?.is_none() {
                 return None;
             }
             let wait = base
@@ -522,7 +683,7 @@ impl Query<'_> {
                 .join(format!("{:x}", Sha256::digest(key.domains.join("/"))))
                 .join("cooldown.json");
             if cooldown(&wait) {
-                *notice = "歌词来源暂时限流，请稍后再试".into();
+                limited = Some(status::waiting(&wait));
                 continue;
             }
             let plugin = route.plugin;
@@ -538,8 +699,9 @@ impl Query<'_> {
                 start();
             }
             let allowed = || {
-                let granted = plugin.grants();
-                self.current() && route.source.domains.iter().all(|d| granted.contains(d))
+                self.current()
+                    && self.granted(&key)
+                    && COMMIT.lock().is_ok_and(|active| active.is_some())
             };
             if !allowed() {
                 return None;
@@ -554,7 +716,14 @@ impl Query<'_> {
                 *notice = "插件或授权已变更，结果已丢弃".into();
                 return None;
             }
-            let Some(bundle) = response(&raw.unwrap_or_default(), &wait, notice) else {
+            let Ok(raw) = raw else {
+                *notice = "歌词请求超时或插件不可用".into();
+                continue;
+            };
+            let Some(bundle) = response(&raw, &wait, notice) else {
+                if cooldown(&wait) {
+                    limited = Some(notice.clone());
+                }
                 continue;
             };
             let saved = Saved {
@@ -564,110 +733,27 @@ impl Query<'_> {
                 fetched: now(),
                 bundle,
             };
-            let merged = if let Intent::Supplement(_, original) = self.intent {
+            let merged = if let Intent::Supplement(original) = self.intent {
                 let Some(sheet) = saved.overlay(original, self.path) else {
+                    *notice = "暂无与原文时间轴一致的译文".into();
                     continue;
                 };
-                if !allowed() {
-                    return None;
-                }
                 Some(sheet)
             } else {
                 None
             };
             return Some((saved, merged));
         }
+        if let Some(wait) = limited {
+            *notice = wait;
+        }
         None
     }
 }
 
-// Deserialize potentially long word timelines directly. Only an unsuccessful
-// reply requires interpreting a status code.
-fn response(raw: &[u8], wait: &Path, notice: &mut String) -> Option<Bundle> {
-    if let Ok(bundle) = serde_json::from_slice::<Bundle>(raw)
-        && cacheable(&bundle)
-    {
-        return Some(bundle);
-    }
-    #[derive(serde::Deserialize, Default)]
-    #[serde(default)]
-    struct Status {
-        retry_after: Option<u64>,
-        missing: bool,
-    }
-    let status = serde_json::from_slice::<Status>(raw).unwrap_or_default();
-    if let Some(retry) = status.retry_after {
-        let _ = platform::save_json(&wait, &(now() + retry.clamp(60, 3600)));
-        *notice = "歌词服务繁忙，请稍后再试".into();
-    } else if status.missing {
-        *notice = "没有找到可信的时间轴".into();
-    } else {
-        *notice = "在线歌词暂不可用，保留原歌词".into();
-    }
-    None
-}
-fn replace_export(path: &Path, db: &mut Cache, saved_record: &Saved) -> std::io::Result<()> {
-    let dir = path.parent().unwrap();
-    let staging = tempfile::tempdir_in(dir)?;
-    let next = staging.path().join("new.lrc");
-    export(&next, &saved_record.bundle.sheet)?;
-    // Keep edits recoverable and publish only after the provider returns a valid sheet.
-    let previous = dir.join("历史版本");
-    fs::create_dir_all(&previous)?;
-    let saved = tempfile::Builder::new()
-        .prefix(&format!("{}-", path.file_stem().unwrap().to_string_lossy()))
-        .suffix(".lrc")
-        .tempfile_in(previous)?;
-    fs::copy(path, saved.path())?;
-    saved.keep()?;
-    let old = staging.path().join("old.lrc");
-    fs::rename(path, &old)?;
-    if let Err(err) = fs::rename(&next, path)
-        .and_then(|_| db.put(path.file_name().unwrap().to_str().unwrap(), saved_record))
-    {
-        fs::rename(old, path)?;
-        return Err(err);
-    }
-    Ok(())
-}
-pub fn manage_cache(name: &str, track: Option<&Track>, action: Action) -> Result<(), String> {
-    let dir = folder();
-    if !list_files(&dir)
-        .map_err(|e| e.to_string())?
-        .iter()
-        .any(|n| n == name)
-    {
-        return Err("缓存文件已变更，请刷新".into());
-    }
-    let path = dir.join(name);
-    let matched = track.and_then(|t| Some((t, metadata(t)?)));
-    if track.is_some() && matched.as_ref().is_none_or(|(_, m)| lrc_file(m) != path) {
-        return Err("曲库已变更，请刷新".into());
-    }
-    if !matches!(action, Action::Delete) {
-        let (t, meta) = matched.ok_or("找不到对应歌曲")?;
-        let mut notice = String::from("请先安装并授权在线歌词插件");
-        return lookup(t, meta, Intent::Manual(&action), &mut notice, || {})
-            .map(|_| ())
-            .ok_or(notice);
-    }
-    let _guard = REMOTE.lock().map_err(|_| "缓存忙")?;
-    let delete = || -> std::io::Result<()> {
-        let mut db = Cache::open(dir.parent().unwrap())?;
-        let staging = tempfile::tempdir_in(&dir)?;
-        let backup = staging.path().join("deleted");
-        fs::rename(&path, &backup)?;
-        if let Err(e) = db.delete(name) {
-            if let Err(restore) = fs::rename(&backup, &path) {
-                let _ = staging.keep();
-                return Err(restore);
-            }
-            return Err(e);
-        }
-        Ok(())
-    };
-    delete().map_err(|e| e.to_string())
-}
+#[path = "provider_status.rs"]
+mod status;
+use status::{cooldown, response};
 
 #[cfg(test)]
 mod tests {
@@ -714,19 +800,48 @@ mod tests {
             bundle,
         };
         let mut db = Cache::open(dir).unwrap();
+        // An existing file without a proven origin is never overwritten.
+        assert!(replace_export(&path, &mut db, &saved).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "old");
+        fs::remove_file(&path).unwrap();
+        let mut saved = saved;
+        saved.bundle.sheet.cues[0].text = "old".into();
+        replace_export(&path, &mut db, &saved).unwrap();
+        saved.bundle.sheet.cues[0].text = "new".into();
         replace_export(&path, &mut db, &saved).unwrap();
         let name = path.file_name().unwrap().to_str().unwrap();
         assert_eq!(db.origins().unwrap()[name].0, saved.key);
-        assert!(matches!(db.current(name).unwrap(), Entry::Present(_)));
+        assert!(db.current(name).unwrap().is_some());
         db.put_supplement(name, &saved).unwrap();
         assert_eq!(db.supplement(name).unwrap().unwrap().key, saved.key);
         db.put(name, &saved).unwrap();
         assert!(db.supplement(name).unwrap().is_none());
         db.put_supplement(name, &saved).unwrap();
-        db.delete(name).unwrap();
-        assert!(matches!(db.current(name).unwrap(), Entry::Deleted));
+        db.set_paused(name, true).unwrap();
+        fs::write(&path, "手动修改").unwrap();
+        assert!(replace_export(&path, &mut db, &saved).is_err());
+        actions::clear_export(&path, name, &mut db).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "手动修改");
+        assert!(db.paused(name).unwrap());
+        db.set_paused(name, false).unwrap();
+        assert!(db.current(name).unwrap().is_none());
+        assert!(!db.paused(name).unwrap());
         assert!(db.supplement(name).unwrap().is_none());
-        assert!(fs::read_to_string(path).unwrap().contains("new"));
+        fs::remove_file(&path).unwrap();
+        // Simulate an SQLite write failure after the replacement was staged.
+        saved.fetched = u64::MAX;
+        assert!(replace_export(&path, &mut db, &saved).is_err());
+        assert!(!path.exists());
+        assert!(db.current(name).unwrap().is_none());
+        saved.fetched = 1;
+        replace_export(&path, &mut db, &saved).unwrap();
+        saved.fetched = u64::MAX;
+        saved.bundle.sheet.cues[0].text = "failed".into();
+        assert!(replace_export(&path, &mut db, &saved).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "[00:00.000]new\n");
+        assert_eq!(db.current(name).unwrap().unwrap().fetched, 1);
+        actions::clear_export(&path, name, &mut db).unwrap();
+        assert!(!path.exists());
         assert_eq!(
             fs::read_to_string(dir.join("test.t.lrc")).unwrap(),
             "translation"
@@ -736,7 +851,7 @@ mod tests {
             .next()
             .unwrap()
             .unwrap();
-        assert_eq!(fs::read_to_string(old.path()).unwrap(), "old");
+        assert_eq!(fs::read_to_string(old.path()).unwrap(), "[00:00.000]old\n");
     }
     #[test]
     fn missing_is_retryable_but_rate_limit_persists() {
@@ -746,8 +861,8 @@ mod tests {
         assert!(response(br#"{"missing":true}"#, &marker, &mut status).is_none());
         assert!(status.contains("可信") && !marker.exists());
         assert!(response(br#"{"retry_after":20}"#, &marker, &mut status).is_none());
-        assert!(status.contains("繁忙") && cooldown(&marker));
-        assert!(read::<u64>(&marker).unwrap() >= now() + 58);
+        assert!(status.contains("频繁") && cooldown(&marker));
+        assert!(status::remaining(&marker, now()) >= 18);
     }
 
     #[test]

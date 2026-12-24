@@ -205,41 +205,6 @@ impl FileRequest {
     }
 }
 
-pub(super) fn manage_cache(
-    u: &Studio,
-    a: &App,
-    row: super::CachedLyric,
-    action: side_b::lyrics::CacheAction,
-) {
-    if u.get_cache_loading() {
-        return;
-    }
-    u.set_deleting_cache("".into());
-    u.set_cache_loading(true);
-    let name = row.name.to_string();
-    let track = a.d.tracks.get(row.index as usize).cloned();
-    if row.index >= 0 && track.is_none() {
-        u.set_cache_loading(false);
-        load_lyric_cache(u, a);
-        return;
-    }
-    let weak = u.as_weak();
-    std::thread::spawn(move || {
-        let result = side_b::lyrics::manage_cache(&name, track.as_ref(), action);
-        let _ = weak.upgrade_in_event_loop(move |u| {
-            u.set_cache_loading(false);
-            APP.with_borrow_mut(|a| {
-                if let Err(err) = result {
-                    a.d.error = err;
-                    sync(&u, a);
-                } else {
-                    load_lyric_cache(&u, a);
-                }
-            });
-        });
-    });
-}
-
 pub(super) fn load_lyric_cache(u: &Studio, a: &App) {
     if u.get_cache_loading() {
         return;
@@ -247,6 +212,7 @@ pub(super) fn load_lyric_cache(u: &Studio, a: &App) {
     u.set_cache_loading(true);
     u.set_deleting_cache("".into());
     u.set_cache_picker(-1);
+    u.set_confirm_resume(false);
     u.set_cache_path(
         side_b::lyrics::cache_directory()
             .to_string_lossy()
@@ -275,21 +241,28 @@ pub(super) fn load_lyric_cache(u: &Studio, a: &App) {
                             })
                             .collect::<Vec<_>>(),
                     )));
-                    let names = page.rows;
                     u.set_cache_note("暂无缓存歌词".into());
-                    u.set_cache_names(ModelRc::new(VecModel::from(
-                        names
-                            .into_iter()
-                            .map(|entry| super::CachedLyric {
-                                name: entry.name.into(),
-                                index: entry.index.map_or(-1, |i| i as i32),
-                                retry: entry.retry,
-                                origin: entry.origin.into(),
-                            })
-                            .collect::<Vec<_>>(),
-                    )));
+                    let model = |names: Vec<side_b::lyrics::CacheEntry>| {
+                        ModelRc::new(VecModel::from(
+                            names
+                                .into_iter()
+                                .map(|entry| super::CachedLyric {
+                                    title: entry.title().into(),
+                                    name: entry.name.into(),
+                                    index: entry.index.map_or(-1, |i| i as i32),
+                                    managed: entry.managed,
+                                    legacy: entry.legacy,
+                                    retry: entry.retry,
+                                    origin: entry.origin.into(),
+                                })
+                                .collect::<Vec<_>>(),
+                        ))
+                    };
+                    u.set_cache_names(model(page.rows));
+                    u.set_paused_names(model(page.paused));
                 }
                 Err(err) => {
+                    u.set_paused_names(ModelRc::default());
                     u.set_cache_names(ModelRc::default());
                     u.set_cache_note(format!("无法读取歌词缓存 · {err}").into());
                 }
@@ -314,8 +287,8 @@ pub(super) fn accept(d: &mut Deck, p: &Playback) -> bool {
         d.s.cursor = cursor;
     } else {
         d.window.clear();
-        d.s.queue = d.view.clone();
-        d.s.cursor = d.s.queue.iter().position(|&n| n == index).unwrap_or(0);
+        let cursor = d.view.iter().position(|&n| n == index).unwrap_or(0);
+        d.replace_queue(d.view.clone(), cursor);
     }
     d.focus = d.view.iter().position(|&n| n == index).unwrap_or(0);
     d.s.pos = p.seconds;

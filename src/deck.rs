@@ -5,6 +5,10 @@ use std::{
     collections::{BTreeMap, HashMap},
     sync::atomic::Ordering,
 };
+
+#[path = "play_order.rs"]
+mod play_order;
+
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Session {
@@ -13,6 +17,9 @@ pub struct Session {
     pub pos: f32,
     pub queue: Vec<usize>,
     pub cursor: usize,
+    /// Original position of each occurrence in the visible shuffled queue.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) original_order: Vec<usize>,
     pub lists: BTreeMap<String, Vec<usize>>,
     pub history: Vec<usize>,
     pub counts: HashMap<usize, u32>,
@@ -58,9 +65,10 @@ pub struct Deck {
     pub lyric_id: Option<usize>,
     pub lyric_note: String,
     pub lyric_online: bool,
+    /// Clearing a download should not refill it until another playback starts.
+    pub lyrics_cleared: Option<usize>,
     pub revision: u64,
-    pub bag: Vec<usize>,
-    pub back: Vec<usize>,
+    pub queue_revision: u64,
     pub effect: Option<String>,
 }
 pub use crate::platform::home;
@@ -254,9 +262,9 @@ impl Deck {
             lyric_id: None,
             lyric_note: String::new(),
             lyric_online: false,
+            lyrics_cleared: None,
             revision: 0,
-            bag: vec![],
-            back: vec![],
+            queue_revision: 0,
             effect: None,
         };
         d.index_collections();
@@ -286,13 +294,15 @@ impl Deck {
         let snapshot = remote.then(|| {
             (
                 std::mem::take(&mut self.s.queue),
+                std::mem::take(&mut self.s.original_order),
                 std::mem::take(&mut self.s.cursor),
                 std::mem::take(&mut self.s.pos),
             )
         });
         let saved = self.write("session", &self.s);
-        if let Some((queue, cursor, pos)) = snapshot {
+        if let Some((queue, order, cursor, pos)) = snapshot {
             self.s.queue = queue;
+            self.s.original_order = order;
             self.s.cursor = cursor;
             self.s.pos = pos;
         }
@@ -312,18 +322,9 @@ impl Deck {
     }
     pub(crate) fn repair_queue(&mut self) {
         let current = self.current();
-        let old_cursor = self.s.cursor;
-        let before = self
-            .s
-            .queue
-            .iter()
-            .take(old_cursor)
-            .filter(|&&i| self.tracks.get(i).is_some_and(|t| !t.offline))
-            .count();
         self.s
-            .queue
-            .retain(|&i| self.tracks.get(i).is_some_and(|t| !t.offline));
-        self.s.cursor = before.min(self.s.queue.len().saturating_sub(1));
+            .retain_queue(|i| self.tracks.get(i).is_some_and(|t| !t.offline));
+        self.prepare_order();
         if current != self.current() {
             self.interrupted = None;
             self.s.pos = 0.;
@@ -333,8 +334,6 @@ impl Deck {
             }
             self.audio = None;
         }
-        self.bag.clear();
-        self.back.clear();
     }
     pub fn current(&self) -> Option<usize> {
         self.s
@@ -512,6 +511,14 @@ impl Deck {
         self.refresh();
     }
     pub fn play_source(&mut self, items: Vec<Track>, index: usize) -> Result<()> {
+        self.play_source_window(items, index, None)
+    }
+    pub fn play_source_window(
+        &mut self,
+        items: Vec<Track>,
+        index: usize,
+        page: Option<(&str, &str, &crate::source_queue::Pagination)>,
+    ) -> Result<()> {
         if index >= items.len()
             || items
                 .iter()
@@ -521,14 +528,11 @@ impl Deck {
         }
         let ids = self.index_online(items);
         self.start(ids[index], 0.)?;
-        self.window.clear();
-        self.s.queue = ids;
-        if self.kind == "播放队列" {
-            self.refresh()
+        match page {
+            Some((mount, key, pages)) => self.window.begin(mount, key, pages),
+            None => self.window.clear(),
         }
-        self.s.cursor = index;
-        self.bag.clear();
-        self.back.clear();
+        self.replace_queue(ids, index);
         self.save();
         Ok(())
     }
@@ -536,25 +540,24 @@ impl Deck {
         if i >= self.view.len() {
             return Ok(());
         }
-        self.start(self.view[i], 0.)?;
-        self.window.clear();
-        self.s.queue = self.view.clone();
-        if !crate::catalog::online(self.s.queue[i]) && self.tracks.has_remote() {
-            self.tracks.prune(|_| false);
+        if let Some(slot) = self.existing_slot(i) {
+            self.play_queued(slot)?;
+            self.focus = i;
+            return Ok(());
         }
-        self.s.cursor = i;
-        self.focus = i;
-        self.bag.clear();
-        self.back.clear();
-        self.save();
-        Ok(())
+        self.start_view(i, self.s.mode)
     }
     fn start(&mut self, i: usize, pos: f32) -> Result<()> {
         let t = self.tracks.get(i).ok_or("missing track")?;
+        if self.current() != Some(i) {
+            // Invalidate the previous song even while the new decoder is opening.
+            crate::lyrics::invalidate();
+        }
         self.ticket = self.ticket.wrapping_add(1);
         // A replay (including repeat-one) gets a fresh attempt. Audio
         // completion and regular UI refreshes must not schedule another.
         self.lyric_online = false;
+        self.lyrics_cleared = None;
         if let Some(previous) = self.transfer.take() {
             previous.stop();
         }
@@ -653,24 +656,18 @@ impl Deck {
         if self.window.defer(self.s.cursor, n, delta, self.s.mode == 2) {
             return Ok(());
         }
-        let mut j = (self.s.cursor as i32 + delta).rem_euclid(n as i32) as usize;
-        if self.s.mode == 2 && n > 1 {
-            if delta < 0 {
-                j = self.back.pop().unwrap_or(j)
-            } else {
-                if self.bag.is_empty() {
-                    use rand::seq::SliceRandom;
-                    self.bag = (0..n).filter(|i| *i != self.s.cursor).collect();
-                    self.bag.shuffle(&mut rand::rng())
-                }
-                self.back.push(self.s.cursor);
-                j = self.bag.pop().unwrap()
-            }
-        }
-        let i = self.s.queue[j];
+        let j = (self.s.cursor as i64 + i64::from(delta)).rem_euclid(n as i64) as usize;
+        self.play_queued(j)
+    }
+    fn play_queued(&mut self, j: usize) -> Result<()> {
+        let Some(&i) = self.s.queue.get(j) else {
+            return Ok(());
+        };
         self.start(i, 0.)?;
         self.s.cursor = j;
-        if let Some(k) = self.view.iter().position(|v| *v == i) {
+        if self.kind == "播放队列" && self.query.is_empty() {
+            self.focus = j;
+        } else if let Some(k) = self.view.iter().position(|v| *v == i) {
             self.focus = k
         }
         self.save();
@@ -785,7 +782,9 @@ impl Deck {
                 return Err("无效的播放位置".into());
             }
             if let Some((_, play)) = self.pending {
+                let cleared = self.lyrics_cleared;
                 self.start(i, pos)?;
+                self.lyrics_cleared = cleared;
                 self.pending = Some((i, play));
                 return Ok(());
             }
@@ -822,16 +821,7 @@ impl Deck {
                     (self.s.lyric_offset + n).clamp(-30000, 30000)
                 }
             }
-            "queued" => {
-                let j = n as usize;
-                if let Some(&id) = self.s.queue.get(j) {
-                    self.start(id, 0.)?;
-                    self.s.cursor = j;
-                    self.bag.clear();
-                    self.back.clear();
-                    self.save();
-                }
-            }
+            "queued" => self.play_queued(n as usize)?,
             "verse" | "jump" => {
                 let id = self.current_or_preview();
                 if self.lyric_id != id {
@@ -859,12 +849,7 @@ impl Deck {
             "play" => self.play_view(n as usize)?,
             "toggle" => self.toggle()?,
             "next" => self.skip(n)?,
-            "mode" => {
-                self.s.mode = (self.s.mode + 1) % 4;
-                self.bag.clear();
-                self.back.clear();
-                self.save()
-            }
+            "mode" => self.set_mode((self.s.mode + 1) % 4),
             "fav" => {
                 let rm = self
                     .s
@@ -884,8 +869,7 @@ impl Deck {
                     return Err("在线队列与本地歌单分开管理".into());
                 }
                 if let Some(i) = self.preview() {
-                    self.s.queue.push(i);
-                    self.bag.clear();
+                    self.s.enqueue(i, false);
                     if self.kind == "播放队列" {
                         self.refresh()
                     }
@@ -940,6 +924,14 @@ fn retry_missing_lyrics_on_replay_and_resume_but_not_pause() {
     assert!(d.lyric_online);
     d.toggle().unwrap();
     assert!(!d.lyric_online);
+    d.lyrics_cleared = Some(0);
+    d.seek(0.5).unwrap();
+    assert_eq!(d.lyrics_cleared, Some(0));
+    d.toggle().unwrap();
+    d.toggle().unwrap();
+    assert_eq!(d.lyrics_cleared, Some(0));
+    d.skip(1).unwrap();
+    assert_eq!(d.lyrics_cleared, None);
 }
 
 #[test]
@@ -953,7 +945,12 @@ fn cycle_order_and_stop_only_at_the_end() {
         d.action("mode", 0).unwrap();
         assert_eq!(d.s.mode, mode);
         assert_eq!(d.end_of_queue(), mode == 3);
-        assert_eq!(d.s.queue, [0, 1, 2]);
+        assert_eq!(d.current(), Some(2));
+        if mode != 2 {
+            assert_eq!(d.s.queue, [0, 1, 2]);
+        } else {
+            assert_eq!(d.s.cursor, 0);
+        }
     }
     d.s.mode = 3;
     d.s.cursor = 1;

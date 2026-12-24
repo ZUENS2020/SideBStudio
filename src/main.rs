@@ -13,6 +13,7 @@ mod hooks;
 mod library_tasks;
 mod library_ui;
 mod listen;
+mod lyric_controls;
 mod market;
 mod preferences;
 #[cfg(windows)]
@@ -335,6 +336,20 @@ fn dispatch(u: &Studio, k: &str, n: i32) {
                 }
                 u.set_panel(!u.get_panel())
             }
+            "song-lyrics" => lyric_controls::open(u, a),
+            "supplement-song-lyrics" => lyric_controls::supplement(u, a),
+            "resume-all-lyrics" => lyric_controls::resume_all(u),
+            "fetch-song-lyrics" | "pause-song-lyrics" | "resume-song-lyrics"
+            | "clear-song-lyrics" => {
+                use side_b::lyrics::CacheAction;
+                let action = match k {
+                    "fetch-song-lyrics" => CacheAction::Fetch,
+                    "pause-song-lyrics" => CacheAction::Pause,
+                    "resume-song-lyrics" => CacheAction::Resume,
+                    _ => CacheAction::Clear,
+                };
+                lyric_controls::change(u, a, None, action);
+            }
             "attach" | "reload" if !u.get_can_read() => {
                 a.d.error = "请在设置 → 插件中安装歌词来源".into();
             }
@@ -346,10 +361,13 @@ fn dispatch(u: &Studio, k: &str, n: i32) {
                         FileRequest::AttachLyrics(path).open(u);
                         return;
                     }
-                    a.d.s.lyric_files.remove(&path);
-                    a.d.refresh_lyric_filter();
-                    listen::read_sheet(u, &mut a.d, id);
-                    a.d.save();
+                    if a.d.s.lyric_files.remove(&path).is_some() {
+                        a.d.refresh_lyric_filter();
+                        listen::read_sheet(u, &mut a.d, id);
+                        a.d.save();
+                    } else {
+                        listen::reload_cache(u, &mut a.d, id);
+                    }
                     u.set_show_words(true);
                 } else {
                     a.d.error = "先从资料库选择一首歌曲".into()
@@ -471,20 +489,24 @@ fn dispatch(u: &Studio, k: &str, n: i32) {
             }
             "nav" if n == 9 => {
                 library_ui::navigate(u, a, n);
+                u.set_paused_filter(false);
                 load_lyric_cache(u, a);
             }
             "refresh-lyric-cache" => load_lyric_cache(u, a),
-            "retry-lyric-cache" | "delete-lyric-cache" | "choose-lyric-cache" => {
-                if let Some(row) = u.get_cache_names().row_data(n as usize) {
+            "retry-lyric-cache" | "clear-lyric-cache" | "choose-lyric-cache"
+            | "keep-lyric-pause" | "resume-lyric-cache" => {
+                if let Some(row) = u.get_cache_rows().row_data(n as usize) {
                     use side_b::lyrics::CacheAction;
                     let action = match k {
                         "retry-lyric-cache" => CacheAction::Refresh,
                         "choose-lyric-cache" => {
                             CacheAction::Choose(u.get_cache_choice().to_string())
                         }
-                        _ => CacheAction::Delete,
+                        "keep-lyric-pause" => CacheAction::Pause,
+                        "resume-lyric-cache" => CacheAction::Resume,
+                        _ => CacheAction::Clear,
                     };
-                    library_tasks::manage_cache(u, a, row, action);
+                    lyric_controls::change(u, a, Some(row), action);
                 }
             }
             "open-lyric-cache" => {
@@ -522,12 +544,7 @@ fn dispatch(u: &Studio, k: &str, n: i32) {
                 preferences::equalize(u, &mut a.d, k, n);
                 return;
             }
-            "set-mode" => {
-                a.d.s.mode = n.clamp(0, 3) as usize;
-                a.d.bag.clear();
-                a.d.back.clear();
-                a.d.save()
-            }
+            "set-mode" => a.d.set_mode(n.clamp(0, 3) as usize),
             "step" => {
                 if !a.d.view.is_empty() {
                     a.d.browse(n);
@@ -641,7 +658,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         slint::BackendSelector::new()
             .with_winit_window_attributes_hook(|attributes| {
                 let attributes = if std::env::var_os("SIDEB_HOME").is_some()
-                    && std::env::args().any(|a| a == "--bench")
+                    && (std::env::args().any(|a| a == "--bench")
+                        || (cfg!(feature = "view-tests")
+                            && std::env::args().any(|a| a == "--view-test")
+                            && std::env::var("SIDEB_PROBE").as_deref() == Ok("lyrics-controls")))
                 {
                     attributes
                         .with_active(false)

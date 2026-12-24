@@ -5,6 +5,7 @@ mod artwork;
 mod composition;
 mod disconnect;
 mod folders;
+mod lyrics_controls;
 mod material;
 mod native_panel;
 mod panes;
@@ -501,6 +502,10 @@ fn scenario(u: &Studio) {
         .unwrap_or(960u32);
     assert!((930..=5120).contains(&w) && (610..=2880).contains(&h));
     u.window().set_size(slint::PhysicalSize::new(w, h));
+    if mode == "lyrics-controls" {
+        after(u, 450, lyrics_controls::run);
+        return;
+    }
     if mode == "artwork" || mode == "artwork-drag" {
         artwork::start(u, mode == "artwork-drag");
         return;

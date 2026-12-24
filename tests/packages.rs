@@ -118,7 +118,14 @@ fn installed_packages() -> Result<()> {
             || lyrics::cache_files(vec![(0, lyrics::cache_metadata(&lookup).unwrap())]).unwrap();
         let row = page().rows.remove(0);
         assert!(row.retry && row.origin.contains("QA timed"));
-        let action = |action| lyrics::manage_cache(&row.name, Some(&lookup), action);
+        let action = |action| {
+            lyrics::manage_cache(
+                Some(&row.name),
+                Some(&lookup),
+                action,
+                lyrics::current_request(),
+            )
+        };
         action(lyrics::CacheAction::Refresh).unwrap();
         store.permit("qa-timed", "other.example.org", true)?;
         let alternate = page()
@@ -212,11 +219,86 @@ fn installed_packages() -> Result<()> {
             |_, _| panic!("manual binding sent online"),
         );
         assert!(!bound.bilingual());
-        action(lyrics::CacheAction::Delete).unwrap();
+        action(lyrics::CacheAction::Pause).unwrap();
+        assert_eq!(page().paused.len(), 1);
+        assert!(fetch(lyrics::invalidate()).0.bilingual());
+        // Hold the provider lane open for a different album. Its network
+        // latency must not hold up a cached and paused song.
+        let mut waiting = lookup.clone();
+        waiting.album = "Another album".into();
+        let token = lyrics::invalidate();
+        let mut checked = false;
+        lyrics::resolve_progressive(
+            &waiting,
+            None,
+            folder.to_str().unwrap(),
+            Some(token),
+            |_, _| {
+                let cached = lookup.clone();
+                let (tx, rx) = std::sync::mpsc::channel();
+                let reader = std::thread::spawn(move || {
+                    let result = lyrics::resolve(&cached, None, "", Some(token));
+                    let _ = tx.send(result.0.bilingual());
+                });
+                assert!(rx.recv_timeout(std::time::Duration::from_secs(3)).unwrap());
+                reader.join().unwrap();
+                checked = true;
+                lyrics::invalidate();
+            },
+        );
+        assert!(checked);
+        action(lyrics::CacheAction::Clear).unwrap();
         assert!(page().rows.is_empty());
+        assert_eq!(page().paused.len(), 1);
         assert!(!from_file().bilingual());
         store.permit("qa-timed", "example.org", true)?;
         assert!(fetch(lyrics::invalidate()).0.cues.is_empty());
+        action(lyrics::CacheAction::Fetch).unwrap();
+        assert_eq!(page().paused.len(), 1);
+        action(lyrics::CacheAction::Clear).unwrap();
+        action(lyrics::CacheAction::Resume).unwrap();
+        assert!(page().paused.is_empty());
+        assert!(!fetch(lyrics::invalidate()).0.cues.is_empty());
+        action(lyrics::CacheAction::Clear).unwrap();
+        assert!(page().rows.is_empty());
+        let stale = lyrics::invalidate();
+        lyrics::invalidate();
+        assert!(
+            lyrics::manage_cache(None, Some(&lookup), lyrics::CacheAction::Fetch, stale).is_err()
+        );
+        // Cancel at the point where the local timeline becomes visible, just
+        // before the external worker is called. Late results must never stick.
+        for interrupt in ["clear", "pause", "switch", "revoke", "disable"] {
+            let mut called = false;
+            let (local, _) = lyrics::resolve_progressive(
+                &lookup,
+                None,
+                folder.to_str().unwrap(),
+                Some(lyrics::invalidate()),
+                |_, _| {
+                    called = true;
+                    match interrupt {
+                        "clear" => action(lyrics::CacheAction::Clear).unwrap(),
+                        "pause" => action(lyrics::CacheAction::Pause).unwrap(),
+                        "switch" => {
+                            lyrics::invalidate();
+                        }
+                        "revoke" => store.permit("qa-timed", domain, false).unwrap(),
+                        _ => set("qa-timed", false).unwrap(),
+                    }
+                },
+            );
+            assert!(called, "{interrupt}");
+            assert!(!local.bilingual(), "{interrupt}");
+            assert!(page().rows.is_empty(), "{interrupt}");
+            match interrupt {
+                "pause" => action(lyrics::CacheAction::Resume).unwrap(),
+                "revoke" => store.permit("qa-timed", domain, true)?,
+                "disable" => set("qa-timed", true)?,
+                _ => {}
+            }
+        }
+        assert!(!fetch(lyrics::invalidate()).0.cues.is_empty());
         store.permit("qa-timed", domain, false)?;
         set("qa-timed", false)?;
         assert!(fetch(lyrics::invalidate()).0.cues.is_empty());

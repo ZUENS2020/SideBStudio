@@ -518,9 +518,11 @@ fn play(u: &Studio, b: &Browser, index: usize) -> media::Result<()> {
         .count();
     let tracks = songs(&b.mount, &b.rows);
     APP.with_borrow_mut(|a| -> media::Result<()> {
-        a.d.play_source(tracks, cursor)?;
-        a.d.window
-            .begin(&b.mount, &b.location.key, &b.location.pages);
+        a.d.play_source_window(
+            tracks,
+            cursor,
+            Some((&b.mount, &b.location.key, &b.location.pages)),
+        )?;
         u.set_source_open(false);
         sync(u, a);
         Ok(())

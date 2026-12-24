@@ -12,7 +12,7 @@ import { Palette, ScrollView } from "std-widgets.slint";
 import { Tick, Disclosure, Nav, Field, Bar, Art, Transport, GlassControl, TrackLabel, Rail } from "player-controls.slint";
 
 export struct CacheOption {label:string,key:string}
-export struct CachedLyric {name:string,retry:bool,index:int,origin:string}
+export struct CachedLyric {name:string,title:string,retry:bool,index:int,origin:string,managed:bool,legacy:bool}
 export struct VerseImage {pic:image,left:float,top:float,span:float,extent:float}
 export struct NavigationRow {route:int,title:string,icon:string,widget:string}
 export struct Widget {key:string,title:string,badge:string}
@@ -323,6 +323,15 @@ export component Studio inherits Window {
  in property<int> zoom;
  in-out property<bool> show-words:true;
  in-out property<bool> song-menu:false;
+ in-out property<bool> lyric-tools;
+ in property<bool> lyric-tool-ready;
+ in property<bool> song-paused;
+ in property<bool> song-cached;
+ in property<bool> can-supplement;
+ in property<bool> can-fetch-lyrics;
+ in property<bool> can-pause-lyrics;
+ in-out property<bool> confirm-clear;
+ changed song-menu=>{if !root.song-menu {root.lyric-tools=false;root.confirm-clear=false;}}
  in-out property<bool> volume-menu:false;
  callback reader(string,float);
  function toggle-words(){
@@ -412,6 +421,11 @@ export component Studio inherits Window {
  animate modal{duration:root.still ? 0ms : 180ms;easing:ease-out;}
  changed page=>{root.recording=-1;root.hover-zone=0;root.controls=true;root.panel=false;root.song-menu=false;root.volume-menu=root.page==2;}
  in property<[CachedLyric]> cache-names;
+ in property<[CachedLyric]> paused-names;
+ in-out property<bool> paused-filter;
+ in-out property<bool> confirm-resume;
+ out property<[CachedLyric]> cache-rows:root.paused-filter ? root.paused-names : root.cache-names;
+ changed paused-filter=>{root.deleting-cache="";root.cache-picker=-1;root.confirm-resume=false;}
  in property<[CacheOption]> cache-sources;
  in-out property<string> cache-choice;
  in-out property<int> cache-picker:-1;
@@ -757,18 +771,31 @@ export component Studio inherits Window {
  Btn{dark:Skin.dark;x:parent.width - 182px;y:9px;width:62px;plain:true;text:root.cache-loading ? "读取中" : "刷新";fire=>{root.action("refresh-lyric-cache",0);}}
  Btn{dark:Skin.dark;x:parent.width - 112px;y:9px;width:112px;icon:"folder";text:"打开文件夹";fire=>{root.action("open-lyric-cache",-1);}}
  LibraryText{x:1px;y:46px;height:21px;width:parent.width - 2px;color:Skin.secondary;font-size:13px;text:root.cache-path;}
- if root.cache-names.length==0:LibraryText{width:100%;horizontal-alignment:center;color:Skin.dark ? Skin.secondary : #808086;text:root.cache-loading ? "正在读取…" : root.cache-note;}
- cache-list:=EdgeScroll{edge:31px;y:88px;x:0;width:100%;height:parent.height - 88px;content-height:root.cache-names.length*44px;
- for entry[i] in root.cache-names:Rectangle{x:0;y:i*44px;height:44px;width:root.width - root.side - 62px;
+ Rectangle{x:0;y:78px;width:209px;height:32px;border-radius:16px;background:Skin.dark ? #ffffff12 : #eeeeF2;
+    Rectangle{x:root.paused-filter ? 104px : 2px;y:2px;width:103px;height:28px;border-radius:14px;background:Skin.dark ? #55555b : white;
+        drop-shadow-blur:3px;drop-shadow-offset-y:1px;drop-shadow-color:#00000017;
+        animate x{duration:root.still ? 0ms : 160ms;easing:ease-out;}}
+    for tab[i] in ["歌词文件","已暂停  " + root.paused-names.length]:Rectangle{x:i*102px + 2px;width:103px;height:32px;
+        LibraryText{width:100%;font-weight:(i==1)==root.paused-filter ? 600 : 400;font-size:13px;horizontal-alignment:center;text:tab;}
+        TouchArea{mouse-cursor:pointer;clicked=>{root.paused-filter=i==1;cache-list.content-y=0px;}}
+    }
+ }
+ if root.paused-filter && root.paused-names.length>0 && !root.cache-loading:Btn{dark:Skin.dark;x:parent.width - 116px;y:78px;width:116px;plain:true;text:root.confirm-resume ? "确认全部恢复" : "全部恢复";fire=>{if root.confirm-resume {root.action("resume-all-lyrics",0);} else {root.confirm-resume=true;}}}
+ if root.paused-filter && root.confirm-resume:Btn{dark:Skin.dark;x:parent.width - 181px;y:78px;width:63px;plain:true;text:"取消";fire=>{root.confirm-resume=false;}}
+ if root.cache-rows.length==0:LibraryText{width:100%;horizontal-alignment:center;color:Skin.dark ? Skin.secondary : #808086;text:root.cache-loading ? "正在读取…" : root.paused-filter && root.cache-note=="暂无缓存歌词" ? "没有暂停自动匹配的歌曲" : root.cache-note;}
+ cache-list:=EdgeScroll{edge:31px;y:123px;x:0;width:100%;height:parent.height - 123px;content-height:root.cache-rows.length*44px;
+ for entry[i] in root.cache-rows:Rectangle{x:0;y:i*44px;height:44px;width:root.width - root.side - 62px;
  if self.y + cache-list.content-y > -132px && self.y + cache-list.content-y < cache-list.height + 88px:Rectangle{
  background:mod(i,2)==0 ? (Skin.dark ? #ffffff0c : #f6f6f8) : transparent;border-radius:7px;
  Icon{x:12px;width:17px;height:17px;ink:#737378;name:"lyrics";}
  property<bool> confirming:root.deleting-cache==entry.name;
- LibraryText{x:40px;y:entry.origin=="" ? 0px : 2px;height:entry.origin=="" ? 44px : 22px;width:parent.width - 282px;font-size:13px;text:entry.name;}
+ LibraryText{x:40px;y:entry.origin=="" ? 0px : 2px;height:entry.origin=="" ? 44px : 22px;width:parent.width - 282px;font-size:13px;text:entry.title;}
  if entry.origin!="":LibraryText{x:40px;y:23px;height:17px;width:parent.width - 282px;color:Skin.secondary;font-size:11px;text:entry.origin;}
- if !root.cache-loading && entry.index>=0 && root.cache-sources.length>0 && root.deleting-cache!=entry.name:Btn{dark:Skin.dark;x:parent.width - 236px;width:74px;plain:true;text:"选来源…";fire=>{root.cache-picker=i;}}
- if !root.cache-loading && (entry.retry || root.deleting-cache==entry.name):Btn{dark:Skin.dark;x:parent.width - 160px;width:80px;plain:true;text:parent.confirming ? "取消" : "重新拉取";fire=>{if parent.confirming {root.deleting-cache="";} else {root.action("retry-lyric-cache",i);}}}
- if !root.cache-loading:Btn{dark:Skin.dark;x:parent.width - 80px;width:78px;plain:true;text:parent.confirming ? "确认删除" : "删除";fire=>{if parent.confirming {root.action("delete-lyric-cache",i);} else {root.deleting-cache=entry.name;}}}
+ if !root.cache-loading && entry.managed && entry.index>=0 && root.cache-sources.length>0 && root.deleting-cache!=entry.name:Btn{dark:Skin.dark;x:parent.width - 238px;width:74px;plain:true;text:"选来源…";fire=>{root.cache-picker=i;}}
+ if !root.cache-loading && (entry.retry || root.deleting-cache==entry.name):Btn{dark:Skin.dark;x:parent.width - 164px;width:80px;plain:true;text:parent.confirming ? "取消" : "重新获取";fire=>{if parent.confirming {root.deleting-cache="";} else {root.action("retry-lyric-cache",i);}}}
+ if !root.cache-loading && entry.managed:Btn{dark:Skin.dark;x:parent.width - 84px;width:84px;plain:true;text:parent.confirming ? "确认清除" : "清除缓存";fire=>{if parent.confirming {root.action("clear-lyric-cache",i);} else {root.deleting-cache=entry.name;}}}
+ if !root.cache-loading && root.paused-filter && entry.legacy:Btn{dark:Skin.dark;x:parent.width - 202px;width:86px;plain:true;text:"保持暂停";fire=>{root.action("keep-lyric-pause",i);}}
+ if !root.cache-loading && root.paused-filter:Btn{dark:Skin.dark;x:parent.width - 116px;width:116px;plain:true;text:"恢复自动匹配";fire=>{root.action("resume-lyric-cache",i);}}
  }
  }
  }
@@ -1181,13 +1208,35 @@ export component Studio inherits Window {
    Rectangle{border-radius:parent.border-radius;clip:true;
     Rectangle{border-radius:parent.border-radius;border-color:#ffffff44;border-width:1px;background:@linear-gradient(155deg,#ffffff26,#ffffff09 40%,#ffffff14);}
     TouchArea{}
-    Rectangle{x:0;y:0;opacity:root.show-sheet*root.show-sheet;
-     for label[i] in [root.now-fav ? "取消喜欢" : "喜欢歌曲","选择本地歌词",root.attached ? "恢复自动匹配" : "重新读取歌词",root.crisp ? "恢复背景行虚化" : "让所有歌词清晰",root.still ? "开启动画" : "减少动态效果"]:Rectangle{
+    if root.lyric-tools:Rectangle{x:0;y:0;opacity:root.show-sheet*root.show-sheet;
+     Btn{x:12px;y:13px;width:78px;white:true;plain:true;icon:"back";text:"返回";fire=>{root.lyric-tools=false;root.confirm-clear=false;}}
+     T{x:92px;y:12px;height:36px;width:90px;text:"歌词管理";font-weight:700;font-size:16px;color:white;horizontal-alignment:center;}
+     T{x:20px;y:54px;height:26px;width:root.menu-width - 40px;text:root.actual;horizontal-alignment:center;font-size:13px;color:#ffffffbb;}
+     Rectangle{x:22px;y:91px;width:root.menu-width - 44px;height:1px;background:#ffffff26;}
+     for label[i] in [root.attached ? "解除手动绑定" : "重新读取本地歌词","从歌词源重新获取","仅补译文",root.song-paused ? "恢复自动匹配" : "暂停此曲自动匹配",root.confirm-clear ? "确认清除下载缓存" : "清除下载缓存"]:Rectangle{
+       property<bool> available:root.lyric-tool-ready && !root.cache-loading && (i==0 || (i==3 && root.can-pause-lyrics) || (i==1 && !root.attached && root.can-fetch-lyrics) || (i==2 && root.can-supplement) || (i==4 && root.song-cached && !root.attached));
+       x:10px;y:102px + i*45px;width:root.menu-width - 20px;height:44px;border-radius:18px;background:tool.has-hover && self.available ? #ffffff24 : transparent;opacity:self.available ? 1 : 0.4;
+       Icon{x:16px;name:["lyrics","repeat","translate",root.song-paused ? "play" : "pause","minus"][i];ink:white;width:17px;height:17px;}
+       T{x:47px;text:label;color:white;font-size:15px;font-weight:600;}
+       tool:=TouchArea{enabled:parent.available;mouse-cursor:pointer;clicked=>{
+          if i==4 && !root.confirm-clear {root.confirm-clear=true;} else {
+            root.song-menu=false;
+            root.action(["reload","fetch-song-lyrics","supplement-song-lyrics",root.song-paused ? "resume-song-lyrics" : "pause-song-lyrics","clear-song-lyrics"][i],0);
+          }
+       }}
+     }
+     Rectangle{x:22px;y:337px;width:root.menu-width - 44px;height:1px;background:#ffffff26;}
+     T{x:22px;y:349px;width:root.menu-width - 44px;height:60px;text:root.confirm-clear ? "仅清除下载缓存，保留手动编辑。\n自动匹配设置不变。" : root.attached ? "已绑定本地歌词。\n解除绑定后可自动匹配。" : !root.can-pause-lyrics ? "此曲缺少可用的匹配信息。" : !root.can-fetch-lyrics ? "联网匹配需在设置中\n安装并授权歌词来源。" : root.song-paused ? "此曲已暂停自动匹配。\n仍可手动获取一次。" : "清除缓存后，下次播放时重新匹配。\n暂停仅对此曲生效。";font-size:12px;color:#ffffffbd;horizontal-alignment:center;}
+     if root.confirm-clear:Btn{x:22px;y:411px;width:root.menu-width - 44px;plain:true;white:true;text:"取消";fire=>{root.confirm-clear=false;}}
+     if !root.confirm-clear:T{x:17px;y:411px;width:root.menu-width - 34px;height:32px;font-size:12px;color:#ffffffbc;horizontal-alignment:center;text:root.sheet-note;}
+    }
+    if !root.lyric-tools:Rectangle{x:0;y:0;opacity:root.show-sheet*root.show-sheet;
+     for label[i] in [root.now-fav ? "取消喜欢" : "喜欢歌曲","选择本地歌词","歌词管理…",root.crisp ? "恢复背景行虚化" : "让所有歌词清晰",root.still ? "开启动画" : "减少动态效果"]:Rectangle{
        visible:root.can-read || i==0 || i==4;
        x:10px;y:11px + (root.can-read ? i : i/4)*43px;width:root.menu-width - 20px;height:42px;border-radius:18px;background:entry.has-hover ? #ffffff24 : transparent;
        Icon{x:16px;name:["heart","lyrics","repeat","grid","settings"][i];ink:white;width:17px;height:17px;}
        T{x:47px;text:label;color:white;font-size:15px;font-weight:600;}
-       entry:=TouchArea{mouse-cursor:pointer;clicked=>{root.song-menu=false;root.action(["like-now","attach","reload","crisp","motion"][i],0);}}
+       entry:=TouchArea{mouse-cursor:pointer;clicked=>{if i==2 {root.action("song-lyrics",0);} else {root.song-menu=false;root.action(["like-now","attach","song-lyrics","crisp","motion"][i],0);}}}
      }
      Btn{x:18px;y:root.can-read ? 411px : 146px;width:root.menu-width - 36px;white:true;plain:true;icon:"plus";text:"添加到播放列表…";fire=>{root.song-menu=false;root.action("save-now",0);}}
      if root.player-commands:Btn{x:18px;y:(root.can-read ? 457px : 192px) + (root.widgets-player ? 46px : 0px);width:root.menu-width - 36px;white:true;plain:true;icon:"plugin";text:"插件命令";fire=>{root.song-menu=false;keys.focus();root.command-x=root.width/2;root.command-y=root.height/2;root.command-menu("player");}}

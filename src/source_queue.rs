@@ -105,7 +105,7 @@ impl Window {
         } else {
             cursor == 0
         };
-        if (shuffle || at_edge) && (self.start > 0 || self.next.is_some()) {
+        if (shuffle || at_edge) && self.incomplete() {
             self.pending = Some(delta);
             self.failure = false;
             return true;
@@ -146,6 +146,9 @@ impl Window {
     pub fn remaining(&self) -> bool {
         self.next.is_some()
     }
+    pub(crate) fn incomplete(&self) -> bool {
+        self.start > 0 || self.next.is_some()
+    }
 }
 impl Deck {
     pub fn extend_source(
@@ -177,8 +180,7 @@ impl Deck {
             self.window.next = next;
             self.s.queue.extend(ids);
         }
-        self.bag.clear();
-        self.back.clear();
+        self.prepare_order();
         if self.kind == "播放队列" {
             self.refresh()
         }

@@ -75,11 +75,7 @@ impl Deck {
             }
             "insert" => {
                 let id = self.preview().ok_or("未选中")?;
-                self.s
-                    .queue
-                    .insert((self.s.cursor + 1).min(self.s.queue.len()), id);
-                self.bag.clear();
-                self.back.clear();
+                self.s.enqueue(id, true);
             }
             "unqueue" if old == "播放队列" && self.query.is_empty() => {
                 let at = self.focus;
@@ -87,12 +83,7 @@ impl Deck {
                     return Err("请先切换当前播放项".into());
                 }
                 if at < self.s.queue.len() {
-                    self.s.queue.remove(at);
-                    if at < self.s.cursor {
-                        self.s.cursor -= 1
-                    }
-                    self.bag.clear();
-                    self.back.clear();
+                    self.s.unqueue(at);
                 }
             }
             _ => return Err("当前列表不支持此操作".into()),

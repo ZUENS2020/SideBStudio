@@ -2,7 +2,6 @@
 
 import argparse
 import json
-import shutil
 import sys
 import zipfile
 from pathlib import Path
@@ -12,6 +11,8 @@ import essentials
 
 ZIP_SHA = "53696341b4f797aed9c1d827801376a963ff5687734b4aa8139ade7344c7e06d"
 INDEX_SHA = "80a38e6df18abd66bb4c8e9cd84425efb90f22a029da42bb4f3ea0977ffbe0b5"
+REPORT_LOCK = "SideB-Essentials/0e4f27e15d0b23abc016c6d666cf2167b3da82a5/essentials-2.1.json"
+REPORT_LOCK_SHA = "cc763cfa5c26f86caa70eab2f393b701a679e4712a75530b669fe74b423a1a65"
 EXTRAS = {"favorites-first", "folder-mount", "quick-controls", "night-mode"}
 WINDOWS = "windows-x86_64"
 
@@ -37,14 +38,16 @@ def main():
         ):
             (stage / name).write_bytes(archive.read(f"SideB/{name}"))
 
-    # Keep the release catalog unchanged. Only preinstall the three defaults.
-    essentials.materialize(WINDOWS)
-    pins = essentials.pins(WINDOWS)
+    # The 2.2.0 benchmark must not follow the current release's engine or registry.
+    lock = json.loads(essentials.fetch(REPORT_LOCK, REPORT_LOCK_SHA))
+    pins = lock["targets"][WINDOWS]
     for name, pin in pins.items():
-        source = essentials.CACHE / (pin["sha256"] + ".sbp")
-        shutil.copyfile(source, packages / f"{name}.sbp")
+        path = f"SideB-Official-Plugins/{pin['commit']}/{pin['path']}"
+        data = essentials.fetch(path, pin["sha256"])
+        essentials.validate(data, WINDOWS, name, pin)
+        (packages / f"{name}.sbp").write_bytes(data)
 
-    registry = json.loads(essentials.LOCK.read_bytes())["registry"]
+    registry = lock["registry"]
     raw = essentials.fetch(f"SideB-Plugins/{registry}/index.json", INDEX_SHA)
     extras = args.output / "extras"
     extras.mkdir()

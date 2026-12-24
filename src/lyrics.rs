@@ -7,8 +7,9 @@ mod supplement;
 use lyric_api::Bundle;
 pub use lyric_api::{Cue, Sheet, Word};
 pub use online::{
-    Action as CacheAction, cache_directory, cache_files, invalidate, is_current_request,
-    manage_cache, metadata as cache_metadata, open_cache,
+    Action as CacheAction, CacheEntry, cache_directory, cache_files, current_request, invalidate,
+    is_current_request, manage_cache, metadata as cache_metadata, open_cache, resume_all,
+    song_state, translate_song,
 };
 use std::{path::Path, time::Duration};
 
@@ -130,6 +131,38 @@ pub fn resolve_progressive(
     online: Option<u64>,
     on_ready: impl FnOnce(&Sheet, &str),
 ) -> (Sheet, String) {
+    resolve_request(
+        track,
+        manual,
+        directory,
+        online.map(|token| online::Attempt::new(token, true)),
+        on_ready,
+    )
+}
+
+/// Refresh the display after a cache change without scheduling another fetch.
+pub fn resolve_cached(
+    track: &crate::media::Track,
+    manual: Option<&String>,
+    directory: &str,
+    token: u64,
+) -> (Sheet, String) {
+    resolve_request(
+        track,
+        manual,
+        directory,
+        Some(online::Attempt::new(token, false)),
+        |_, _| {},
+    )
+}
+
+fn resolve_request(
+    track: &crate::media::Track,
+    manual: Option<&String>,
+    directory: &str,
+    online: Option<online::Attempt>,
+    on_ready: impl FnOnce(&Sheet, &str),
+) -> (Sheet, String) {
     let path = &track.path;
     let lookup = lyric_api::Lookup {
         title: track.title.clone(),
@@ -163,15 +196,13 @@ pub fn resolve_progressive(
     } else {
         "本地".to_owned()
     };
-    let online =
-        online.filter(|_| !forced && !track.offline && !path.starts_with(crate::provider::PREFIX));
-    let mut may_supplement = online;
+    let mut online = online.filter(|_| {
+        manual.is_none() && !track.offline && !path.starts_with(crate::provider::PREFIX)
+    });
     if best.as_ref().is_none_or(|b| b.sheet.plain)
-        && let Some(token) = online
-        && let Some(hit) = online::get(track, token, &mut notice)
+        && let Some(attempt) = &mut online
+        && let Some(hit) = online::get(track, attempt, &mut notice)
     {
-        // A fresh fetch already considered all higher-priority bilingual sources.
-        may_supplement = hit.cached.then_some(token);
         best = Some(hit.bundle);
         owner = hit.label;
     }
@@ -187,14 +218,22 @@ pub fn resolve_progressive(
     };
     let status = format!("{owner} · {timing}");
     if let Some(sheet) = align(&bundle, path) {
-        if let Some(token) = may_supplement
+        if let Some(attempt) = &mut online
             && !sheet.plain
             && !sheet.bilingual()
             && !has_translation_file(Path::new(path))
-            && let Some((merged, label)) =
-                online::supplement(track, token, &sheet, || on_ready(&sheet, &status))
         {
-            return (merged, format!("{status} · 译文来自{label}"));
+            let mut reason = String::new();
+            if let Some((merged, label)) =
+                online::supplement(track, attempt, &sheet, &mut reason, || {
+                    on_ready(&sheet, &status)
+                })
+            {
+                return (merged, format!("{status} · 译文来自{label}"));
+            }
+            if !reason.is_empty() {
+                return (sheet, format!("{status} · {reason}"));
+            }
         }
         return (sheet, status);
     }

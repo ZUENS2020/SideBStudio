@@ -91,6 +91,7 @@ struct History {
     playing: bool,
     page: i32,
     cursor: usize,
+    queue_revision: u64,
     count: usize,
     lyrics: u64,
 }
@@ -560,7 +561,10 @@ pub fn notify(u: &Studio, d: &Deck, extra: Option<&'static str>) {
         if old.page != u.get_page() {
             events.push("page.changed")
         }
-        if old.cursor != d.s.cursor || old.count != d.s.queue.len() {
+        if old.cursor != d.s.cursor
+            || old.count != d.s.queue.len()
+            || old.queue_revision != d.queue_revision
+        {
             events.push("queue.changed")
         }
         if d.revision != old.lyrics && !d.sheet.cues.is_empty() {
@@ -573,6 +577,7 @@ pub fn notify(u: &Studio, d: &Deck, extra: Option<&'static str>) {
             track,
             playing: d.playing(),
             cursor: d.s.cursor,
+            queue_revision: d.queue_revision,
             count: d.s.queue.len(),
             page: u.get_page(),
             lyrics: d.revision,
